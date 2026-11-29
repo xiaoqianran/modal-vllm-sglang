@@ -4,7 +4,7 @@
   "revision": "main",
   "gpu": "RTX-PRO-6000",
   "cpu": 4,
-  "memory": 49152,
+  "memory": 24576,
   "port": 30010,
   "timeout": 14400,
   "startup_timeout": 3600,
