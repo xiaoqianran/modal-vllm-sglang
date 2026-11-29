@@ -11,7 +11,7 @@
   "timeout": 14400,
   "startup_timeout": 3600,
   "scaledown_window": 60,
-  "memory_snapshot": "gpu",
+  "memory_snapshot": "off",
   "service": "pika",
   "app_name": "002-pika-h3-flex",
   "operation": "t2va",
