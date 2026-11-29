@@ -296,3 +296,40 @@ were downloaded and no outputs were archived to Hugging Face.
   restore timing and subjective output quality were not evaluated.
 - Acceptance applies to the deployments used in this run, not subsequent
   uncommitted runtime changes or a full cold-cache model download.
+
+
+## Unified GPU acceptance
+
+Use the existing deployment and model configuration, not a separate test
+runtime. First prepare the intended deployment using the normal rollout path.
+The following commands are explicit acceptance runs and generate real media:
+
+```bash
+# All four media services, two sequential generation requests per service,
+# and one cloud-reference image edit for each editing-capable service.
+uv run python -m tools.test_gpu_inference
+
+# Quick validation of the two cu132 services.
+uv run python -m tools.test_gpu_inference moss minimax-omni --rounds 1
+
+# Strict upgrade acceptance; requires cu132 for vLLM and cu134 for SGLang.
+uv run python -m tools.test_gpu_inference --upgrade-targets --require-restore
+```
+
+The runner shares the existing batch submission helper and Volume result
+integrity utilities, records durable call IDs and exact deployment versions,
+streams and verifies hashes, decodes images and complete video streams, and
+uses the first generated cloud image as the edit input. Video acceptance
+requires ffprobe and ffmpeg on PATH. Default concurrency is two services;
+each service's operations remain sequential. No automatic retries or
+deployment changes are performed by the test runner.
+
+Reports are written to a unique ignored .runtime/gpu-smoke directory. An
+incomplete run exits nonzero; inspect the individual batch receipts before
+any deliberate retry. A timeout or lost reply is not proof that a GPU call
+was cancelled. First/subsequent request timings are not asserted to be
+cold/warm timings; the live deployment diagnostic records snapshot and
+resource evidence for the probed container. --require-restore requires a
+positive restore receipt for snapshot-enabled models, but does not force
+container termination. Expected package versions are recorded from the
+exact deployment lock, not measured from the running engine's environment.
