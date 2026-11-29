@@ -7,7 +7,7 @@ validation. Pin registry alternatives to an immutable manifest digest.
 
 | Service | Base image | Installation |
 | --- | --- | --- |
-| MOSS | Modal Debian Slim, Python 3.12 | vLLM/Omni 0.32.0, CUDA backend cu130; prefetch vLLM kernels |
+| MOSS | Modal Debian Slim, Python 3.12 | vLLM 0.34.1rc1 Nightly / Omni 0.34.0, CUDA backend cu132; prefetch vLLM kernels |
 | Pika | Modal Debian Slim, Python 3.12 | Verified official SGLang nightly wheel, CUDA wheel links, FFmpeg |
 | MiniMax H3 Image | Modal Debian Slim, Python 3.12 | Same verified SGLang nightly wheel and CUDA wheel links |
 | Qwen3.8 Pi | External SGLang backend; archived vLLM spec unchanged | Native wheel import/CLI audit passed; model store unavailable for GPU test |
@@ -53,19 +53,19 @@ require downloading the weights again.
 
 ## Locked engine dependencies (Linux / CUDA)
 
-MOSS and MiniMax Omni reference `runtime/serving/locks/vllm-omni-0.34.0-cu130.txt` through `uv_requirements`. The model specifications retain their top-level engine pins. The shared builder pins uv 0.12.5 (verified official registry tag), rejects missing or stale locks and installs with `uv_pip_install(requirements=...)`, `--require-hashes`, the official PyPI index and explicit CUDA backend. Lock changes affect the deployment fingerprint of models that reference the lock.
+MOSS and MiniMax Omni reference `runtime/serving/locks/vllm-omni-0.34.0-nightly-cu132.txt` through `uv_requirements`. The model specifications retain their top-level engine pins. The shared builder pins uv 0.12.5 (verified official registry tag), rejects missing or stale locks and installs with `uv_pip_install(requirements=...)`, `--require-hashes`, the official PyPI index and explicit CUDA backend. Lock changes affect the deployment fingerprint of models that reference the lock.
 
 `uv_only_binary` accepts `true` (all packages) or a list of critical binary packages. Omni restricts vLLM, vLLM-Omni, PyTorch, FlashInfer and Triton to wheels. The existing pure-Python openai-whisper source distribution is permitted. Pika and MiniMax SGLang reference the shared `sglang-20261124-cu130.txt` lock and retain the binary-only policy.
 
-To refresh the Omni lock, create a temporary engine.in containing vllm==0.34.0, vllm-omni==0.34.0 and flashinfer-python==0.7.3 (one requirement per line). Resolve for the remote platform, not Windows:
+To refresh the Omni lock, use the commit-pinned input `experiments/cuda-wheel-upgrade/vllm-cu132.in`. Resolve for the remote platform, not Windows:
 
 ```bash
 uv pip compile --no-config --python-version 3.12 \
-  --python-platform x86_64-manylinux_2_39 --torch-backend cu130 \
+  --python-platform x86_64-manylinux_2_39 --torch-backend cu132 \
   --index-url https://pypi.org/simple \
   --only-binary vllm,vllm-omni,torch,flashinfer-python,triton \
-  --generate-hashes --no-header --no-annotate engine.in \
-  -o runtime/serving/locks/vllm-omni-0.34.0-cu130.txt
+  --generate-hashes --no-header --no-annotate experiments/cuda-wheel-upgrade/vllm-cu132.in \
+  -o runtime/serving/locks/vllm-omni-0.34.0-nightly-cu132.txt
 ```
 
 To refresh the SGLang lock, use the existing official direct Wheel requirement from the model's uv_packages as the input, add --extra-index-url https://docs.sglang.ai/whl/cu130/, replace the binary package list with --only-binary=:all:, and output sglang-20261124-cu130.txt. Keep the direct Wheel URL and its SHA-256 fragment intact.

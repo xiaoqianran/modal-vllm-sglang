@@ -8,6 +8,32 @@ from runtime.config.storage import VOLUME_MOUNT, VOLUME_VERSION, VOLUME_SUB_PATH
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def validate_cuda_lock(requirements, backend):
+    """Reject a stale or mixed CUDA lock before creating the inference image."""
+    if not backend:
+        return
+    from urllib.parse import unquote
+
+    torch_versions = []
+    for requirement in requirements:
+        line = unquote(requirement)
+        name = re.split(r"==|\s+@\s+", line, maxsplit=1)[0]
+        if name == "torch":
+            match = re.fullmatch(r"torch==[^+\s]+\+(cu\d{3})", line)
+            if not match:
+                raise ValueError(f"Engine requirements must pin torch with +{backend}")
+            torch_versions.append(match.group(1))
+        # Version tags in explicit pins and wheel filenames are evidence of
+        # the intended CUDA build. Untagged wheels still need resolver/GPU checks.
+        if " @ " in line:
+            line = line.split(" @ ", 1)[1].split("#", 1)[0].rsplit("/", 1)[-1]
+        for variant in re.findall(r"\+(cu\d{3})(?=[.\-\s]|$)", line):
+            if variant != backend:
+                raise ValueError(f"CUDA lock mismatch: {name} uses {variant}, expected {backend}")
+    if torch_versions != [backend]:
+        raise ValueError(f"Engine requirements must pin exactly one torch +{backend} build")
+
+
 def model_volume():
     """Project storage shared by model workers and SDK clients."""
     return modal.Volume.from_name(runtime_volume_name(), create_if_missing=True, version=VOLUME_VERSION)
@@ -57,6 +83,7 @@ def runtime_image(base, *, env, files=(), commands=(), uv_packages=(),
             for package in uv_packages:
                 if re.sub(r"\[[^\]]*\]", "", package) not in locked:
                     raise ValueError(f"Engine requirements do not match {package}; refresh {uv_requirements}")
+            validate_cuda_lock(locked, uv_torch_backend)
             flags.append("--require-hashes")
         options = {"extra_options": " ".join(flags)} if flags else {}
         if uv_extra_index_url:
