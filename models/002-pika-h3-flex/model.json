@@ -20,6 +20,10 @@
   "image": "debian_slim",
   "proxy_port": 30020,
   "frame_transport": "keyframes",
+  "gpu_command_overrides": {
+    "B200": {"--dit-cpu-offload": "false"},
+    "B300": {"--dit-cpu-offload": "false"}
+  },
   "command": [
     "python",
     "-m",
@@ -37,8 +41,10 @@
     "text_encoder,vae",
     "--layerwise-resident-layers",
     "video_vae=36",
-    "--warmup-resolutions",
-    "864x480"
+    "--warmup-mode",
+    "off",
+    "--dit-cpu-offload",
+    "true"
   ],
   "defaults": {
     "task": "t2va",

@@ -92,6 +92,20 @@ def validate(spec):
             raise ValueError("cache_directory must be inside /data")
     if not isinstance(spec["command"], list) or not spec["command"] or not all(isinstance(x, str) for x in spec["command"]):
         raise ValueError("command must be a nonempty argv list")
+    overrides = spec.get("gpu_command_overrides", {})
+    if not isinstance(overrides, dict):
+        raise ValueError("gpu_command_overrides must be an object")
+    for gpu_name, rule in overrides.items():
+        if not re.fullmatch(r"[A-Z0-9]+", gpu_name) or not isinstance(rule, dict) or not rule:
+            raise ValueError("Invalid GPU command override")
+        for flag, value in rule.items():
+            argv = spec["command"]
+            if (not flag.startswith("--") or argv.count(flag) != 1
+                    or argv.index(flag) + 1 >= len(argv)
+                    or argv[argv.index(flag) + 1].startswith("--")
+                    or not isinstance(value, str) or value.startswith("--")
+                    or "{" in value or "}" in value):
+                raise ValueError("GPU command override must replace an existing option value")
     if not isinstance(spec["defaults"], dict) or not isinstance(spec["options"], dict):
         raise ValueError("defaults/options must be objects")
     if not all(isinstance(rule, dict) for rule in spec["options"].values()):

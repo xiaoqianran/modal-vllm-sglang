@@ -127,7 +127,20 @@ class ModelRuntime:
             if spec.get("local_encoder_view"):
                 from runtime.config.model_cache import local_encoder_view
                 paths = {**paths, "model": local_encoder_view(paths)}
-            self.process = subprocess.Popen(command_argv(spec, paths))
+            if spec.get("gpu_command_overrides"):
+                gpu_name = snapshot_environment(spec).get("gpu_name")
+                argv = command_argv(spec, paths, gpu_name=gpu_name)
+                print(json.dumps({
+                    "event": "gpu_command_selected",
+                    "service": spec["service"],
+                    "gpu_name": gpu_name,
+                    "overrides": {flag: argv[argv.index(flag) + 1]
+                                  for rule in spec["gpu_command_overrides"].values()
+                                  for flag in rule},
+                }), flush=True)
+            else:
+                argv = command_argv(spec, paths)
+            self.process = subprocess.Popen(argv)
             wait_for_health(
                 self.process,
                 f"http://127.0.0.1:{spec.get('port', 8000)}/health",

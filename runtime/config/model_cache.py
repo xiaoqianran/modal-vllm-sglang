@@ -205,7 +205,7 @@ def prepare_cache(spec, volume, root=None, *, refresh=False, migrate_only=False)
     return {"ready": True, "fingerprint": intent_digest(record)}
 
 
-def command_argv(spec, paths):
+def command_argv(spec, paths, *, gpu_name=None):
     values = {"model": spec["model"], "port": str(spec.get("port", 8000)),
               "model_path": str(paths["model"]),
               **{name + "_path": str(path) for name, path in paths.items()}}
@@ -221,6 +221,16 @@ def command_argv(spec, paths):
             if not isinstance(structured, dict):
                 raise ValueError(f"Unknown command placeholder: {arg}")
         argv.append(arg)
+    if gpu_name:
+        import re
+        tokens = set(re.findall(r"[A-Z0-9]+", gpu_name.upper()))
+        overrides = spec.get("gpu_command_overrides", {})
+        matches = [rule for name, rule in overrides.items() if name in tokens]
+        if len(matches) > 1:
+            raise ValueError("Ambiguous GPU command override")
+        if matches:
+            for flag, value in matches[0].items():
+                argv[argv.index(flag) + 1] = value
     return argv
 
 
