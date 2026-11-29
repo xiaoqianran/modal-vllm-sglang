@@ -458,7 +458,12 @@ class ModelRuntime:
             # The output identity is still held by generate_one.
             if isinstance(record, Future):
                 before = time.perf_counter()
-                with telemetry.span("save", operation="await_publication"):
+                if image_pipeline:
+                    with telemetry.span("save", operation="await_publication"):
+                        record = record.result()
+                else:
+                    # Video telemetry is sealed before the completed commit.
+                    # Receipt latency remains in the structured completion log.
                     record = record.result()
                 timings["publication_wait_seconds"] = time.perf_counter() - before
                 if "batch_commit_seconds" in record:

@@ -128,3 +128,27 @@ publication_wait_seconds、publication_commit_seconds；`volume_commit` 日志
 配置变化会改变 spec hash 和结果命名空间；必须先排空原版本批次，再部署，
 旧任务继续按原版身份恢复，不自动迁移或重发。直接 HTTP API 不属于此次
 正式 SDK 推理锁的并发保证范围。
+
+
+## GPU Snapshot 与安全 Group Commit
+
+- 恢复 Pika 的 `memory_snapshot: gpu`；保留 PRO 6000 → B200+ → H200、
+  4 CPU / 24 GiB、双输入、单推理槽及 60 秒缩容。历史关闭发生于增加 GPU
+  回退的提交 7749657，提交记录未说明必须关闭的原因。快照由 Modal 针对
+  兼容 Worker 创建；新部署及硬件变化可能重新捕获。恢复前核对实际 GPU
+  型号和模型缓存身份，已知型号不匹配时拒绝引擎准入。此前的快照命中
+  结果不能替代当前 CUDA/GPU 配置的实测。
+- 复用 SerializedCommitVolume，采用请求登记、最多 25 ms 合并窗口、单次
+  物理 commit 及逐请求回执。只有在本轮切分点前已登记的持久化请求才能共享
+  回执；执行期间到达的请求必须等待下一轮。任何失败均传播给本轮所有成员，
+  不自动重试或推断成功。原有四个逻辑业务屏障及媒体先于 completed 回执的
+  顺序不变。顺序依赖的屏障不可合并；无并发时仍分别提交。
+- 正常视频结果的遥测 manifest 在 collecting 成功之后、completed commit
+  之前写入，与最终回执共用提交；大于 64 MiB 的同步回退也采用相同顺序。
+  失败路径、遥测写入失败和图片原有发布行为仍保留。最终回执等待时长及
+  物理 commit 耗时由结构化日志记录，不将尚未结束的最终 commit 伪装成
+  manifest 中已完成的耗时。正常视频不再单独为 manifest 提交第五次 commit。
+- `volume_commit.requests` 表示物理提交覆盖的逻辑请求数；该日志还记录
+  锁/合并等待、实际提交耗时及状态。须用真实批次验证实际合并率、GPU 间隔
+  和吞吐；线程测试不代表 Modal 存储时延或快照恢复成功。生产更新前应排空
+  旧批次，避免配置哈希变化影响旧任务恢复。

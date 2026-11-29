@@ -207,6 +207,11 @@ def execute(spec, items, prefix, volume, cache_fingerprint="unverified", recorde
                     if not target.exists():
                         atomic_write(target, blob)
                 def finish():
+                    # The media barrier has succeeded. Stage the optional
+                    # telemetry manifest before the completed barrier so both
+                    # are persisted by the same physical commit.
+                    if spec["kind"] == "video":
+                        stage_telemetry(telemetry, row)
                     row["status"] = "completed"
                     atomic_json(metadata, row)
                 return row, finish
@@ -227,10 +232,21 @@ def execute(spec, items, prefix, volume, cache_fingerprint="unverified", recorde
         with telemetry.span("save", bytes=len(data)) as fields:
             fields["commit_ms"] = commit_ms
             atomic_json(metadata, record)
-            commit_checkpoint("collecting")
+            if spec["kind"] != "video":
+                commit_checkpoint("collecting")
             from runtime.utils.files import atomic_write
             if not target.exists():
                 atomic_write(target, data)
+            if spec["kind"] == "video":
+                # Large-video fallback has the same media-before-receipt
+                # durability boundary as the bounded background writer.
+                commit_checkpoint("collecting")
+            else:
+                record["status"] = "completed"
+                atomic_json(metadata, record)
+                commit_checkpoint("completed")
+        if spec["kind"] == "video":
+            stage_telemetry(telemetry, record)
             record["status"] = "completed"
             atomic_json(metadata, record)
             commit_checkpoint("completed")
@@ -238,9 +254,19 @@ def execute(spec, items, prefix, volume, cache_fingerprint="unverified", recorde
         yield record
 
 
+def stage_telemetry(recorder, record):
+    """Write a final manifest; its caller owns the next durable barrier."""
+    if recorder.writer is None:
+        return
+    try:
+        record["telemetry"] = recorder.writer.publish(record["telemetry"])
+    except Exception as exc:
+        record["telemetry_error"] = type(exc).__name__
+
+
 def publish_telemetry(recorder, metadata, record, volume, *, background=False):
     """Optional metadata publication cannot turn successful generation into failure."""
-    if recorder.writer is None:
+    if recorder.writer is None or (record.get("telemetry") or {}).get("final"):
         return
     try:
         reference = record.get("telemetry") or recorder.writer.reference()

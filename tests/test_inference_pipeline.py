@@ -464,3 +464,58 @@ def test_video_explicit_submit_rejection_allows_following_job(tmp_path, video_ru
     assert not getattr(runtime, "video_uncertain", False)
     assert run(runtime, item("second"))["status"] == "completed"
     assert submit.call_count == 2
+
+
+@pytest.mark.parametrize("oversized", [False, True])
+def test_video_telemetry_piggybacks_completed_commit(tmp_path, video_runtime, oversized):
+    from runtime.telemetry.storage import Writer
+    runtime, submit, wait, content = video_runtime
+    writer = Writer(tmp_path / "telemetry", relative="telemetry")
+    runtime.telemetry = Recorder(writer, task_id="task", job_key="job")
+    first = metadata(tmp_path, "first")
+    observed = []
+
+    def commit():
+        row = files.read_json(first)
+        manifest = (tmp_path / row["telemetry"]["manifest_path"]
+                    if row.get("telemetry") else None)
+        observed.append((row["status"], bool(manifest and manifest.is_file())))
+        if row["status"] in {"collecting", "completed"}:
+            assert (first.parent / "first.mp4").read_bytes() == MP4
+        if row["status"] == "completed":
+            assert row["telemetry"]["final"]
+            assert row["telemetry"]["complete"]
+            stored = files.read_json(manifest)
+            assert stored["final"] and stored["paths"]
+            for shard in stored["paths"]:
+                assert hashlib.sha256((tmp_path / shard["path"]).read_bytes()).hexdigest() == shard["sha256"]
+
+    runtime.volume.volume.commit.side_effect = commit
+    try:
+        from runtime.serving.preview_batch import MAX_ORIGINAL
+        with patch("runtime.serving.preview_batch.MAX_ORIGINAL", len(MP4) - 1 if oversized else MAX_ORIGINAL), \
+             patch.object(writer, "publish_async", wraps=writer.publish_async) as publish_async:
+            row = run(runtime, item("first"))
+            publish_async.assert_not_called()
+        assert row["status"] == "completed"
+        assert observed == [("submitting", False), ("running", False),
+                            ("collecting", False), ("completed", True)]
+    finally:
+        writer.close()
+
+
+def test_optional_telemetry_failure_does_not_prevent_video_completion(tmp_path, video_runtime):
+    from runtime.telemetry.storage import Writer
+    runtime, submit, wait, content = video_runtime
+    writer = Writer(tmp_path / "telemetry", relative="telemetry")
+    runtime.telemetry = Recorder(writer)
+    try:
+        with patch.object(writer, "publish", side_effect=OSError("telemetry unavailable")), \
+             patch.object(writer, "publish_async") as fallback:
+            result = run(runtime, item("first"))
+            assert result["status"] == "completed"
+            assert result["telemetry_error"] == "OSError"
+            fallback.assert_called_once()
+        assert runtime.volume.volume.commit.call_count == 4
+    finally:
+        writer.close()
