@@ -112,3 +112,42 @@ def test_sequential_barriers_are_never_collapsed():
     volume.commit()
     volume.commit()
     assert backend.commit.call_count == 2
+
+
+def test_adaptive_window_tracks_successful_physical_latency():
+    backend = Mock()
+    volume = SerializedCommitVolume(backend)
+    assert volume._coalesce_window() == .025
+    volume.last_commit_seconds = 4.0
+    assert volume._coalesce_window() == .100
+    volume.last_commit_seconds = .2
+    assert volume._coalesce_window() == .025
+    assert SerializedCommitVolume(backend, coalesce_seconds=0)._coalesce_window() == 0
+
+
+def test_slow_volume_groups_writer_arriving_after_original_window():
+    from time import sleep
+    backend = Mock()
+    volume = SerializedCommitVolume(backend)
+    volume.last_commit_seconds = 4
+    entered, release = Event(), Event()
+
+    def commit():
+        entered.set()
+        assert release.wait(TIMEOUT)
+        return "shared"
+
+    backend.commit.side_effect = commit
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        try:
+            first = pool.submit(volume.commit)
+            wait_pending(volume, 1)
+            sleep(.045)
+            second = pool.submit(volume.commit)
+            assert entered.wait(TIMEOUT)
+            assert not first.done() and not second.done()
+            assert backend.commit.call_count == 1
+        finally:
+            release.set()
+        assert first.result(TIMEOUT) == second.result(TIMEOUT) == "shared"
+    assert backend.commit.call_count == 1

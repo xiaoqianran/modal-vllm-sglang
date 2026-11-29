@@ -140,15 +140,25 @@ class SerializedCommitVolume:
     executes the physical commit on behalf of the pending group; all other
     callers wait for that exact receipt. No extra service or worker thread.
     """
-    def __init__(self, volume, *, coalesce_seconds=0.025):
+    def __init__(self, volume, *, coalesce_seconds=None):
         from threading import Condition
-        if coalesce_seconds < 0:
+        if coalesce_seconds is not None and coalesce_seconds < 0:
             raise ValueError("Invalid commit coalescing interval")
         self.volume = volume
         self.cv = Condition()
         self.pending = []
         self.active = False
         self.coalesce_seconds = coalesce_seconds
+        self.last_commit_seconds = 0.0
+
+    def _coalesce_window(self):
+        if self.coalesce_seconds is not None:
+            return self.coalesce_seconds
+        # Production logs show that the media writer frequently registers
+        # 35-50 ms after the next submitting checkpoint. At a multi-second
+        # physical commit cost, a bounded window avoids an extra full RPC.
+        # Fast Volume V2 retains the original short window.
+        return 0.100 if self.last_commit_seconds >= 1.0 else 0.025
 
     def commit(self):
         import json
@@ -165,10 +175,12 @@ class SerializedCommitVolume:
                 if ticket.done():
                     return ticket.result()
                 self.active = True
+                window = self._coalesce_window()
+                coalescing = perf_counter()
                 try:
                     # Only a short, bounded window; never wait for a full batch.
                     self.cv.wait_for(lambda: len(self.pending) >= 2,
-                                     timeout=self.coalesce_seconds)
+                                     timeout=window)
                 except BaseException:
                     self.active = False
                     raise
@@ -196,6 +208,10 @@ class SerializedCommitVolume:
         finally:
             elapsed = perf_counter() - started
             with self.cv:
+                # Use measured physical RPC time, not contention or batching time.
+                # A failed commit must not change the successful latency baseline.
+                if status == "completed":
+                    self.last_commit_seconds = elapsed
                 self.active = False
                 self.cv.notify_all()
             # Diagnostics must not hold the commit lock or change its result.
@@ -205,6 +221,8 @@ class SerializedCommitVolume:
                                   "requests": len(group),
                                   "started_monotonic_seconds": started,
                                   "lock_wait_seconds": started - requested,
+                                  "coalesce_window_seconds": window,
+                                  "coalesce_wait_seconds": started - coalescing,
                                   "commit_seconds": elapsed}), flush=True)
             except Exception:
                 pass
