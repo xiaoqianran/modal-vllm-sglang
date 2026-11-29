@@ -51,8 +51,8 @@ def execute(spec, items, prefix, volume, cache_fingerprint="unverified", recorde
               if spec["kind"] == "image" else SGLangVideoClient(f"http://127.0.0.1:{port}"))
     if result_writer is not None and len(prepared) != 1:
         raise ValueError("Deferred publication requires one formal item")
-    if inference_lock is not None and (spec["kind"] != "image" or len(prepared) != 1):
-        raise ValueError("Pipelined inference requires one formal image item")
+    if inference_lock is not None and len(prepared) != 1:
+        raise ValueError("Pipelined inference requires one formal item")
     for item, payload, signature in prepared:
         context = item.get("_telemetry", {})
         telemetry = (recorder or Recorder()).bind(**{key: context[key] for key in ("task_id", "job_key") if key in context})
@@ -162,26 +162,26 @@ def execute(spec, items, prefix, volume, cache_fingerprint="unverified", recorde
                     if spec["kind"] == "video" and on_video_uncertain is not None:
                         on_video_uncertain()
                     raise
-        if spec["kind"] == "video":
-            telemetry = telemetry.bind(engine_job_id=str(job))
-            engine_terminal = False
-            def remember_failure(remote):
-                nonlocal engine_terminal
-                engine_terminal = remote.get("status") in TERMINAL
-                if engine_terminal and remote.get("status") != "completed":
-                    record = read_json(metadata)
-                    record["status"] = "failed"
-                    atomic_json(metadata, record)
-                    volume.commit()
-            try:
-                with telemetry.span("generate", operation="video_wait"):
-                    client.wait(job, timeout=spec.get("timeout", 3600), poll=0.5, on_status=remember_failure)
-            except BaseException:
-                if not engine_terminal and on_video_uncertain is not None:
-                    on_video_uncertain()
-                raise
-            with telemetry.span("generate", operation="video_fetch"):
-                data = client.content(job)
+            if spec["kind"] == "video":
+                telemetry = telemetry.bind(engine_job_id=str(job))
+                engine_terminal = False
+                def remember_failure(remote):
+                    nonlocal engine_terminal
+                    engine_terminal = remote.get("status") in TERMINAL
+                    if engine_terminal and remote.get("status") != "completed":
+                        record = read_json(metadata)
+                        record["status"] = "failed"
+                        atomic_json(metadata, record)
+                        volume.commit()
+                try:
+                    with telemetry.span("generate", operation="video_wait"):
+                        client.wait(job, timeout=spec.get("timeout", 3600), poll=0.5, max_poll=2.0, on_status=remember_failure)
+                except BaseException:
+                    if not engine_terminal and on_video_uncertain is not None:
+                        on_video_uncertain()
+                    raise
+                with telemetry.span("generate", operation="video_fetch"):
+                    data = client.content(job)
         # The bounded writer must not introduce a new output-size restriction.
         if result_writer is not None:
             from runtime.serving.preview_batch import MAX_ORIGINAL

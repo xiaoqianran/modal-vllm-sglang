@@ -129,14 +129,15 @@ class SGLangVideoClient:
                                    "Inspect persisted results before explicitly creating a new task.") from exc
             raise
 
-    def wait(self, job_id, *, timeout=3600, poll=2, status_timeout=180,
-             attempts=2, on_status=None):
+    def wait(self, job_id, *, timeout=3600, poll=2, max_poll=None,
+             status_timeout=180, attempts=2, on_status=None):
         def check():
             state = self.status(job_id, timeout=status_timeout, attempts=attempts)
             if on_status is not None:
                 on_status(state)
             return state
-        return poll_job(check, timeout=timeout, interval=poll, label=f"Video {job_id}")
+        return poll_job(check, timeout=timeout, interval=poll, max_interval=max_poll,
+                        label=f"Video {job_id}")
 
     def content(self, job_id, *, timeout=600, attempts=2):
         blob = request_bytes(

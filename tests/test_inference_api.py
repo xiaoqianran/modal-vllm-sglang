@@ -53,6 +53,18 @@ class ImageClientTests(unittest.TestCase):
 
 
 class VideoClientTests(unittest.TestCase):
+    def test_adaptive_polling_backs_off_and_resets_on_state_change(self):
+        client = SGLangVideoClient("http://localhost")
+        states = [{"status": state} for state in
+                  ("queued", "queued", "queued", "queued", "running",
+                   "running", "running", "completed")]
+        with patch.object(client, "status", side_effect=states), \
+             patch("runtime.utils.http.time.sleep") as sleep:
+            self.assertEqual(client.wait("job", timeout=30, poll=.5, max_poll=2),
+                             {"status": "completed"})
+        self.assertEqual([call.args[0] for call in sleep.call_args_list],
+                         [.5, 1, 2, 2, .5, 1, 2])
+
     def test_submit_wait_content_and_generate(self):
         client = SGLangVideoClient("http://localhost:30011/")
         calls = []

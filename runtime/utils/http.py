@@ -49,14 +49,17 @@ def request_bytes(url, payload=None, *, timeout=120, attempts=1, headers=None):
 
 def request_json(url, payload=None, *, timeout=120, attempts=1, headers=None):
     options = {"headers": headers} if headers else {}
-    return json.loads(request_bytes(url, payload, timeout=timeout, attempts=attempts, **options))
+    return json.loads(request_bytes(url, payload, timeout=timeout, attempts=attempts,
+                                    **options).decode("utf-8-sig"))
 
 
-def poll_job(fetch_status, *, timeout=3600, interval=2, completed="completed",
-             failed=("failed", "cancelled"), label="job"):
-    if timeout <= 0 or interval <= 0:
-        raise ValueError("timeout and interval must be positive")
+def poll_job(fetch_status, *, timeout=3600, interval=2, max_interval=None,
+             completed="completed", failed=("failed", "cancelled"), label="job"):
+    ceiling = interval if max_interval is None else max_interval
+    if timeout <= 0 or interval <= 0 or ceiling < interval:
+        raise ValueError("Invalid timeout or polling interval")
     deadline = time.monotonic() + timeout
+    previous, delay = None, interval
     while time.monotonic() < deadline:
         status = fetch_status()
         state = status.get("status")
@@ -64,5 +67,7 @@ def poll_job(fetch_status, *, timeout=3600, interval=2, completed="completed",
             return status
         if state in failed:
             raise RuntimeError(f"{label} {state}: {status}")
-        time.sleep(min(interval, max(0, deadline - time.monotonic())))
+        delay = min(ceiling, delay * 2) if state == previous else interval
+        previous = state
+        time.sleep(min(delay, max(0, deadline - time.monotonic())))
     raise TimeoutError(f"{label} exceeded {timeout}s")

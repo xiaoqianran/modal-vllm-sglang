@@ -93,6 +93,14 @@ def prepare_request(payload, spec):
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
+    def log_request(self, code="-", size="-"):
+        path = urlparse(self.path).path
+        if (self.command == "GET" and code == 200
+                and path.startswith("/v1/videos/")
+                and path.count("/") == 3):
+            return
+        super().log_request(code, size)
+
     def _fail(self, code, message, *, rejected=False):
         body = json.dumps({"error": str(message)}).encode()
         self.send_response(code)

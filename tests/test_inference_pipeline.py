@@ -344,6 +344,38 @@ def test_video_overlaps_publication_without_concurrent_engine_jobs(tmp_path, vid
             release_write.set()
 
 
+def test_video_writer_backpressure_does_not_hold_engine_slot(tmp_path, video_runtime):
+    runtime, submit, wait, content = video_runtime
+    enqueue = runtime.result_writer.enqueue_publication
+    first_enqueuing, release_enqueue, second_submitted = (threading.Event() for _ in range(3))
+
+    def delayed_enqueue(blob, write):
+        if not first_enqueuing.is_set():
+            first_enqueuing.set()
+            assert release_enqueue.wait(TIMEOUT)
+        return enqueue(blob, write)
+
+    def submit_job(payload, **kwargs):
+        if payload["prompt"] == "second":
+            second_submitted.set()
+        return payload["prompt"]
+
+    submit.side_effect = submit_job
+    with patch.object(runtime.result_writer, "enqueue_publication", side_effect=delayed_enqueue), \
+         ThreadPoolExecutor(max_workers=2) as pool:
+        try:
+            first = pool.submit(run, runtime, item("first"))
+            assert first_enqueuing.wait(TIMEOUT)
+            second = pool.submit(run, runtime, item("second"))
+            assert second_submitted.wait(TIMEOUT)
+            assert not first.done()
+            release_enqueue.set()
+            assert second.result(timeout=TIMEOUT)["status"] == "completed"
+            assert first.result(timeout=TIMEOUT)["status"] == "completed"
+        finally:
+            release_enqueue.set()
+
+
 @pytest.mark.parametrize("phase", ["submit", "running_commit", "wait"])
 def test_uncertain_video_job_blocks_further_engine_admission(tmp_path, video_runtime, phase):
     runtime, submit, wait, content = video_runtime

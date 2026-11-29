@@ -19,7 +19,7 @@ from runtime.utils.files import read_json
 from runtime.config.model_spec import ROOT, validate
 from runtime.config.model_cache import cache_directory, verify_cache, command_argv
 from runtime.telemetry.recorder import Recorder
-from runtime.serving.inference_execution import execute, inference_slot, publish_telemetry
+from runtime.serving.inference_execution import execute, publish_telemetry
 from runtime.utils.outputs import validate_path_component
 from runtime.serving.deployment_probe import assert_deployment_version, register_probes
 
@@ -457,16 +457,15 @@ class ModelRuntime:
                 "container": os.environ.get("MODAL_TASK_ID"),
                 "input": modal.current_input_id(),
             }), flush=True)
-            with inference_slot(None if image_pipeline else self.batch_lock, telemetry, timings):
-                record = next(execute(
-                    spec, [item], prefix, self.volume, self.cache_fingerprint,
-                    recorder=telemetry, background_telemetry=True,
-                    ensure_engine=self._ensure_engine if image_pipeline else self._ensure_video_admission,
-                    result_writer=writer,
-                    inference_lock=self.batch_lock if image_pipeline else None,
-                    timings=timings,
-                    on_video_uncertain=None if image_pipeline else self._mark_video_uncertain,
-                ))
+            record = next(execute(
+                spec, [item], prefix, self.volume, self.cache_fingerprint,
+                recorder=telemetry, background_telemetry=True,
+                ensure_engine=self._ensure_engine if image_pipeline else self._ensure_video_admission,
+                result_writer=writer,
+                inference_lock=self.batch_lock,
+                timings=timings,
+                on_video_uncertain=None if image_pipeline else self._mark_video_uncertain,
+            ))
             # Never keep the engine slot while the bounded writer commits.
             # The output identity is still held by generate_one.
             if isinstance(record, Future):
