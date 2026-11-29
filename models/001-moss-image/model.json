@@ -17,11 +17,11 @@
   "image": "debian_slim",
   "python_version": "3.12",
   "uv_packages": [
-    "vllm @ https://wheels.vllm.ai/77b42a28490136bfc7743b2f2a09764b60b2e26d/vllm-0.34.1rc1.dev341%2Bg77b42a284-cp38-abi3-manylinux_2_28_x86_64.whl",
-    "vllm-omni==0.34.0"
+    "vllm-omni==0.34.0",
+    "vllm==0.34.0"
   ],
-  "uv_torch_backend": "cu132",
-  "uv_requirements": "vllm-omni-0.34.0-nightly-cu132.txt",
+  "uv_torch_backend": "cu130",
+  "uv_requirements": "vllm-omni-0.34.0-cu130.txt",
   "uv_only_binary": [
     "vllm",
     "vllm-omni",
@@ -31,9 +31,9 @@
   ],
   "build_commands": [
     "flashinfer install-cubin-wheel",
-    "flashinfer install-jit-cache-wheel --cuda-version 13.2 --mode minimal --sm sm120",
+    "flashinfer install-jit-cache-wheel --cuda-version 13.0 --mode minimal --sm sm120",
     "apt-get update && apt-get install -y --no-install-recommends libxcb1 libgl1 libglib2.0-0 && rm -rf /var/lib/apt/lists/*",
-    "python -c 'import cv2; from vllm_omni.entrypoints.cli.main import main; print(cv2.__version__)'"
+    "python -c 'import cv2; from vllm_omni.entrypoints.cli.main import main; print(cv2.__version__); from importlib.util import find_spec; assert find_spec(\"vllm._C_stable_libtorch\") is not None, \"Missing vLLM CUDA extension\"'"
   ],
   "command": [
     "vllm",

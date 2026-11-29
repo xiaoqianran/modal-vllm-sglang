@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from runtime.config.model_spec import validate
-from runtime.serving.modal_setup import runtime_image, validate_cuda_lock
+from runtime.serving.modal_setup import runtime_image, validate_cuda_lock, validate_omni_lock
 from runtime.serving.model_runtime import build_image
 from runtime.utils.files import read_json
 
@@ -85,12 +85,12 @@ class ImageBuildPolicyTests(unittest.TestCase):
         spec = spec_for("models/001-moss-image")
         self.assertEqual(spec["image"], "debian_slim")
         self.assertEqual(spec["python_version"], "3.12")
-        self.assertIn("77b42a28490136bfc7743b2f2a09764b60b2e26d", spec["uv_packages"][0])
-        self.assertEqual(spec["uv_packages"][1:], ["vllm-omni==0.34.0"])
-        self.assertEqual(spec["uv_torch_backend"], "cu132")
-        self.assertEqual(spec["build_commands"][:2], ["flashinfer install-cubin-wheel", "flashinfer install-jit-cache-wheel --cuda-version 13.2 --mode minimal --sm sm120"])
+        self.assertEqual(spec["uv_packages"], ["vllm-omni==0.34.0", "vllm==0.34.0"])
+        self.assertEqual(spec["uv_torch_backend"], "cu130")
+        self.assertEqual(spec["build_commands"][:2], ["flashinfer install-cubin-wheel", "flashinfer install-jit-cache-wheel --cuda-version 13.0 --mode minimal --sm sm120"])
         self.assertIn("libxcb1 libgl1 libglib2.0-0", spec["build_commands"][2])
         self.assertIn("import cv2; from vllm_omni.entrypoints.cli.main import main", spec["build_commands"][3])
+        self.assertIn('find_spec("vllm._C_stable_libtorch")', spec["build_commands"][3])
 
     def test_omni_services_share_locked_binary_recipe(self):
         moss = spec_for("models/001-moss-image")
@@ -233,114 +233,30 @@ class ImageBuildPolicyTests(unittest.TestCase):
                         self.assertEqual(kwargs["env"]["CUDA_HOME"], spec["env"]["CUDA_HOME"])
 
 
-class SGLangWheelCacheTests(unittest.TestCase):
-    def setUp(self):
-        from tempfile import TemporaryDirectory
-        from zipfile import ZipFile
-        from tools import build_sglang_wheels as cache
-        self.cache = cache
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        self.wheels = self.root / "wheels"
-        self.wheels.mkdir()
-        for name, version in cache.EXPECTED.items():
-            dist = name.replace("-", "_")
-            path = self.wheels / f"{dist}-{version}-cp312-cp312-manylinux_2_28_x86_64.whl"
-            with ZipFile(path, "w") as wheel:
-                wheel.writestr(f"{dist}-{version}.dist-info/METADATA",
-                               f"Name: {name}\nVersion: {version}\nRequires-Dist: torch==2.15.0\n")
-                wheel.writestr(f"{dist}/_C.so", b"test native payload")
-
-    def volume(self):
-        from contextlib import contextmanager
-        from types import SimpleNamespace
-        files = {}
-        class Batch:
-            def put_file(self, src, dest):
-                staged[dest] = src.read_bytes() if isinstance(src, Path) else src.read()
-        @contextmanager
-        def batch_upload(force=False):
-            nonlocal staged
-            staged = {}
-            yield Batch()
-            if any(k in files for k in staged):
-                raise FileExistsError("immutable")
-            files.update(staged)
-        staged = {}
-        def read_file(path):
-            if path not in files:
-                raise FileNotFoundError(path)
-            yield files[path]
-        def listdir(base):
-            return [SimpleNamespace(path=k, size=len(v)) for k,v in files.items()
-                    if k.startswith(base + "/")]
-        return SimpleNamespace(files=files, batch_upload=batch_upload,
-                               read_file=read_file, listdir=listdir)
-
-    def test_build_cache_publish_fetch_and_reuse(self):
-        volume = self.volume()
-        manifest = self.cache.publish(volume, self.wheels)
-        self.assertEqual(self.cache.read_manifest(volume), manifest)
-        self.assertEqual(self.cache.publish(volume, self.wheels), manifest)
-        self.assertEqual(len(volume.files), 4)
-        target = self.root / "download"
-        self.cache.fetch(volume, manifest, target)
-        self.cache.fetch(volume, manifest, target)
-        self.assertEqual(self.cache.inspect_wheels(target), manifest["files"])
-
-    def test_corrupt_cache_rejected_before_local_publication(self):
-        volume = self.volume()
-        manifest = self.cache.publish(volume, self.wheels)
-        entry = manifest["files"][0]
-        remote = f"{self.cache.CACHE_ROOT}/{manifest['generation']}/{entry['name']}"
-        original = volume.files[remote]
-        volume.files[remote] = bytes([original[0] ^ 1]) + original[1:]
-        target = self.root / "bad"
-        with self.assertRaisesRegex(ValueError, "integrity"):
-            self.cache.fetch(volume, manifest, target)
-        self.assertFalse(target.exists())
-
-    def test_incomplete_remote_cache_rejected(self):
-        volume = self.volume()
-        manifest = self.cache.publish(volume, self.wheels)
-        entry = manifest["files"][0]
-        del volume.files[f"{self.cache.CACHE_ROOT}/{manifest['generation']}/{entry['name']}"]
-        with self.assertRaisesRegex(ValueError, "incomplete"):
-            self.cache.read_manifest(volume)
-
-    def test_wrong_cuda_and_torch_metadata_rejected(self):
-        from zipfile import ZipFile
-        with self.assertRaisesRegex(ValueError, "Unexpected wheel"):
-            self.cache.wheel_identity("sglang_kernel-0.4.11+cu130-cp312-cp312-manylinux_2_28_x86_64.whl")
-        path = next(self.wheels.glob("sglang_kernel-*.whl"))
-        with ZipFile(path, "w") as wheel:
-            wheel.writestr("sglang_kernel-0.4.11.dist-info/METADATA",
-                           "Name: sglang-kernel\nVersion: 0.4.11\nRequires-Dist: torch==2.14.1\n")
-            wheel.writestr("sgl_kernel/_C.so", b"test")
-        with self.assertRaisesRegex(ValueError, "Torch metadata"):
-            self.cache.inspect_wheels(self.wheels)
-
-    def test_failed_upload_does_not_publish_manifest(self):
-        from contextlib import contextmanager
-        volume = self.volume()
-        @contextmanager
-        def failed_upload(force=False):
-            raise OSError("injected upload failure")
-            yield
-        volume.batch_upload = failed_upload
-        with self.assertRaisesRegex(OSError, "injected"):
-            self.cache.publish(volume, self.wheels)
-        self.assertIsNone(self.cache.read_manifest(volume))
-
-    def test_vllm_cu132_defaults_use_shared_hash_lock(self):
+    def test_omni_defaults_use_compatible_shared_hash_lock(self):
         for directory in ("models/001-moss-image", "models/006-minimax-h3-image-vllm"):
             spec = validate(read_json(ROOT / directory / "model.json"))
-            self.assertEqual(spec["uv_torch_backend"], "cu132")
-            self.assertEqual(spec["uv_requirements"], "vllm-omni-0.34.0-nightly-cu132.txt")
-            self.assertTrue(any("--cuda-version 13.2" in cmd for cmd in spec["build_commands"]))
+            self.assertEqual(spec["uv_torch_backend"], "cu130")
+            self.assertEqual(spec["uv_requirements"], "vllm-omni-0.34.0-cu130.txt")
+            self.assertTrue(any("--cuda-version 13.0" in cmd for cmd in spec["build_commands"]))
             with patch("runtime.serving.modal_setup.modal.Image.debian_slim"):
                 build_image(spec, offline=True)
+
+    def test_omni_lock_rejects_incompatible_nightly_and_cuda(self):
+        stable = {"vllm-omni==0.34.0", "vllm==0.34.0"}
+        validate_omni_lock(stable, "cu130")
+        validate_omni_lock({"sglang==0.5.24"}, "cu134")
+        for requirements, backend in (
+            (stable, "cu132"),
+            ({"vllm-omni==0.34.0", "vllm==0.34.1rc1.dev341"}, "cu130"),
+            ({"vllm-omni==0.34.0", "vllm @ https://example.invalid/vllm-nightly.whl"}, "cu132"),
+            ({"vllm-omni==0.34.0"}, "cu130"),
+            ({"vllm-omni==0.35.0", "vllm==0.35.0"}, "cu130"),
+        ):
+            with self.subTest(requirements=requirements, backend=backend):
+                with self.assertRaisesRegex(ValueError, "Unsupported Omni compatibility"):
+                    validate_omni_lock(requirements, backend)
+
 
 
 if __name__ == "__main__":

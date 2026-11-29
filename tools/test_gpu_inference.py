@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 import math
+import re
 import time
 import uuid
 
@@ -20,7 +21,7 @@ from runtime.utils.files import atomic_json
 from tools.run_image_batch import media_tools, require_deployment, run_batch
 
 
-TARGETS = {"moss": "cu132", "minimax-omni": "cu132", "minimax": "cu134", "pika": "cu134"}
+SERVICES = ("moss", "minimax-omni", "minimax", "pika")
 IMAGE_PROMPT = "A red ceramic teapot on a pale wooden table beside a small white vase, soft window light, realistic photograph."
 EDIT_PROMPT = "Change the red teapot to cobalt blue. Preserve the table, vase, lighting and camera composition."
 VIDEO_PROMPT = "A small wooden sailboat moves gently across a quiet lake at sunrise, steady camera, natural motion."
@@ -67,18 +68,18 @@ def deployment_evidence(backend, spec, version, timeout):
     return {**info, "probe_seconds": time.perf_counter() - before}
 
 
-def run_service(spec, root, project, *, rounds, timeout, require_restore, upgrade_targets):
+def run_service(spec, root, project, *, rounds, timeout, require_restore, require_cuda):
     service = spec["service"]
     output = root / service
     output.mkdir()
     report_path = output / "report.json"
     report = {"service": service, "status": "running", "backend": spec.get("uv_torch_backend"),
-              "target_backend": TARGETS[service], "stages": [], "diagnostics": []}
+              "required_backend": require_cuda, "stages": [], "diagnostics": []}
     started = time.perf_counter()
     atomic_json(report_path, report)
     try:
-        if upgrade_targets and report["backend"] != report["target_backend"]:
-            raise RuntimeError(f"Config is {report['backend']}, expected {report['target_backend']}")
+        if require_cuda is not None and report["backend"] != require_cuda:
+            raise RuntimeError(f"Config is {report['backend']}, expected {require_cuda}")
         report["expected_packages"] = lock_versions(spec)
         report["package_evidence"] = "expected versions from the exact deployment lock; not live package introspection"
         media_tools(spec["kind"])
@@ -130,20 +131,22 @@ def run_service(spec, root, project, *, rounds, timeout, require_restore, upgrad
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("services", nargs="*", help="Services: " + ", ".join(TARGETS) + " (default: all)")
+    parser.add_argument("services", nargs="*", help="Services: " + ", ".join(SERVICES) + " (default: all)")
     parser.add_argument("--output", type=Path, default=ROOT / ".runtime/gpu-smoke")
     parser.add_argument("--rounds", type=int, default=2, help="Sequential generation requests per model")
     parser.add_argument("--workers", type=int, default=2, help="Concurrent model services, max 4")
     parser.add_argument("--timeout", type=float, default=14400, help="Maximum wait per Modal call")
-    parser.add_argument("--upgrade-targets", action="store_true", help="Require the planned cu132/cu134 targets")
+    parser.add_argument("--require-cuda", metavar="cuNNN", help="Require this configured CUDA backend before submitting any GPU work")
     parser.add_argument("--require-restore", action="store_true", help="Require positive restore evidence for snapshot-enabled services")
     args = parser.parse_args()
-    services = list(dict.fromkeys(args.services or TARGETS))
+    services = list(dict.fromkeys(args.services or SERVICES))
     if not 1 <= args.workers <= 4 or not 1 <= args.rounds <= 5 or not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error("workers=1..4, rounds=1..5 and positive timeout required")
-    unknown = set(services) - TARGETS.keys()
+    unknown = set(services) - set(SERVICES)
     if unknown:
         parser.error(f"Unknown GPU acceptance services: {sorted(unknown)}")
+    if args.require_cuda is not None and not re.fullmatch(r"cu\d{3}", args.require_cuda):
+        parser.error("--require-cuda must be cuNNN, e.g. cu130")
     specs = model_specs()
     missing = set(services) - specs.keys()
     if missing:
@@ -157,7 +160,7 @@ def main():
     with ThreadPoolExecutor(max_workers=min(args.workers, len(services))) as pool:
         futures = {pool.submit(run_service, specs[s], root, project, rounds=args.rounds,
                                timeout=args.timeout, require_restore=args.require_restore,
-                               upgrade_targets=args.upgrade_targets): s for s in services}
+                               require_cuda=args.require_cuda): s for s in services}
         for future in as_completed(futures):
             service = futures[future]
             try:

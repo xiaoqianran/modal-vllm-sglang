@@ -8,6 +8,31 @@ from runtime.config.storage import VOLUME_MOUNT, VOLUME_VERSION, VOLUME_SUB_PATH
 ROOT = Path(__file__).resolve().parents[1]
 
 
+# Omni is the compatibility authority, not the newest vLLM nightly.
+# Add a new tuple only with an upstream-compatible pair and a corresponding
+# CUDA wheel set. Dependency resolution alone cannot validate Python APIs/ABI.
+OMNI_COMPATIBILITY = {
+    "vllm-omni==0.34.0": ("vllm==0.34.0", "cu130"),
+}
+
+
+def validate_omni_lock(requirements, backend):
+    """Reject unapproved locked Omni/vLLM/CUDA combinations before image build."""
+    omni = {line for line in requirements if re.match(r"^vllm-omni(?:==|\s+@\s+)", line)}
+    if not omni:
+        return
+    engines = {line for line in requirements if re.match(r"^vllm(?:==|\s+@\s+)", line)}
+    compatible = any(
+        omni == {release} and engines == {engine} and backend == cuda
+        for release, (engine, cuda) in OMNI_COMPATIBILITY.items()
+    )
+    if not compatible:
+        raise ValueError(
+            f"Unsupported Omni compatibility combination: {sorted(omni)}, "
+            f"{sorted(engines)}, {backend}; select an upstream-compatible engine and CUDA wheel set"
+        )
+
+
 def validate_cuda_lock(requirements, backend):
     """Reject a stale or mixed CUDA lock before creating the inference image."""
     if not backend:
@@ -84,6 +109,7 @@ def runtime_image(base, *, env, files=(), commands=(), uv_packages=(),
                 if re.sub(r"\[[^\]]*\]", "", package) not in locked:
                     raise ValueError(f"Engine requirements do not match {package}; refresh {uv_requirements}")
             validate_cuda_lock(locked, uv_torch_backend)
+            validate_omni_lock(locked, uv_torch_backend)
             flags.append("--require-hashes")
         options = {"extra_options": " ".join(flags)} if flags else {}
         if uv_extra_index_url:

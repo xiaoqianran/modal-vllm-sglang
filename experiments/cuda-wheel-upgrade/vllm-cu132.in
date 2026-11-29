@@ -1,5 +1,0 @@
-# Official commit-indexed nightly, not a production lock.
-vllm @ https://wheels.vllm.ai/77b42a28490136bfc7743b2f2a09764b60b2e26d/vllm-0.34.1rc1.dev341%2Bg77b42a284-cp38-abi3-manylinux_2_28_x86_64.whl
-vllm-omni==0.34.0
-torch==2.14.0+cu132
-flashinfer-python==0.7.4

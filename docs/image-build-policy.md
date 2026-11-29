@@ -7,17 +7,17 @@ validation. Pin registry alternatives to an immutable manifest digest.
 
 | Service | Base image | Installation |
 | --- | --- | --- |
-| MOSS | Modal Debian Slim, Python 3.12 | vLLM 0.34.1rc1 Nightly / Omni 0.34.0, CUDA backend cu132; prefetch vLLM kernels |
+| MOSS | Modal Debian Slim, Python 3.12 | Omni 0.34.0 / vLLM 0.34.0, CUDA backend cu130; prefetch vLLM kernels |
 | Pika | Modal Debian Slim, Python 3.12 | Verified official SGLang nightly wheel, CUDA wheel links, FFmpeg |
 | MiniMax H3 Image | Modal Debian Slim, Python 3.12 | Same verified SGLang nightly wheel and CUDA wheel links |
 | Qwen3.8 Pi | External SGLang backend; archived vLLM spec unchanged | Native wheel import/CLI audit passed; model store unavailable for GPU test |
 
-MOSS native configuration follows the upstream [vLLM-Omni 0.32.0 release](https://github.com/vllm-project/vllm-omni/releases/tag/v0.32.0).
+MOSS native configuration follows the upstream [vLLM-Omni 0.34.0 release](https://github.com/vllm-project/vllm-omni/releases/tag/v0.34.0).
 The original registry baseline is
 `vllm/vllm-omni@sha256:f713b909f16cf8c7901f17c3aee3f471cbee5fbde5603b7dbe2631630887d7c2`.
 A source change does not alter existing deployed apps.
 
-MOSS configuration now pins vLLM/Omni 0.34.0 as an unverified upgrade candidate. The 0.32.0 measurements below remain historical. MiniMax Omni is a separate candidate service using 0.34.0, a local encoder view, and layer offload; GPU acceptance is pending.
+MOSS and MiniMax Omni pin the upstream-compatible Omni/vLLM 0.34.0 pair on cu130. The cu132 nightly candidate was rejected after a real image-build import failure. The 0.32.0 measurements below remain historical. MiniMax Omni is a separate candidate service using 0.34.0, a local encoder view, and layer offload; GPU acceptance is pending.
 
 ## Native image configuration
 
@@ -25,7 +25,7 @@ MOSS configuration now pins vLLM/Omni 0.34.0 as an unverified upgrade candidate.
 {
   "image": "debian_slim",
   "python_version": "3.12",
-  "uv_packages": ["vllm==0.32.0", "vllm-omni==0.32.0"],
+  "uv_packages": ["vllm-omni==0.34.0", "vllm==0.34.0"],
   "uv_torch_backend": "cu130",
   "build_commands": ["flashinfer install-cubin-wheel", "flashinfer install-jit-cache-wheel --cuda-version 13.0 --mode minimal --sm sm120"]
 }
@@ -53,19 +53,19 @@ require downloading the weights again.
 
 ## Locked engine dependencies (Linux / CUDA)
 
-MOSS and MiniMax Omni reference `runtime/serving/locks/vllm-omni-0.34.0-nightly-cu132.txt` through `uv_requirements`. The model specifications retain their top-level engine pins. The shared builder pins uv 0.12.5 (verified official registry tag), rejects missing or stale locks and installs with `uv_pip_install(requirements=...)`, `--require-hashes`, the official PyPI index and explicit CUDA backend. Lock changes affect the deployment fingerprint of models that reference the lock.
+MOSS and MiniMax Omni reference `runtime/serving/locks/vllm-omni-0.34.0-cu130.txt` through `uv_requirements`. The model specifications retain their top-level engine pins. The shared builder rejects locked Omni/vLLM/CUDA combinations not listed in OMNI_COMPATIBILITY. A new compatible pair and official binary wheels must be available from upstream before changing that policy. All four media services currently use cu130. Prefer upstream-built wheels over a newer CUDA minor version; do not maintain a separate engine/kernel compilation pipeline. The failed cu132 experiment remains in commit 81e1fbd for historical diagnosis. Do not retag binaries or bypass dependency checks. The shared builder pins uv 0.12.5 (verified official registry tag), rejects missing or stale locks and installs with `uv_pip_install(requirements=...)`, `--require-hashes`, the official PyPI index and explicit CUDA backend. Lock changes affect the deployment fingerprint of models that reference the lock.
 
 `uv_only_binary` accepts `true` (all packages) or a list of critical binary packages. Omni restricts vLLM, vLLM-Omni, PyTorch, FlashInfer and Triton to wheels. The existing pure-Python openai-whisper source distribution is permitted. Pika and MiniMax SGLang reference the shared `sglang-20261124-cu130.txt` lock and retain the binary-only policy.
 
-To refresh the Omni lock, use the commit-pinned input `experiments/cuda-wheel-upgrade/vllm-cu132.in`. Resolve for the remote platform, not Windows:
+To refresh the Omni lock, use the release-pinned input `runtime/serving/locks/vllm-omni-0.34.0-cu130.in`. Resolve for the remote platform, not Windows:
 
 ```bash
 uv pip compile --no-config --python-version 3.12 \
-  --python-platform x86_64-manylinux_2_39 --torch-backend cu132 \
+  --python-platform x86_64-manylinux_2_39 --torch-backend cu130 \
   --index-url https://pypi.org/simple \
   --only-binary vllm,vllm-omni,torch,flashinfer-python,triton \
-  --generate-hashes --no-header --no-annotate experiments/cuda-wheel-upgrade/vllm-cu132.in \
-  -o runtime/serving/locks/vllm-omni-0.34.0-nightly-cu132.txt
+  --generate-hashes --no-header --no-annotate runtime/serving/locks/vllm-omni-0.34.0-cu130.in \
+  -o runtime/serving/locks/vllm-omni-0.34.0-cu130.txt
 ```
 
 To refresh the SGLang lock, use the existing official direct Wheel requirement from the model's uv_packages as the input, add --extra-index-url https://docs.sglang.ai/whl/cu130/, replace the binary package list with --only-binary=:all:, and output sglang-20261124-cu130.txt. Keep the direct Wheel URL and its SHA-256 fragment intact.
@@ -309,11 +309,11 @@ The following commands are explicit acceptance runs and generate real media:
 # and one cloud-reference image edit for each editing-capable service.
 uv run python -m tools.test_gpu_inference
 
-# Quick validation of the two cu132 services.
+# Quick validation of the two Omni services (currently cu130).
 uv run python -m tools.test_gpu_inference moss minimax-omni --rounds 1
 
-# Strict upgrade acceptance; requires cu132 for vLLM and cu134 for SGLang.
-uv run python -m tools.test_gpu_inference --upgrade-targets --require-restore
+# Strict acceptance of the current official cu130 configuration.
+uv run python -m tools.test_gpu_inference --require-cuda cu130 --require-restore
 ```
 
 The runner shares the existing batch submission helper and Volume result
