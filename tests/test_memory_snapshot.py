@@ -118,10 +118,10 @@ class MemorySnapshotTests(unittest.TestCase):
         resources.return_value.stop.assert_called_once()
         monitor.assert_not_called()
 
-    def test_pika_enables_snapshot_with_original_gpu_fallback(self):
+    def test_pika_disables_snapshot_with_original_gpu_fallback(self):
         from orchestration.sdk import model_specs
         spec = model_specs()["pika"]
-        self.assertEqual(spec["memory_snapshot"], "gpu")
+        self.assertEqual(spec["memory_snapshot"], "off")
         self.assertEqual(spec["gpu"], ["RTX-PRO-6000", "B200+", "H200"])
         self.assertEqual(spec["max_inputs"], 2)
         self.assertEqual(spec["max_containers"], 1)
