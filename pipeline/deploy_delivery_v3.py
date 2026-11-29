@@ -1,6 +1,7 @@
 """The sole deployed media delivery service."""
 import os
 import math
+from hashlib import sha256
 import time
 from bisect import bisect_right
 import modal
@@ -12,10 +13,9 @@ from runtime.config.storage import VOLUME_MOUNT, VOLUME_SUB_PATH, runtime_volume
 from runtime.delivery import outbox, v3
 
 app = modal.App(v3.app_name())
-scheduled = os.getenv("DELIVERY_V3_SCHEDULE", "1") == "1"
 # Anonymous test volumes are accepted only by an explicitly isolated lab App.
 lab_ids = (os.getenv("DELIVERY_V3_LAB_SOURCE_ID"), os.getenv("DELIVERY_V3_LAB_LEDGER_ID"))
-if any(lab_ids) and (not all(lab_ids) or scheduled or not v3.app_name().startswith("lab-delivery-v3-")):
+if any(lab_ids) and (not all(lab_ids) or not v3.app_name().startswith("lab-delivery-v3-")):
     raise ValueError("Anonymous delivery storage is restricted to unscheduled lab Apps")
 volume = (modal.Volume.from_id(lab_ids[0]).hydrate() if lab_ids[0] else
           modal.Volume.from_name(runtime_volume_name(), create_if_missing=False, version=2))
@@ -39,7 +39,7 @@ region = os.getenv("DELIVERY_V3_REGION", "auto")
 region_options = {} if region == "auto" else {"region": region}
 env = {"DELIVERY_V3_BUILD": v3.build_id(), "DELIVERY_V3_APP_NAME": v3.app_name(),
        "DELIVERY_V3_VOLUME_NAME": v3.volume_name(), "MODEL_VOLUME_NAME": runtime_volume_name(),
-       "DELIVERY_V3_REGION": region, "DELIVERY_V3_SCHEDULE": "1" if scheduled else "0"}
+       "DELIVERY_V3_REGION": region}
 if lab_ids[0]:
     env.update(DELIVERY_V3_LAB_SOURCE_ID=lab_ids[0], DELIVERY_V3_LAB_LEDGER_ID=lab_ids[1])
 if lab_registry_id:
@@ -71,7 +71,9 @@ def check_bucket(bucket, protocol):
     metadata.hydrate()
     if volume.object_id == metadata.object_id:
         raise ValueError("Media and metadata storage must be distinct")
+    wake_recovery()
     return {"ready": True, "protocol": v3.PROTOCOL, "build": build,
+            "periodic_scan": False,
             "volume_id": volume.object_id, "delivery_volume_id": metadata.object_id}
 
 
@@ -87,7 +89,7 @@ media_worker = dict(image=media_image, cpu=1, memory=2048, timeout=600,
 
 
 @app.function(**media_worker, max_containers=4)
-def archive_batch(identities, protocol=v3.PROTOCOL, *, derivative=False, event_partition=None, backfill=None):
+def archive_batch(identities, protocol=v3.PROTOCOL, *, derivative=False, event_partition=None, backfill=None, recover=True):
     build = v3.assert_build(protocol)
     if backfill is not None:
         if identities or derivative or event_partition is not None:
@@ -110,12 +112,15 @@ def archive_batch(identities, protocol=v3.PROTOCOL, *, derivative=False, event_p
     if event_partition is not None:
         if derivative or identities or not isinstance(event_partition, str) or not event_partition.isdecimal():
             raise ValueError("Invalid event partition")
+        wake_recovery()
         return process_event_partition(event_partition, protocol, started)
     if derivative:
         return derive_batch(identities, protocol, owner=modal.current_function_call_id())
     if (not isinstance(identities, list) or not 1 <= len(identities) <= outbox.MAX_FILES
             or len(set(identities)) != len(identities)):
         raise ValueError("Invalid V3 batch")
+    if recover:
+        wake_recovery()
     with TemporaryDirectory(prefix="delivery-media-") as workspace:
         return archive_originals(identities, protocol, workspace, started)
 
@@ -232,14 +237,75 @@ def retry_queue():
     return modal.Queue.from_name(v3.app_name() + "-retry-hints", create_if_missing=True)
 
 
+RETRY_WAKE_LIMIT = 900
+RECOVERY_SCOPE = sha256(b"delivery-v3:activity-reconciliation").hexdigest()
+
+
+def wake_recovery():
+    """One reconciliation per active six-minute window; reuse existing TTL/GC."""
+    try:
+        if dispatch_once(RECOVERY_SCOPE, 0, derivative=True):
+            v3.deadline(scan.spawn.aio(), 5)
+    except Exception as exc:
+        print("DELIVERY_RECOVERY_WAKE_DEFERRED", type(exc).__name__, flush=True)
+
+
+def valid_retry_hint(hint):
+    if not isinstance(hint, (tuple, list)) or len(hint) != 4:
+        return False
+    identity, derivative, attempt, due = hint
+    return (isinstance(identity, str) and v3.ID.fullmatch(identity) is not None
+            and type(derivative) is bool and type(attempt) is int
+            and 1 <= attempt < outbox.MAX_ATTEMPTS
+            and type(due) in (int, float) and math.isfinite(due))
+
+
+def dispatch_retry(hint):
+    """Recheck durable attempt/receipt before waking the existing media pool."""
+    identity, derivative, attempt, due = hint
+    if time.time() < due:
+        return False
+    if derivative:
+        if outbox.read(store, outbox.path(identity, "derivative.json")) is not None:
+            return False
+        current = v3.derivative_due(store, identity)
+    else:
+        row = v3.ready(store, source_records, identity, modal)
+        current = row[2] if row else None
+    if current != attempt or not dispatch_once(identity, attempt, derivative=derivative):
+        return False
+    dispatch(archive_batch, [identity], derivative=derivative)
+    return True
+
+
+@app.function(image=image, cpu=.125, memory=256, timeout=1020, max_containers=4,
+              scaledown_window=2, **region_options)
+def retry_delivery(hint, protocol=v3.PROTOCOL):
+    """A one-shot wake for an actual failure, never an idle periodic worker."""
+    v3.assert_build(protocol)
+    if not valid_retry_hint(hint):
+        raise ValueError("Invalid delivery retry hint")
+    wait = hint[3] - time.time()
+    if wait > RETRY_WAKE_LIMIT:
+        return {"dispatched": False, "deferred": True}
+    if wait > 0:
+        time.sleep(wait)
+    return {"dispatched": dispatch_retry(hint)}
+
+
 def enqueue_retry(identity, derivative, n, failure):
     if failure["kind"] != "retry" or n + 1 >= outbox.MAX_ATTEMPTS:
         return
+    hint = (identity, derivative, n + 1, failure["retry_at"])
     try:
-        hint = (identity, derivative, n + 1, failure["retry_at"])
         v3.deadline(retry_queue().put.aio(hint, block=False), 5)
     except Exception as exc:
         print("DELIVERY_RETRY_HINT_DEFERRED", identity, type(exc).__name__, flush=True)
+    if hint[3] - time.time() <= RETRY_WAKE_LIMIT:
+        try:
+            v3.deadline(retry_delivery.spawn.aio(hint, v3.PROTOCOL), 5)
+        except Exception as exc:
+            print("DELIVERY_RETRY_WAKE_DEFERRED", identity, type(exc).__name__, flush=True)
 
 
 def record_original_failure(intent, n, error):
@@ -254,14 +320,9 @@ def retry_known_failures():
     dispatched = 0
     seen = set()
     for hint in hints or []:
-        if not isinstance(hint, (tuple, list)) or len(hint) != 4:
+        if not valid_retry_hint(hint):
             continue
         identity, derivative, attempt, due = hint
-        if (not isinstance(identity, str) or not v3.ID.fullmatch(identity)
-                or type(derivative) is not bool or type(attempt) is not int
-                or not 1 <= attempt < outbox.MAX_ATTEMPTS
-                or type(due) not in (int, float) or not math.isfinite(due)):
-            continue
         hint = (identity, derivative, attempt, due)
         if hint in seen:
             continue
@@ -273,19 +334,11 @@ def retry_known_failures():
             if time.time() < due:
                 v3.deadline(queue.put.aio(hint, block=False), 5)
                 continue
-            if derivative:
-                if outbox.read(store, outbox.path(identity, "derivative.json")) is not None:
-                    continue
-                current = v3.derivative_due(store, identity)
-            else:
-                row = v3.ready(store, source_records, identity, modal)
-                current = row[2] if row else None
-            if current == attempt and dispatch_once(identity, attempt, derivative=derivative):
-                dispatch(archive_batch, [identity], derivative=derivative)
+            if dispatch_retry(hint):
                 dispatched += 1
         except Exception as exc:
             print("DELIVERY_RETRY_DEFERRED", identity, type(exc).__name__, flush=True)
-            # Requeue an ambiguous failure for the next tick; durable state is rechecked.
+            # Requeue an ambiguous failure for the next recovery wake; durable state is rechecked.
             if time.monotonic() < end:
                 try:
                     v3.deadline(queue.put.aio(hint, block=False), 5)
@@ -296,13 +349,13 @@ def retry_known_failures():
 
 def dispatch(fn, identities, **options):
     async def spawn():
-        return await fn.spawn.aio(identities, v3.PROTOCOL, **options)
+        return await fn.spawn.aio(identities, v3.PROTOCOL, recover=False, **options)
     return v3.deadline(spawn(), 5).object_id
 
 
 def dispatch_once(identity, n, *, derivative=False):
     # Avoid a scan repeatedly queueing unclaimed calls. Expiry is only a hint;
-    # a crash before spawn is recovered by the next time window.
+    # a crash before spawn is recovered by a later activity wake or manual scan.
     epoch = int(time.time() // (360 if derivative else 120))
     key = ("dispatch", derivative, identity, n, epoch)
     return v3.deadline(registry.put.aio(key, True, skip_if_exists=True), 5)
@@ -334,7 +387,7 @@ def scan_sharded(stage, fn):
             "dispatched": sum(x.get("dispatched", 0) for x in summaries)}
 
 
-@app.function(**scanner, **({"schedule": modal.Cron("*/15 * * * *")} if scheduled else {}))
+@app.function(**scanner)
 def scan():
     v3.assert_build()
     with ThreadPoolExecutor(max_workers=2) as pool:

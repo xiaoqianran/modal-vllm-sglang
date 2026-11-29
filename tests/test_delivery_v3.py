@@ -728,3 +728,76 @@ def test_notify_direct_repair_skips_coordination(monkeypatch):
     assert not v3.notify(identity, "isolated-app", direct=True)
     spawn.assert_awaited_with([identity], v3.PROTOCOL)
     queue.assert_not_called()
+
+
+def test_no_periodic_scan_and_activity_wake_is_throttled(monkeypatch):
+    from pipeline import deploy_delivery_v3 as deployment
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    import ast
+    from pathlib import Path
+
+    tree = ast.parse(Path(deployment.__file__).read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            assert not (isinstance(node.func, ast.Attribute) and node.func.attr in {"Cron", "Period"})
+            assert not any(kw.arg == "schedule" for kw in node.keywords)
+    put = AsyncMock(side_effect=[True, False])
+    spawn = AsyncMock()
+    monkeypatch.setattr(deployment.time, "time", lambda: 600)
+    monkeypatch.setattr(deployment, "registry", SimpleNamespace(put=SimpleNamespace(aio=put)))
+    monkeypatch.setattr(deployment, "scan", SimpleNamespace(spawn=SimpleNamespace(aio=spawn)))
+    deployment.wake_recovery()
+    deployment.wake_recovery()
+    spawn.assert_awaited_once_with()
+    assert put.await_count == 2
+    key = ("dispatch", True, deployment.RECOVERY_SCOPE, 0, 1)
+    assert put.await_args_list[0].args == (key, True)
+    assert v3.coordination_expired(key, 100000)
+
+
+def test_retry_wakes_only_for_bounded_retryable_failures(monkeypatch):
+    from pipeline import deploy_delivery_v3 as deployment
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    now = 1000
+    monkeypatch.setattr(deployment.time, "time", lambda: now)
+    put = AsyncMock()
+    spawn = AsyncMock()
+    monkeypatch.setattr(deployment, "retry_queue", lambda: SimpleNamespace(put=SimpleNamespace(aio=put)))
+    monkeypatch.setattr(deployment, "retry_delivery", SimpleNamespace(spawn=SimpleNamespace(aio=spawn)))
+    identity = "a" * 64
+    deployment.enqueue_retry(identity, False, 0, {"kind":"retry", "retry_at":now + 15})
+    deployment.enqueue_retry(identity, True, 1, {"kind":"retry", "retry_at":now + 901})
+    deployment.enqueue_retry(identity, False, 0, {"kind":"permanent", "retry_at":now})
+    deployment.enqueue_retry(identity, True, outbox.MAX_ATTEMPTS - 1, {"kind":"retry", "retry_at":now})
+    spawn.assert_awaited_once_with((identity, False, 1, now + 15), v3.PROTOCOL)
+    assert put.await_count == 2
+
+
+def test_one_shot_retry_wait_and_dispatch(monkeypatch):
+    from pipeline import deploy_delivery_v3 as deployment
+    monkeypatch.setattr(deployment.v3, "assert_build", lambda *a: "build")
+    monkeypatch.setattr(deployment.time, "time", lambda: 1000)
+    sleep = Mock()
+    dispatch = Mock(return_value=True)
+    monkeypatch.setattr(deployment.time, "sleep", sleep)
+    monkeypatch.setattr(deployment, "dispatch_retry", dispatch)
+    raw = deployment.retry_delivery.local
+    hint = ("a"*64, False, 1, 1015)
+    assert raw(hint) == {"dispatched": True}
+    sleep.assert_called_once_with(15)
+    dispatch.assert_called_once_with(hint)
+    assert raw(("a"*64, True, 1, 2000)) == {"dispatched": False, "deferred": True}
+    with pytest.raises(ValueError, match="Invalid delivery retry"):
+        raw(("bad", False, 1, 0))
+
+
+def test_internal_dispatch_does_not_wake_another_scan(monkeypatch):
+    from pipeline import deploy_delivery_v3 as deployment
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    spawn = AsyncMock(return_value=SimpleNamespace(object_id="fc-test"))
+    fn = SimpleNamespace(spawn=SimpleNamespace(aio=spawn))
+    assert deployment.dispatch(fn, ["a"*64], derivative=True) == "fc-test"
+    spawn.assert_awaited_once_with(["a"*64], v3.PROTOCOL, recover=False, derivative=True)

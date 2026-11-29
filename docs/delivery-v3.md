@@ -14,7 +14,7 @@ receipts are retained. A new scene is required to change a frozen plan.
    `DELIVERY_V3_APP_NAME=modal-vllm-sglang-delivery-v3`.
    `DELIVERY_V3_REGION=auto` uses one automatically placed CPU pool.
    A fixed region can be configured at deployment; do not dynamically create
-   independent regional pools. Scheduled scans are enabled by default.
+   independent regional pools. No periodic scan is registered.
 3. Deploy only the CPU App:
    `uv run modal deploy pipeline/deploy_delivery_v3.py`.
    The existing Hugging Face secret must authorize the public destination bucket.
@@ -34,8 +34,7 @@ receipts are retained. A new scene is required to change a frozen plan.
    adaptive lossless WebP remains supported. Verification is always SHA-256.
 5. For direct completion events, deploy the new model runtime and workflow
    controller separately through the existing deployment workflow. Older model
-   deployments ignore the additional event context; the scheduled scanner
-   remains sufficient for already-submitted generation calls.
+   deployments ignore the additional event context; manual scan remains available for already-submitted generation calls without event context.
 
 ## Durable boundaries
 
@@ -74,12 +73,11 @@ receipts are retained. A new scene is required to change a frozen plan.
   Originals and derivatives use separate append-only retry histories. Derivative
   failure cannot invalidate an original receipt. Eight failed derivative attempts
   or a permanent classified failure produce a failed derivative receipt.
-  One Modal cron runs every 15 minutes for both stages. Each stage can visit all 17 shards per tick within its time and selection budgets. Known retryable failures also enqueue best-effort ID hints after recording durable failure history. Each tick checks up to 16 hints against current attempt and readiness; lost hints recover through shard reconciliation.
+  No Modal Cron is registered. Admission and original-media activity wake reconciliation at most once per six-minute activity window. Known retryable failures persist their history, enqueue an ID hint and request a one-shot CPU retry wake for delays up to 900 seconds. The retry wake sleeps only for a real failure and rechecks the durable attempt before dispatch. Longer delays or lost wakes recover on later activity or manual scan. Each scan checks up to 16 hints against current attempt and readiness.
   They rotate through 16 hash shards and the legacy flat directory, with shared
   limits of 128/64 examinations and 32/16 selections respectively. Each shard
-  keeps its own cursor. Listing is still complete within a shard. A light-load tick may cover all shards; under backlog or timeouts, the cursor resumes on the next tick.
-  The retry queue does not guarantee the backoff deadline; no hard recovery
-  SLA is claimed.
+  keeps its own cursor. Listing is still complete within a shard. A light-load scan may cover all shards; under backlog or timeouts, the cursor resumes on the next activity wake or manual scan.
+  There is no autonomous idle recovery guarantee for lost events, long Retry-After delays or process crashes. Use the existing manual scan for idle backlogs. One-shot retry waits use bounded CPU resources; no periodic idle cost or hard recovery SLA is claimed.
   Conditional Dict inserts reserve both adjacent 660-second clock slots.
   Terminal predecessor evidence permits an append-only next ownership generation.
   Legacy boolean reservations are retained until their window expires.
