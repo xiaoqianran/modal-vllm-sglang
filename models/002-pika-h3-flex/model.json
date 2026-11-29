@@ -1,6 +1,5 @@
 {
   "volume_name": "model-store",
-  "download_workers": "auto",
   "revision": "main",
   "gpu": ["RTX-PRO-6000", "B200+", "H200"],
   "cpu": 4,

@@ -1,4 +1,4 @@
-"""Offline contracts for modal-benchmark v0.4.9 CLI."""
+"""Offline contracts for modal-benchmark v1.5.1 CLI."""
 from __future__ import annotations
 from contextlib import nullcontext
 from importlib import import_module
@@ -63,7 +63,7 @@ class DownloadCliTests(TestCase):
 
     def test_volume_v2_uses_persistent_writer_defaults(self):
         from modal_benchmark.hf import create_downloader
-        self.assertEqual(version("modal-benchmark"), "0.4.9")
+        self.assertEqual(version("modal-benchmark"), "1.5.1")
         from runtime.config.storage import VOLUME_MOUNT, VOLUME_VERSION, VOLUME_SUB_PATH
         for name in ("models/001-moss-image", "models/002-pika-h3-flex",
                      "models/005-minimax-h3-image-sglang"):
@@ -174,7 +174,9 @@ class DownloadCliTests(TestCase):
     def test_per_model_worker_defaults_and_cli_override(self):
         expected = {"models/001-moss-image": "auto",
                     "models/005-minimax-h3-image-sglang": "auto",
-                    "models/002-pika-h3-flex": "auto"}
+                    "models/002-pika-h3-flex": "auto",
+                    "models/006-minimax-h3-image-vllm": "auto",
+                    "models/007-qwen38-pi": 2}
         for folder, workers in expected.items():
             with self.subTest(folder=folder):
                 spec = self.spec(folder)
@@ -193,7 +195,7 @@ class DownloadCliTests(TestCase):
             self.assertEqual(plan(spec)["workers"], 8)
             self.assertEqual(plan(spec, 2)["workers"], 2)
         with patch.dict("os.environ", MODEL_HF_DOWNLOAD_WORKERS=""):
-            self.assertEqual(plan({k: v for k, v in spec.items() if k != "download_workers"})["workers"], 3)
+            self.assertEqual(plan({k: v for k, v in spec.items() if k != "download_workers"})["workers"], "auto")
             self.assertEqual(plan(validate({**spec, "download_workers": 8}))["workers"], 8)
         with patch.dict("os.environ", MODEL_HF_DOWNLOAD_WORKERS="auto"):
             self.assertEqual(plan(spec)["workers"], "auto")

@@ -37,7 +37,7 @@ def plan(spec: dict, workers: int | str | None = None) -> dict:
     """Build a free, local download plan; never contact HF or Modal."""
     if workers is None:
         raw = os.getenv("MODEL_HF_DOWNLOAD_WORKERS", "").strip()
-        workers = ("auto" if raw == "auto" else int(raw)) if raw else spec.get("download_workers", 3)
+        workers = ("auto" if raw == "auto" else int(raw)) if raw else spec.get("download_workers", "auto")
     if workers != "auto" and (type(workers) is not int or not 1 <= workers <= 8):
         raise ValueError("workers must be auto or an integer between 1 and 8")
     strategy = preparation_strategy(spec)
@@ -147,7 +147,7 @@ def main(argv: list[str] | None = None):
     parser.add_argument("model_spec", help="Path to model.json")
     parser.add_argument("--workers", type=lambda value: "auto" if value == "auto" else int(value),
                         choices=["auto", *range(1, 9)], default=None,
-                        help="Override MODEL_HF_DOWNLOAD_WORKERS and model.json (fallback: 3)")
+                        help="Override MODEL_HF_DOWNLOAD_WORKERS and model.json (fallback: auto)")
     parser.add_argument("--execute", action="store_true",
                         help="Explicitly allow paid Modal CPU execution (without this: plan only)")
     mode = parser.add_mutually_exclusive_group()
