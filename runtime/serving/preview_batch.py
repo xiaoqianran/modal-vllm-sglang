@@ -134,38 +134,80 @@ def stage_local(volume, asset, local_path):
 
 
 class SerializedCommitVolume:
-    """One commit lock per container; forward all other Volume methods."""
-    def __init__(self, volume):
-        from threading import Lock
+    """Group commit without acknowledging writes registered after the cut.
+
+    Callers finish their writes before requesting a barrier. One caller
+    executes the physical commit on behalf of the pending group; all other
+    callers wait for that exact receipt. No extra service or worker thread.
+    """
+    def __init__(self, volume, *, coalesce_seconds=0.025):
+        from threading import Condition
+        if coalesce_seconds < 0:
+            raise ValueError("Invalid commit coalescing interval")
         self.volume = volume
-        self.lock = Lock()
+        self.cv = Condition()
+        self.pending = []
+        self.active = False
+        self.coalesce_seconds = coalesce_seconds
 
     def commit(self):
         import json
+        from concurrent.futures import Future
         from threading import current_thread
+
         requested = perf_counter()
-        started = None
+        ticket = Future()
+        with self.cv:
+            self.pending.append(ticket)
+            self.cv.notify_all()
+            try:
+                self.cv.wait_for(lambda: ticket.done() or not self.active)
+                if ticket.done():
+                    return ticket.result()
+                self.active = True
+                try:
+                    # Only a short, bounded window; never wait for a full batch.
+                    self.cv.wait_for(lambda: len(self.pending) >= 2,
+                                     timeout=self.coalesce_seconds)
+                except BaseException:
+                    self.active = False
+                    raise
+                # Requests arriving after this cut always need another commit.
+                group, self.pending = self.pending, []
+            except BaseException:
+                if ticket in self.pending:
+                    self.pending.remove(ticket)
+                self.cv.notify_all()
+                raise
+
+        started = perf_counter()
         status = "failed"
         try:
-            with self.lock:
-                started = perf_counter()
-                try:
-                    result = self.volume.commit()
-                    status = "completed"
-                    return result
-                finally:
-                    elapsed = perf_counter() - started
+            result = self.volume.commit()
+        except BaseException as exc:
+            for member in group:
+                member.set_exception(exc)
+            raise
+        else:
+            status = "completed"
+            for member in group:
+                member.set_result(result)
+            return result
         finally:
-            # Emit outside the commit lock; slow logging must not delay peers.
-            if started is not None:
-                try:
-                    print(json.dumps({"event": "volume_commit", "status": status,
-                                      "thread": current_thread().name,
-                                      "started_monotonic_seconds": started,
-                                      "lock_wait_seconds": started - requested,
-                                      "commit_seconds": elapsed}), flush=True)
-                except Exception:
-                    pass  # Diagnostics cannot change the commit result.
+            elapsed = perf_counter() - started
+            with self.cv:
+                self.active = False
+                self.cv.notify_all()
+            # Diagnostics must not hold the commit lock or change its result.
+            try:
+                print(json.dumps({"event": "volume_commit", "status": status,
+                                  "thread": current_thread().name,
+                                  "requests": len(group),
+                                  "started_monotonic_seconds": started,
+                                  "lock_wait_seconds": started - requested,
+                                  "commit_seconds": elapsed}), flush=True)
+            except Exception:
+                pass
 
     def __getattr__(self, name):
         return getattr(self.volume, name)
