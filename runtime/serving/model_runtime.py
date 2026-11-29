@@ -257,6 +257,11 @@ class ModelRuntime:
                     "Model cache changed since engine initialization; "
                     "redeploy to rebuild snapshot"
                 )
+            self.snapshot_startup_evidence = snapshot_evidence(
+                getattr(self, "snapshot_origin", {}), snapshot_environment(spec),
+                getattr(self, "snapshot_capture_id", None))
+            if self.snapshot_startup_evidence["gpu_matches"] is False:
+                raise RuntimeError("GPU differs from captured snapshot; refusing engine admission")
             wait_for_health(
                 self.process,
                 f"http://127.0.0.1:{spec.get('port', 8000)}/health",
@@ -280,9 +285,6 @@ class ModelRuntime:
             label=spec["service"], stopping=self.stopping,
             on_failure=lambda: os._exit(1),
         )
-        self.snapshot_startup_evidence = snapshot_evidence(
-            getattr(self, "snapshot_origin", {}), snapshot_environment(spec),
-            getattr(self, "snapshot_capture_id", None))
         self.startup_seconds = time.perf_counter() - started
         print(json.dumps({
             "event": "model_ready",

@@ -118,6 +118,27 @@ class MemorySnapshotTests(unittest.TestCase):
         resources.return_value.stop.assert_called_once()
         monitor.assert_not_called()
 
+    def test_pika_enables_snapshot_with_original_gpu_fallback(self):
+        from orchestration.sdk import model_specs
+        spec = model_specs()["pika"]
+        self.assertEqual(spec["memory_snapshot"], "gpu")
+        self.assertEqual(spec["gpu"], ["RTX-PRO-6000", "B200+", "H200"])
+        self.assertEqual(spec["max_inputs"], 2)
+        self.assertEqual(spec["max_containers"], 1)
+
+    def test_mismatched_gpu_snapshot_never_starts_gateway(self):
+        cls, obj, cache, popen, health, stop, monitor, resources = self.lifecycle('gpu')
+        origin = {"container_id": "ta-before", "gpu_name": "RTX PRO 6000"}
+        restored = {"container_id": "ta-after", "gpu_name": "B200"}
+        with patch("runtime.serving.model_runtime.snapshot_environment",
+                   side_effect=[origin, restored]):
+            cls.capture_engine._get_raw_f()(obj)
+            with self.assertRaisesRegex(RuntimeError, "GPU differs from captured snapshot"):
+                cls.start._get_raw_f()(obj)
+        self.assertEqual(popen.call_count, 1)
+        stop.assert_called_once_with(obj.process)
+        monitor.assert_not_called()
+
     def test_invalid_mode_is_rejected(self):
         for value in (True, None, {}, [], 'cpu', 'enabled'):
             with self.subTest(value=value), self.assertRaises(ValueError):
