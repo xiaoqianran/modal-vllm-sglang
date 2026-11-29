@@ -220,10 +220,11 @@ class ModelRuntime:
             self.volume = SerializedCommitVolume(self.volume)
             self.delivery_wake = DeliveryWake(lambda events: [
                 notify(event["id"], event["app"]) for event in events])
-        if spec["kind"] == "image":
+        if spec["kind"] in {"image", "video"}:
             from runtime.serving.preview_batch import PreviewWriter
             self.result_writer = PreviewWriter(self.volume, Path("/data"), "", None,
                                                flush_interval=0.05)
+        self.video_uncertain = False
         self.engine_lock = threading.Lock()
         self.stopping = threading.Event()
         self.resources = ResourceMonitor(
@@ -410,10 +411,19 @@ class ModelRuntime:
         telemetry = self.telemetry.bind(**{
             key: context[key] for key in ("task_id", "job_key") if key in context
         })
-        # Image calls prefetch independently; videos keep their original serial
-        # lifecycle because an engine job may outlive the submit HTTP request.
+        # Keep output ownership until the durable publication receipt arrives.
         with self._claim_output(prefix, item["id"]):
             return self._execute_one(item, prefix, telemetry, requested)
+
+    def _ensure_video_admission(self):
+        # Called only while holding batch_lock. A timed-out or ambiguously
+        # accepted asynchronous job may still be running on this engine.
+        if getattr(self, "video_uncertain", False):
+            raise RuntimeError("Video engine acceptance uncertain; inspect the original job before restarting the container")
+        self._ensure_engine()
+
+    def _mark_video_uncertain(self):
+        self.video_uncertain = True
 
     def _execute_one(self, item, prefix, telemetry, requested):
         spec = self.spec
@@ -436,9 +446,11 @@ class ModelRuntime:
                 record = next(execute(
                     spec, [item], prefix, self.volume, self.cache_fingerprint,
                     recorder=telemetry, background_telemetry=True,
-                    ensure_engine=self._ensure_engine, result_writer=writer,
+                    ensure_engine=self._ensure_engine if image_pipeline else self._ensure_video_admission,
+                    result_writer=writer,
                     inference_lock=self.batch_lock if image_pipeline else None,
                     timings=timings,
+                    on_video_uncertain=None if image_pipeline else self._mark_video_uncertain,
                 ))
             # Never keep the engine slot while the bounded writer commits.
             # The output identity is still held by generate_one.
@@ -447,6 +459,8 @@ class ModelRuntime:
                 with telemetry.span("save", operation="await_publication"):
                     record = record.result()
                 timings["publication_wait_seconds"] = time.perf_counter() - before
+                if "batch_commit_seconds" in record:
+                    timings["publication_commit_seconds"] = record["batch_commit_seconds"]
                 publish_telemetry(telemetry, metadata, record, self.volume, background=True)
             print(json.dumps({
                 "event": "generate_one_completed",

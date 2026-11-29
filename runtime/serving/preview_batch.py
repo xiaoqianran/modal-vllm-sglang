@@ -141,8 +141,31 @@ class SerializedCommitVolume:
         self.lock = Lock()
 
     def commit(self):
-        with self.lock:
-            return self.volume.commit()
+        import json
+        from threading import current_thread
+        requested = perf_counter()
+        started = None
+        status = "failed"
+        try:
+            with self.lock:
+                started = perf_counter()
+                try:
+                    result = self.volume.commit()
+                    status = "completed"
+                    return result
+                finally:
+                    elapsed = perf_counter() - started
+        finally:
+            # Emit outside the commit lock; slow logging must not delay peers.
+            if started is not None:
+                try:
+                    print(json.dumps({"event": "volume_commit", "status": status,
+                                      "thread": current_thread().name,
+                                      "started_monotonic_seconds": started,
+                                      "lock_wait_seconds": started - requested,
+                                      "commit_seconds": elapsed}), flush=True)
+                except Exception:
+                    pass  # Diagnostics cannot change the commit result.
 
     def __getattr__(self, name):
         return getattr(self.volume, name)
@@ -203,7 +226,7 @@ class PreviewWriter:
 
     def _admit(self, item, blob, *, future=None):
         if not isinstance(blob, bytes) or not 0 < len(blob) <= MAX_ORIGINAL:
-            raise ValueError("Generated image exceeds writer limit")
+            raise ValueError("Generated media exceeds writer limit")
         started = perf_counter()
         with self.cv:
             self.cv.wait_for(lambda: self.error is not None or self.closed or

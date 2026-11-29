@@ -36,7 +36,7 @@ def inference_slot(lock, telemetry, timings=None):
 
 def execute(spec, items, prefix, volume, cache_fingerprint="unverified", recorder=None,
             background_telemetry=False, ensure_engine=None, result_writer=None,
-            inference_lock=None, timings=None):
+            inference_lock=None, timings=None, on_video_uncertain=None):
     from runtime.serving.inference_api import ImageGenerationClient, SGLangVideoClient
     parts = prefix.split("/")
     for part in parts:
@@ -58,6 +58,8 @@ def execute(spec, items, prefix, volume, cache_fingerprint="unverified", recorde
         telemetry = (recorder or Recorder()).bind(**{key: context[key] for key in ("task_id", "job_key") if key in context})
         started = time.perf_counter()
         commit_ms = {}
+        if timings is not None:
+            timings["checkpoint_commit_ms"] = commit_ms
 
         def commit_checkpoint(label):
             before = time.perf_counter()
@@ -126,6 +128,17 @@ def execute(spec, items, prefix, volume, cache_fingerprint="unverified", recorde
                 atomic_json(metadata, {"status": "submitting", "intent_hash": signature, "execution_hash": execution_hash})
                 with telemetry.span("submit", operation="commit_submitting"):
                     commit_checkpoint("submitting")
+                # A previous publication can fail while this checkpoint is
+                # waiting for the shared commit lock. Do not send another POST
+                # after observing that failure.
+                if spec["kind"] == "video" and result_writer is not None:
+                    try:
+                        result_writer.check()
+                    except RuntimeError:
+                        atomic_json(metadata, {"status": "pending", "intent_hash": signature,
+                                               "execution_hash": execution_hash})
+                        commit_checkpoint("not_submitted")
+                        raise
                 try:
                     if spec["kind"] == "image":
                         with telemetry.span("generate", operation="image"):
@@ -143,39 +156,56 @@ def execute(spec, items, prefix, volume, cache_fingerprint="unverified", recorde
                     atomic_json(metadata, {"status": "pending", "intent_hash": signature, "execution_hash": execution_hash})
                     volume.commit()
                     raise
+                except BaseException:
+                    # POST may have been accepted, including a failure to
+                    # persist its returned job ID. Do not admit another job.
+                    if spec["kind"] == "video" and on_video_uncertain is not None:
+                        on_video_uncertain()
+                    raise
         if spec["kind"] == "video":
             telemetry = telemetry.bind(engine_job_id=str(job))
+            engine_terminal = False
             def remember_failure(remote):
-                if remote.get("status") in TERMINAL - {"completed"}:
+                nonlocal engine_terminal
+                engine_terminal = remote.get("status") in TERMINAL
+                if engine_terminal and remote.get("status") != "completed":
                     record = read_json(metadata)
                     record["status"] = "failed"
                     atomic_json(metadata, record)
                     volume.commit()
-            with telemetry.span("generate", operation="video_wait"):
-                client.wait(job, timeout=spec.get("timeout", 3600), poll=0.5, on_status=remember_failure)
+            try:
+                with telemetry.span("generate", operation="video_wait"):
+                    client.wait(job, timeout=spec.get("timeout", 3600), poll=0.5, on_status=remember_failure)
+            except BaseException:
+                if not engine_terminal and on_video_uncertain is not None:
+                    on_video_uncertain()
+                raise
             with telemetry.span("generate", operation="video_fetch"):
                 data = client.content(job)
-        # Keep oversized images and videos on the existing synchronous path;
-        # the bounded writer must not introduce a new output-size restriction.
-        if result_writer is not None and spec["kind"] == "image":
+        # The bounded writer must not introduce a new output-size restriction.
+        if result_writer is not None:
             from runtime.serving.preview_batch import MAX_ORIGINAL
-        if result_writer is not None and spec["kind"] == "image" and len(data) <= MAX_ORIGINAL:
+        if result_writer is not None and 0 < len(data) <= MAX_ORIGINAL:
             def write(blob):
                 from runtime.utils.files import atomic_write
-                suffix = media_suffix(blob, "image")
+                suffix = media_suffix(blob, spec["kind"])
                 target = folder / (item["id"] + suffix)
-                digest = hashlib.sha256(blob).hexdigest()
+                with telemetry.span("save", operation="hash_media", bytes=len(blob)):
+                    digest = hashlib.sha256(blob).hexdigest()
                 if target.exists() and sha256_file(target) != digest:
                     raise FileExistsError(f"Refusing overwrite: {target}")
                 row = {"id": item["id"], "file": target.name, "status": "collecting",
                        "bytes": len(blob), "sha256": digest,
                        "execution_seconds": time.perf_counter() - started,
                        "intent_hash": signature, "execution_hash": execution_hash}
+                if spec["kind"] == "video":
+                    row["job_id"] = job
                 if telemetry.writer is not None:
                     row["telemetry"] = telemetry.writer.reference()
-                atomic_json(metadata, row)
-                if not target.exists():
-                    atomic_write(target, blob)
+                with telemetry.span("save", operation="write_media", bytes=len(blob)):
+                    atomic_json(metadata, row)
+                    if not target.exists():
+                        atomic_write(target, blob)
                 def finish():
                     row["status"] = "completed"
                     atomic_json(metadata, row)

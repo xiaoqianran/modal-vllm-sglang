@@ -101,3 +101,30 @@ revision 2，部署哈希 `b4323691a4242b9fe3cc73e3ad26b5a01f1d022cc23812ede84a2
 ## 快照与预热全因素对照
 
 2026-11-25 对同一 768p 任务执行四组共 12 条真实视频，分别验证 GPU Snapshot 与 480p 预热开关。详见 [快照与预热全因素实测](pika-snapshot-benchmark.md)。
+
+
+## 单 GPU 双输入结果发布流水线
+
+正式 SDK 路径启用 `max_inputs=2`、`target_inputs=1`、`max_containers=1`。
+视频仍在同一个推理锁内完成提交、等待、获取 MP4 和有界 Writer 入队。
+后台复用图片的 PreviewWriter，原子写入媒体和 collecting 元数据后执行第一次
+发布 commit，随后写入 completed 并执行第二次发布 commit；只有成功后才返回
+Future 回执并通知交付。64 MiB 以上媒体沿用同步保存，不新增视频大小限制。
+四个业务持久化屏障、job_id、SHA-256、输出身份及原有恢复协议均保留。
+
+提交可能已被接受、running 回执提交失败、非终态 wait 异常时，本容器拒绝后续
+正式 GPU 请求；明确拒绝、终态失败或已完成后的 fetch 失败不误判为仍在推理。
+不自动重放推理。失败的发布 Future 不代表媒体不存在，继续使用现有终态证据与
+SHA-256 恢复机制。
+
+性能观测：`generate_one_completed` 记录 checkpoint_commit_ms、
+publication_wait_seconds、publication_commit_seconds；`volume_commit` 日志
+区分锁等待和实际 RPC 时间、线程及状态。异步发布增加 hash_media/write_media
+遥测，保留 telemetry 独立提交；尚不合并 checkpoint，也不更改引擎或画质。
+
+部署门槛：固定同一 GPU、引擎、种子、768p/5s 对照至少 12 条视频，测量实际
+生成间隔、整批完成时间、Commit 锁竞争、CPU/RAM 峰值、文件解码与 SHA-256。
+真实容器中还应验证故障恢复，不能仅凭线程模拟推断 Modal 性能。
+配置变化会改变 spec hash 和结果命名空间；必须先排空原版本批次，再部署，
+旧任务继续按原版身份恢复，不自动迁移或重发。直接 HTTP API 不属于此次
+正式 SDK 推理锁的并发保证范围。

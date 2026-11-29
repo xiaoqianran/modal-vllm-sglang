@@ -70,10 +70,10 @@ class DeployOnlyTests(unittest.TestCase):
                 spec = validate(read_json(path))
                 omni = spec["service"] == "minimax-omni"
                 self.assertEqual(spec.get("max_containers", 1), 2 if omni else 1)
-                if omni:
+                if omni or spec["service"] == "pika":
                     self.assertEqual(spec["max_inputs"], 2)
                     self.assertEqual(spec["target_inputs"], 1)
-                    self.assertEqual(spec["buffer_containers"], 0)
+                    self.assertEqual(spec.get("buffer_containers", 0), 0)
                 else:
                     self.assertNotIn("target_inputs", spec)
                     self.assertEqual(spec.get("buffer_containers", 0), 0)
