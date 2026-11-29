@@ -10,6 +10,7 @@ from runtime.serving.modal_setup import model_volume
 from runtime.config.storage import VOLUME_MOUNT, VOLUME_SUB_PATH, volume_key, runtime_volume_name
 from orchestration import workflow_recovery
 from runtime.tasks.task_identity import intent_digest
+from runtime.utils.volume_records import read_record
 
 root = Path(__file__).resolve().parents[1]
 deployment_version = os.environ.get("MODEL_DEPLOY_VERSION", "manual")
@@ -48,7 +49,7 @@ def run_shot(payload, identity, expected_deployment_version=None):
     # Check durable state first, then use an atomic distributed claim. Volume file
     # locks alone cannot exclude owners running in different Modal containers.
     try:
-        existing = json.loads(b"".join(volume.read_file(volume_key("/" + state_path(identity)))))
+        existing = read_record(volume, volume_key("/" + state_path(identity)))
     except FileNotFoundError:
         existing = None
     if existing is not None:

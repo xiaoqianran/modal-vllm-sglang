@@ -1,5 +1,5 @@
 """Read and validate durable model results and cache fingerprints."""
-import json
+from runtime.utils.volume_records import read_record
 from runtime.tasks.task_identity import intent_digest
 from runtime.config.model_cache import cache_directory, component_specs
 from runtime.config.storage import volume_key
@@ -9,8 +9,8 @@ from runtime.tasks.task_lifecycle import CALL_TERMINAL
 
 def remote_cache_fingerprint(spec, volume):
     try:
-        cache = json.loads(b"".join(volume.read_file(
-            volume_key(cache_directory(spec).removeprefix("/data") + "/model-ready.json"))))
+        cache = read_record(volume,
+            volume_key(cache_directory(spec).removeprefix("/data") + "/model-ready.json"))
     except FileNotFoundError as exc:
         raise RuntimeError(f"Remote cache manifest missing for {spec['service']}; "
                            "run download_model.py --migrate-only or prepare it on CPU first") from exc
@@ -25,12 +25,12 @@ def recovery_path(prefix, shot):
 
 def remote_record(volume, prefix, shot):
     try:
-        record = json.loads(b"".join(volume.read_file(volume_key(f"/{prefix}/{shot}.json"))))
+        record = read_record(volume, volume_key(f"/{prefix}/{shot}.json"))
     except FileNotFoundError:
         return None
     if record.get("status") == "collecting":
         try:
-            marker = json.loads(b"".join(volume.read_file(volume_key("/" + recovery_path(prefix, shot)))))
+            marker = read_record(volume, volume_key("/" + recovery_path(prefix, shot)))
         except FileNotFoundError:
             return record
         if (marker.get("source_hash") != intent_digest(record)

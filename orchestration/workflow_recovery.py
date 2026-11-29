@@ -4,7 +4,6 @@ Volume V2 no-overwrite publication is the admission barrier. A controller
 successor can be admitted only after the exact previous Modal input is
 terminal. GPU submission reservations remain untouched.
 """
-import json
 import re
 
 from orchestration import model_capabilities
@@ -14,7 +13,7 @@ from runtime.config.storage import VOLUME_SUB_PATH, volume_key
 from runtime.tasks.artifacts import image_reference, IMAGE_FIELDS, image_limit
 from runtime.tasks.job_client import check_record
 from runtime.tasks.task_lifecycle import CALL_TERMINAL, call_input_status
-from runtime.utils.volume_records import put_once as _put_once
+from runtime.utils.volume_records import put_once as _put_once, read_record
 from runtime.tasks.task_identity import intent_digest, safe_id
 from runtime.tasks.task_spec import result_prefix, execution_signature
 
@@ -46,18 +45,10 @@ def owner_path(identity, parent=None):
 
 
 def _read(volume, path):
-    data = bytearray()
     try:
-        for chunk in volume.read_file(volume_key("/" + path)):
-            data.extend(chunk)
-            if len(data) > MAX_RECORD_BYTES:
-                raise ValueError("Cloud workflow record too large")
+        return read_record(volume, volume_key("/" + path), max_bytes=MAX_RECORD_BYTES)
     except FileNotFoundError:
         return None
-    value = json.loads(data)
-    if not isinstance(value, dict):
-        raise ValueError("Invalid cloud workflow record")
-    return value
 
 
 def validate_payload(payload, identity, volume_name):

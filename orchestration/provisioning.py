@@ -296,7 +296,8 @@ class Provisioner:
                     del remaining[identity]
                 continue
             try:
-                record = json.loads(b"".join(self.backend.volume.read_file(volume_key("/" + state_path(identity)))))
+                from runtime.utils.volume_records import read_record
+                record = read_record(self.backend.volume, volume_key("/" + state_path(identity)))
             except FileNotFoundError:
                 continue
             if all(record["jobs"].get(job, {}).get("status") in {"completed", "failed"} for job in jobs):

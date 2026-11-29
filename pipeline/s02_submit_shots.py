@@ -2,7 +2,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import copy
-import json
 import math
 from pathlib import Path
 import time
@@ -16,6 +15,7 @@ from runtime.telemetry.collector import enqueue
 from runtime.telemetry.recorder import local_recorder
 from runtime.config.storage import volume_key
 from runtime.utils.files import read_json
+from runtime.utils.volume_records import read_record, RemoteRecordUnreadable
 from runtime.tasks.artifacts import image_reference, IMAGE_FIELDS, image_limit
 
 
@@ -39,12 +39,7 @@ class Backend(sdk.Backend):
 
     def poll_workflow(self, receipt):
         try:
-            data = bytearray()
-            for chunk in self.volume.read_file(volume_key("/" + state_path(receipt["id"]))):
-                data.extend(chunk)
-                if len(data) > 16 * 1024 * 1024:
-                    raise ValueError("Workflow state too large")
-            result = json.loads(data)
+            result = read_record(self.volume, volume_key("/" + state_path(receipt["id"])))
         except FileNotFoundError:
             if not receipt.get("call_id"):
                 return None
@@ -339,6 +334,10 @@ def tick_shot(directory, item, backend, downloads, pool):
             if receipt["status"] not in {"completed", "failed"}:
                 try:
                     remote = backend.poll_workflow(receipt)
+                except RemoteRecordUnreadable:
+                    # Observation failed, not submission. Preserve the known
+                    # call/receipt; a later tick can safely read it again.
+                    raise
                 except Exception:
                     save_receipt(directory, item, status="uncertain", controller_state="unconfirmed")
                     raise
