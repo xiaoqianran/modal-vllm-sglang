@@ -59,6 +59,11 @@ def validate(spec):
             spec.get("cache", {}).get("mode") == "sglang_overlay"
             or any(c.get("mode") == "sglang_overlay" for c in spec.get("components", {}).values())):
         raise ValueError("SGLang Overlay requires writable materialization storage")
+    gpu = spec.get("gpu", "RTX-PRO-6000")
+    candidates = gpu if isinstance(gpu, list) else [gpu]
+    if (not candidates or not all(isinstance(v, str) and v.strip() and not any(c.isspace() for c in v)
+                                  for v in candidates) or len(set(candidates)) != len(candidates)):
+        raise ValueError("gpu must be a nonempty string or ordered list of unique GPU strings")
     if spec.get("memory_snapshot", "off") not in ("off", "gpu"):
         raise ValueError("memory_snapshot must be off or gpu")
     if ("download_workers" in spec and

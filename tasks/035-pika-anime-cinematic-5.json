@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "name": "035-pika-anime-cinematic-5",
+  "workflow": "pika-t2va",
+  "params": {
+    "target": {
+      "short_edge": 480,
+      "aspect_ratio": "16:9",
+      "duration_seconds": 5
+    }
+  },
+  "items": [
+    {
+      "id": "001",
+      "seed": 7201,
+      "prompt": "integrated_multimodal_description: [Shot 1] Cinematic 2D animation, finely painted Japanese countryside in midsummer. A ground-level close-up frames sunlit grass beside a railway crossing; seed heads sway in the breeze and the red crossing light flashes. The camera tilts up at slow speed. [Shot 2] At 00:02.000, the camera cuts to a wide composition of a cream-and-blue local train moving left to right beneath towering white cumulus clouds. Sunlight flickers across its windows; foreground grass moves faster than the distant mountains through natural parallax.\n\noverall_soundscape: Cicadas and rustling grass continue across the cut. The crossing bell and rhythmic train wheels grow louder as the train passes.\n\nnon_diegetic_music: Sparse piano notes at a moderate tempo, joined by a sustained soft string chord."
+    },
+    {
+      "id": "002",
+      "seed": 7202,
+      "prompt": "integrated_multimodal_description: [Shot 1] Cinematic 2D animation with delicate cel-shaded characters and richly painted backgrounds. An extreme close-up frames a puddle on a quiet station platform reflecting peach-colored clouds; a final droplet sends concentric ripples across the reflection. [Shot 2] At 00:02.000, the camera cuts to an eye-level profile close-up of a young adult woman with long straight black hair, dark brown eyes and a pale blue blouse. She slowly raises her gaze toward the sunset, blinking once as a breeze lifts loose strands of hair. The camera pushes in with small amplitude at slow speed; warm rim light outlines her cheek.\n\noverall_soundscape: Soft dripping water and a light breeze continue across the cut, with distant railway ambience and a faint rustle of fabric.\n\nnon_diegetic_music: Widely spaced piano notes at a slow tempo, with a quiet sustained violin tone."
+    },
+    {
+      "id": "003",
+      "seed": 7203,
+      "prompt": "integrated_multimodal_description: [Shot 1] Cinematic 2D animation, a wide rooftop view over Tokyo at twilight. Intricately painted buildings recede into lavender atmospheric haze beneath a layered orange and violet sky. The camera trucks right with small amplitude at slow speed past a foreground railing. [Shot 2] At 00:02.500, the camera cuts to a medium rear three-quarter shot of a young adult woman with long straight black hair and a pale blue blouse resting her hands on the same railing. Her hair and blouse move gently in the wind as a few windows in the distant buildings light up. The camera holds the composition, with the glowing horizon beyond her silhouette.\n\noverall_soundscape: Steady rooftop wind, a soft rustle of clothing and distant traffic persist across both shots.\n\nnon_diegetic_music: Slow piano arpeggios accompanied by sustained low strings, increasing slightly in volume."
+    },
+    {
+      "id": "004",
+      "seed": 7204,
+      "prompt": "integrated_multimodal_description: [Shot 1] Cinematic 2D animation, a winter railway platform at blue hour. An extreme close-up frames individual snowflakes settling on the dark navy wool scarf of a young adult woman under an amber station lamp. Fine fabric fibers and drifting snow are visible. [Shot 2] At 00:02.000, the camera cuts to an eye-level medium close-up of the same woman in a charcoal coat and navy scarf, her straight black hair falling past her shoulders. She turns her head toward someone just outside the frame, her eyes soften and a small smile appears. Her breath briefly condenses in the cold air; warm lamplight contrasts with the blue snowy background.\n\noverall_soundscape: Muted station ambience and soft winter wind continue across the cut. Her scarf rustles faintly as she turns.\n\nnon_diegetic_music: A few slow piano notes and a soft sustained cello chord."
+    },
+    {
+      "id": "005",
+      "seed": 7205,
+      "prompt": "integrated_multimodal_description: [Shot 1] Cinematic 2D animation, an expansive night coastline rendered in layered indigo and silver tones. A low-angle close-up follows a thin wave as it washes over wet sand, leaving tiny reflective pools. [Shot 2] At 00:02.000, the camera cuts to a wide rear view of a young adult woman with long black hair and a pale blue blouse standing above the waterline. The camera tilts up with small amplitude at slow speed, revealing a dense band of stars and a single meteor crossing the sky. Her hair sways in the sea breeze while silver reflections shimmer on the moving ocean.\n\noverall_soundscape: Gentle surf washes across the sand and recedes. Coastal wind continues uninterrupted across the cut.\n\nnon_diegetic_music: Sparse high piano notes with a sustained soft string chord that gradually fades."
+    }
+  ]
+}
