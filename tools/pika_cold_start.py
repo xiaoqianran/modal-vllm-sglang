@@ -148,6 +148,10 @@ def run_arm(backend, config, output, project, *, rounds, short_edge, timeout):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--execute", action="store_true")
+    parser.add_argument("--model-spec", type=Path, default=BASE,
+                        help="Explicit Pika engine profile; default preserves the known baseline")
+    parser.add_argument("--single-arm", choices=("control", "prefetch"),
+                        help="Run only one arm to validate an engine version without duplicate cloud work")
     parser.add_argument("--cpu", type=int, default=4)
     parser.add_argument("--memory-mib", type=int, default=24576)
     parser.add_argument("--prefetch-mib", type=int, default=4096)
@@ -159,8 +163,10 @@ def main():
     if not 30 <= args.timeout <= 3600:
         parser.error("timeout=30..3600 seconds")
     run_id = datetime.now(timezone.utc).strftime("%y%m%d%H%M%S") + "-" + uuid.uuid4().hex[:6]
-    arms = profiles(read_json(BASE), run_id, cpu=args.cpu, memory_mib=args.memory_mib,
+    arms = profiles(read_json(args.model_spec), run_id, cpu=args.cpu, memory_mib=args.memory_mib,
                     prefetch_mib=args.prefetch_mib)
+    if args.single_arm:
+        arms = {args.single_arm: arms[args.single_arm]}
     root = ROOT / ".runtime/pika-cold-start" / run_id
     root.mkdir(parents=True)
     configs = {}
@@ -169,7 +175,8 @@ def main():
         atomic_json(configs[name], spec)
     report = {"status": "planned", "gpu": "RTX-PRO-6000",
               "short_edge": args.short_edge, "rounds": args.rounds,
-              "request": item_for(1, args.short_edge), "order": args.order, "arms": {}}
+              "request": item_for(1, args.short_edge), "order": args.order, "model_spec": str(args.model_spec),
+              "single_arm": args.single_arm, "arms": {}}
     atomic_json(root / "summary.json", report)
     print("REPORT", root, flush=True)
     if not args.execute:
@@ -183,19 +190,27 @@ def main():
         fingerprints = {name: backend.fingerprint(spec) for name, spec in arms.items()}
         if len(set(fingerprints.values())) != 1:
             raise RuntimeError("A/B cache mismatch")
-        report["cache_fingerprint"] = fingerprints["control"]
+        report["cache_fingerprint"] = next(iter(fingerprints.values()))
         order = ("control", "prefetch") if args.order == "control-first" else ("prefetch", "control")
         for name in order:
+            if name not in arms:
+                continue
             config = configs[name]
             report["arms"][name] = run_arm(
                 backend, config, root / name, f"pika-cold-{run_id}-{name}",
                 rounds=args.rounds, short_edge=args.short_edge, timeout=args.timeout)
             atomic_json(root / "summary.json", report)
-        control, prefetch = (report["arms"][name]["requests"] for name in ("control", "prefetch"))
-        report["decoded_frame_match"] = [a["decoded_sha256"] == b["decoded_sha256"]
-                                         for a, b in zip(control, prefetch)]
-        # No claim about first DiT forward or warm page-cache state without engine traces.
-        report["status"] = "passed" if all(report["decoded_frame_match"]) else "nonidentical_output"
+        if args.single_arm:
+            requests = report["arms"][args.single_arm]["requests"]
+            report["decoded_frame_match"] = [r["decoded_sha256"] == requests[0]["decoded_sha256"]
+                                             for r in requests]
+            report["status"] = "passed" if all(report["decoded_frame_match"]) else "nonidentical_output"
+        else:
+            control, prefetch = (report["arms"][name]["requests"] for name in ("control", "prefetch"))
+            report["decoded_frame_match"] = [a["decoded_sha256"] == b["decoded_sha256"]
+                                             for a, b in zip(control, prefetch)]
+            # No claim about first DiT forward or warm page-cache state without engine traces.
+            report["status"] = "passed" if all(report["decoded_frame_match"]) else "nonidentical_output"
     except Exception as exc:
         report.update(status="incomplete", error=f"{type(exc).__name__}: {exc}")
     atomic_json(root / "summary.json", report)

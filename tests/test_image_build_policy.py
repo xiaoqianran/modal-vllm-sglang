@@ -86,6 +86,38 @@ class ImageBuildPolicyTests(unittest.TestCase):
             for package in ("sglang", "transformers", "diffusers"):
                 self.assertIn("/site-packages/" + package, command)
 
+    def test_pika_stable_engine_candidate_keeps_gpu_and_model_policy(self):
+        root = ROOT / "models/002-pika-h3-flex"
+        old = validate(read_json(root / "model.rtx-pro-6000-cu130.json"))
+        stable = validate(read_json(root / "model.rtx-pro-6000-sglang-1.0.0-cu130.json"))
+        self.assertEqual({k: v for k, v in old.items() if k not in ("uv_packages", "uv_requirements")},
+                         {k: v for k, v in stable.items() if k not in ("uv_packages", "uv_requirements")})
+        self.assertIn("sglang-1.0.0-cp312-cp312-manylinux_2_34_x86_64.whl#sha256=", stable["uv_packages"][0])
+        self.assertEqual(stable["uv_requirements"], "sglang-1.0.0-cu130.txt")
+        with patch("runtime.serving.modal_setup.modal.Image.debian_slim") as native:
+            build_image(stable, offline=True)
+            opts = native.return_value.uv_pip_install.call_args.kwargs
+            self.assertIn("--require-hashes", opts["extra_options"])
+            self.assertIn("--only-binary=:all:", opts["extra_options"])
+            self.assertEqual(opts["requirements"], [str(ROOT / "runtime/serving/locks" / stable["uv_requirements"])])
+
+    def test_pika_december_nightly_candidate_keeps_gpu_and_model_policy(self):
+        root = ROOT / "models/002-pika-h3-flex"
+        baseline = validate(read_json(root / "model.rtx-pro-6000-cu130.json"))
+        candidate = validate(read_json(root / "model.rtx-pro-6000-sglang-20261207-cu130.json"))
+        fields = ("uv_packages", "uv_requirements")
+        self.assertEqual({k: v for k, v in baseline.items() if k not in fields},
+                         {k: v for k, v in candidate.items() if k not in fields})
+        self.assertIn("nightly-2026-12-07-2d0875fb4a", candidate["uv_packages"][0])
+        self.assertIn("sha256=6a9b9615ce20b64be9e843cd55336054c996bdb11eab82d5afd3210edd5469e2",
+                      candidate["uv_packages"][0])
+        self.assertEqual(candidate["uv_requirements"], "sglang-20261207-cu130.txt")
+        with patch("runtime.serving.modal_setup.modal.Image.debian_slim") as native:
+            build_image(candidate, offline=True)
+            opts = native.return_value.uv_pip_install.call_args.kwargs
+            self.assertIn("--require-hashes", opts["extra_options"])
+            self.assertIn("--only-binary=:all:", opts["extra_options"])
+
     def test_moss_uses_native_modal_and_matching_omni_release(self):
         spec = spec_for("models/001-moss-image")
         self.assertEqual(spec["image"], "debian_slim")

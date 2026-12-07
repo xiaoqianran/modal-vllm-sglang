@@ -172,3 +172,28 @@ publication_wait_seconds、publication_commit_seconds；`volume_commit` 日志
 - 独立 A/B 工具：`python -m tools.pika_cold_start` 仅生成实验计划，`python -m tools.pika_cold_start --execute --order control-first` 在当前 Modal profile 检查原有权重清单后才创建临时应用。可用 `--order prefetch-first` 反转顺序减少宿主缓存偏差；两组均以相同 CPU、主机内存、CUDA 及同一 checkpoint 运行。可通过 `--cpu 8 --memory-mib 65536` 建立另一组主机资源对照。不会部署或替换正式应用。
 - 记录 SDK 到 engine ready 与引擎初始化耗时，后续两次相同 prompt/seed 生成、资源峰值、MP4 完整性和音视频解码帧 SHA256；核对 GPU 名称、版本、缓存指纹及探测时容器 ID。输出不完全一致时标记 nonidentical_output，不推定视觉质量下降。当前指标不等同首次 DiT forward；主机页缓存状态也不能据此证明完全一致，必须用多轮反序实验解释。
 - 当前 Modal profile 的 Pika 权重清单缺失，尚未构建云端镜像或提交 GPU 任务，不自动下载权重或更换账号。仅验证本地代码、实验计划、回归和异常清理。
+
+
+## 2026-12-08: SGLang v1.0.0 migration candidate
+
+- The 11/24 baseline produced four 1344x768 videos on one RTX PRO 6000.
+  Control/prefetch SDK readiness: 134.33/120.21 s; first generation: 156.76/158.03 s;
+  warm generation: 79.59/80.76 s. Both pairs of decoded audio/video hashes match.
+  One A/B pair does not establish a repeatable prefetch speedup.
+- Candidate: official PyPI 1.0.0 CPython 3.12 Linux x86_64 wheel, independent
+  CUDA 13 hash lock, same weights, six steps, offload, no quantization, snapshot off.
+  Preserve the existing model.json and 11/24 GPU profile until real GPU acceptance.
+- Benchmark with `python -m tools.pika_cold_start --model-spec models/002-pika-h3-flex/model.rtx-pro-6000-sglang-1.0.0-cu130.json --single-arm control --execute`.
+  This runs an ephemeral app rather than replacing the deployed service. Compare
+  both decoded streams against the original control report before promotion.
+- 12/07 nightly 2d0875fb4a contains #49080, #53506, #54471 and #51966;
+  the v1.0.0 release branch does not contain their original merge commits.
+  Equivalent backports are not ruled out by ancestry. NVENC is opt-in and
+  changes lossy encoding, so leave it disabled. The multi-GPU changes do
+  not establish a single-card speedup. Do not change weights or sampling.
+
+## 2026-12-08: selected December 7 Nightly
+
+- Target changed to official Nightly `1.0.1.dev20261207+g2d0875fb4a`. Retain v1.0.0 as an independent comparison and the 11/24 profile as the last accepted fallback.
+- Use a separate hashed CUDA 13 lock. Keep single PRO 6000, original six-step Pika adapter, existing model cache and offload; do not enable NVENC, quantization or new quality modes.
+- Smoke/latency acceptance: `python -m tools.pika_cold_start --model-spec models/002-pika-h3-flex/model.rtx-pro-6000-sglang-20261207-cu130.json --single-arm control --execute`. Verify two real MP4s and compare decoded audio/video to the 11/24 control. Only promote the production defaults after GPU acceptance.
