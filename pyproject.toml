@@ -20,7 +20,7 @@ explicit = true
 package = false
 
 [tool.uv.sources]
-modal-benchmark = { index = "pypi-official" }
+modal-benchmark = { git = "https://github.com/xiaoqianran/modal-benchmark.git", rev = "6d9b502a7a3c7f1bbda4a628bd7af1036ee894b0" }
 
 [dependency-groups]
 dev = [

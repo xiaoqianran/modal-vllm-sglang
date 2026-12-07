@@ -68,6 +68,7 @@ def run(spec: dict, *, workers: int | str | None = None) -> dict:
     downloader = create_downloader(
         app=modal.App(preparation_app_name(spec, "download")),
         volume_name=task["volume"], mount_path=VOLUME_MOUNT,
+        secret_name=spec.get("hf_secret_name"),
         sub_path=VOLUME_SUB_PATH,
         volume_version=VOLUME_VERSION, max_workers=8 if workers == "auto" else workers, verification_mode="xet",
     )
