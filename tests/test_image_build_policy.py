@@ -78,8 +78,13 @@ class ImageBuildPolicyTests(unittest.TestCase):
             self.assertEqual(install.call_args.kwargs["extra_index_url"], pika["uv_extra_index_url"])
         self.assertEqual(pika["build_commands"][0], minimax["build_commands"][0])
         self.assertEqual(len(minimax["build_commands"]), 1)
-        self.assertEqual(len(pika["build_commands"]), 2)
+        self.assertEqual(len(pika["build_commands"]), 3)
         self.assertIn("apt-get install -y --no-install-recommends ffmpeg", pika["build_commands"][1])
+        for path in (ROOT / "models/002-pika-h3-flex").glob("model*.json"):
+            command = read_json(path)["build_commands"][2]
+            self.assertTrue(command.startswith("python -m compileall -q -j 4 "))
+            for package in ("sglang", "transformers", "diffusers"):
+                self.assertIn("/site-packages/" + package, command)
 
     def test_moss_uses_native_modal_and_matching_omni_release(self):
         spec = spec_for("models/001-moss-image")

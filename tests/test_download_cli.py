@@ -244,6 +244,7 @@ class DownloadCliTests(TestCase):
                   return_value=({"model": Path("/data/model")}, "cache")) as verify,
         ):
             result = run(spec, workers=2)
+        self.assertIsNone(create.call_args.kwargs["secret_name"])
         self.assertEqual(create.call_args.kwargs["volume_version"], 2)
         self.assertEqual(create.call_args.kwargs["mount_path"], "/data")
         self.assertEqual(create.call_args.kwargs["sub_path"], "/inference")

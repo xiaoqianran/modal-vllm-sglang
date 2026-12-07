@@ -152,3 +152,23 @@ publication_wait_seconds、publication_commit_seconds；`volume_commit` 日志
   锁/合并等待、实际提交耗时及状态。须用真实批次验证实际合并率、GPU 间隔
   和吞吐；线程测试不代表 Modal 存储时延或快照恢复成功。生产更新前应排空
   旧批次，避免配置哈希变化影响旧任务恢复。
+
+## 2026-12-07：不改变精度的冷启动优化（本地接入）
+
+- 当前 Pika 固定 Nightly `1173264b58` / CUDA 13.0，已包含 [#46177](https://github.com/sgl-project/sglang/pull/46177) 的 JIT 缓存软链接修复，但原版未将 SGLang 自身的 JIT 缓存自动归入 `SGLANG_CACHE_DIR`（[#35621](https://github.com/sgl-project/sglang/pull/35621) 尚未合入）。
+- 参照 [#55582](https://github.com/sgl-project/sglang/pull/55582)，在引擎子进程启动前显式设置 SGLang、JIT、Triton、Inductor、CUDA、FlashInfer 缓存路径。使用现有私有 Volume，按部署版本、配置哈希、实际 GPU、驱动及 CPU 型号/特征隔离；身份缺失、手动未版本化部署或目录创建失败时保留原启动逻辑。仅供同一可信项目的 worker 复用，不跨租户共享可执行缓存。
+- 两个 Pika 配置均在镜像构建阶段对 SGLang、Transformers、Diffusers 预编译 Python 字节码。此方式不需要运行 GPU 预热；可能增加镜像体积。首次缓存为空仍需编译，未见过的形状也可能首次编译。
+- 不改变模型权重、采样步数、分辨率、VAE、DiT offload、GPU fallback、Snapshot 或 CUDA 版本；不重新下载权重。缓存写入沿用现有 Volume 持久化机制。
+- [#51774](https://github.com/sgl-project/sglang/pull/51774) 并行预读仍为开放 PR，且其 H3 测试用 192 GiB 主机内存，当前配置为 24 GiB；[#51501](https://github.com/sgl-project/sglang/pull/51501) 和 [#54525](https://github.com/sgl-project/sglang/pull/54525) 的直接 GPU 加载不能未经显存实测就用于当前 PRO 6000 offload 策略。暂不升级固定 Nightly 或启用这些选项。
+- 上游 #55582 作者的 B200 测试从启动到首次去噪为 101.8 s（无缓存）/ 72.3 s（kernel）/ 88.7 s（字节码）/ 60.1 s（两者）；并非 Pika PRO 6000 或完整视频交付实测。当前仅做本地回归，需重新构建镜像并分别测量空缓存、同硬件新容器缓存命中、热推理与完整结果，才能评价实际收益及输出一致性。
+
+## 2026-12-07：单卡 PRO 6000 有界预读实验
+
+- 固定 RTX-PRO-6000（无 GPU 回退）、原生 Pika FL2VA、CUDA 13.0、6 次去噪、5 秒、480p/768p；正式 `model.json` 的 GPU 策略、精度与 offload 保持不变。
+- 参照 [SGLang #51774](https://github.com/sgl-project/sglang/pull/51774)，在启动 SGLang 子进程后并行读取已校验权重的有限区间。只读取 FL2VA 的索引所列 safetensors，按组件大小优先；不读取 Ref2VA、不写权重、不下载、不启用不兼容的 upstream CLI flag。
+- 预读默认关闭。实验要求显式 FL2VA、单卡 PRO 6000、Snapshot off，无组件路径覆盖。默认申请 4096 MiB，实际限制为申请量与可观察主机/cgroup 空闲内存 25% 中较小者；最多四个 8 MiB 缓冲区，动态内存压力检查，20 秒开始停止接收新读任务，引擎健康检查结束时清理助手。缺少可靠内存数据直接跳过，I/O 失败不影响正常推理。
+- Pika 本地 HTTP 健康轮询间隔从 3 秒降到 0.5 秒；只减少检测就绪的等待，不代表 GPU 推理加速。
+- 上游 [#52218](https://github.com/sgl-project/sglang/pull/52218) Registry 延迟发现已包含在固定 Nightly，无需重复移植。
+- 独立 A/B 工具：`python -m tools.pika_cold_start` 仅生成实验计划，`python -m tools.pika_cold_start --execute --order control-first` 在当前 Modal profile 检查原有权重清单后才创建临时应用。可用 `--order prefetch-first` 反转顺序减少宿主缓存偏差；两组均以相同 CPU、主机内存、CUDA 及同一 checkpoint 运行。可通过 `--cpu 8 --memory-mib 65536` 建立另一组主机资源对照。不会部署或替换正式应用。
+- 记录 SDK 到 engine ready 与引擎初始化耗时，后续两次相同 prompt/seed 生成、资源峰值、MP4 完整性和音视频解码帧 SHA256；核对 GPU 名称、版本、缓存指纹及探测时容器 ID。输出不完全一致时标记 nonidentical_output，不推定视觉质量下降。当前指标不等同首次 DiT forward；主机页缓存状态也不能据此证明完全一致，必须用多轮反序实验解释。
+- 当前 Modal profile 的 Pika 权重清单缺失，尚未构建云端镜像或提交 GPU 任务，不自动下载权重或更换账号。仅验证本地代码、实验计划、回归和异常清理。

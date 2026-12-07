@@ -80,6 +80,28 @@ def snapshot_evidence(origin, current, capture_id):
                                 if origin.get("cpu_flags_hash") and current.get("cpu_flags_hash") else None)}
 
 
+def pika_kernel_cache_env(spec, identity):
+    """Reuse executable caches only within one verified deployment/hardware."""
+    if spec.get("service") != "pika":
+        return {}
+    keys = ("deployment_version", "spec_hash", "gpu_name", "driver_version",
+            "cpu_model", "cpu_flags_hash")
+    if any(not identity.get(key) for key in keys) or identity["deployment_version"] == "manual":
+        return {}
+    namespace = intent_digest({key: identity[key] for key in keys})
+    root = cache_directory(spec) + "/sglang/kernel-cache/" + namespace
+    # Explicit JIT root is needed on the pinned SGLang nightly (#35621).
+    # Diffusion may otherwise select its model/overlay root for Triton/Inductor.
+    return {
+        "SGLANG_CACHE_DIR": root + "/sglang",
+        "SGLANG_JIT_CACHE_DIR": root + "/sglang/jit",
+        "TRITON_CACHE_DIR": root + "/triton",
+        "TORCHINDUCTOR_CACHE_DIR": root + "/inductor",
+        "CUDA_CACHE_PATH": root + "/sglang/nv",
+        "FLASHINFER_WORKSPACE_BASE": root + "/sglang",
+    }
+
+
 def build_image(spec, *, offline):
     from runtime.serving.modal_setup import runtime_image
     root = cache_directory(spec)
@@ -115,21 +137,28 @@ class ModelRuntime:
 
     def _prepare_engine(self, paths=None):
         from runtime.serving.process_lifecycle import stop_process, wait_for_health
+        from runtime.serving.pika_prefetch import start_prefetch, finish_prefetch
 
         spec = self.spec
         startup = spec.get("startup_timeout", 3600)
         started = time.perf_counter()
         self.process = None
         self.gateway = None
+        prefetch_process = None
+        self.engine_gpu_name = None
         try:
             if paths is None:
                 paths, self.cache_fingerprint = verify_cache(spec, phase="engine_start")
             if spec.get("local_encoder_view"):
                 from runtime.config.model_cache import local_encoder_view
                 paths = {**paths, "model": local_encoder_view(paths)}
+            cache_env = {}
             if spec.get("gpu_command_overrides"):
-                gpu_name = snapshot_environment(spec).get("gpu_name")
+                identity = snapshot_environment(spec)
+                gpu_name = identity.get("gpu_name")
+                self.engine_gpu_name = gpu_name
                 argv = command_argv(spec, paths, gpu_name=gpu_name)
+                cache_env = pika_kernel_cache_env(spec, identity)
                 print(json.dumps({
                     "event": "gpu_command_selected",
                     "service": spec["service"],
@@ -140,11 +169,27 @@ class ModelRuntime:
                 }), flush=True)
             else:
                 argv = command_argv(spec, paths)
-            self.process = subprocess.Popen(argv)
+            if cache_env:
+                try:
+                    for directory in set(cache_env.values()):
+                        Path(directory).mkdir(parents=True, exist_ok=True)
+                except OSError as exc:
+                    print(json.dumps({"event": "pika_kernel_cache_unavailable",
+                                      "error": str(exc)}), flush=True)
+                    cache_env = {}
+            if cache_env:
+                print(json.dumps({"event": "pika_kernel_cache_configured",
+                                  "root": cache_env["SGLANG_CACHE_DIR"]}), flush=True)
+                self.process = subprocess.Popen(argv, env={**os.environ, **cache_env})
+            else:
+                self.process = subprocess.Popen(argv)
+            if spec.get("pika_prefetch_mib"):
+                prefetch_process = start_prefetch(spec, paths, self.engine_gpu_name)
+            health_options = {"interval": 0.5} if spec["service"] == "pika" else {}
             wait_for_health(
                 self.process,
                 f"http://127.0.0.1:{spec.get('port', 8000)}/health",
-                timeout=startup - 60,
+                timeout=startup - 60, **health_options,
             )
             if spec.get("memory_snapshot") == "gpu" and "snapshot_warmup" in spec:
                 from runtime.serving.snapshot_warmup import warm_image_engine
@@ -153,6 +198,8 @@ class ModelRuntime:
             if self.process is not None:
                 stop_process(self.process)
             raise
+        finally:
+            finish_prefetch(prefetch_process)
         self.engine_initialization_seconds = time.perf_counter() - started
         print(json.dumps({
             "event": "engine_initialized",
@@ -377,6 +424,7 @@ class ModelRuntime:
             "startup_seconds": self.startup_seconds,
             "startup_measurement": "post_snapshot_hook" if gpu_snapshot else "lazy_runtime_setup",
             "engine_initialization_seconds": self.engine_initialization_seconds,
+            "engine_gpu_name": getattr(self, "engine_gpu_name", None),
             "memory_snapshot": spec.get("memory_snapshot", "off"),
             "snapshot_capture_id": getattr(self, "snapshot_capture_id", None),
             "snapshot_evidence": getattr(self, "snapshot_startup_evidence", None),

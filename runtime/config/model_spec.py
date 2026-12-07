@@ -64,6 +64,13 @@ def validate(spec):
     if (not candidates or not all(isinstance(v, str) and v.strip() and not any(c.isspace() for c in v)
                                   for v in candidates) or len(set(candidates)) != len(candidates)):
         raise ValueError("gpu must be a nonempty string or ordered list of unique GPU strings")
+    if "pika_prefetch_mib" in spec:
+        budget = spec["pika_prefetch_mib"]
+        if (type(budget) is not int or not 0 <= budget <= 8192
+                or spec["service"] != "pika"
+                or spec.get("gpu") != "RTX-PRO-6000"
+                or spec.get("memory_snapshot", "off") != "off"):
+            raise ValueError("Pika prefetch requires single RTX-PRO-6000, snapshot off and 0..8192 MiB")
     if spec.get("memory_snapshot", "off") not in ("off", "gpu"):
         raise ValueError("memory_snapshot must be off or gpu")
     if ("download_workers" in spec and
@@ -71,6 +78,10 @@ def validate(spec):
             (type(spec["download_workers"]) is not int
              or not 1 <= spec["download_workers"] <= 8)):
         raise ValueError("download_workers must be auto or an integer between 1 and 8")
+    if "hf_secret_name" in spec:
+        secret = spec["hf_secret_name"]
+        if secret is not None and (not isinstance(secret, str) or not secret.strip() or secret != secret.strip()):
+            raise ValueError("hf_secret_name must be null or a nonempty Secret name")
     if spec.get("download_policy", "active") not in ("active", "archived"):
         raise ValueError("download_policy must be active or archived")
     for key in ("service", "operation"):
@@ -92,6 +103,15 @@ def validate(spec):
             raise ValueError("cache_directory must be inside /data")
     if not isinstance(spec["command"], list) or not spec["command"] or not all(isinstance(x, str) for x in spec["command"]):
         raise ValueError("command must be a nonempty argv list")
+    if spec.get("pika_prefetch_mib"):
+        argv = spec["command"]
+        if (argv.count("--model-variant") != 1
+                or argv.index("--model-variant") + 1 >= len(argv)
+                or argv[argv.index("--model-variant") + 1] != "fl2va"
+                or "--model-subfolder" in argv
+                or any(flag.startswith(("--component-paths.", "--component-weights-paths.",
+                                        "--transformer-weights-path")) for flag in argv)):
+            raise ValueError("Pika prefetch requires explicit FL2VA without component overrides")
     overrides = spec.get("gpu_command_overrides", {})
     if not isinstance(overrides, dict):
         raise ValueError("gpu_command_overrides must be an object")
