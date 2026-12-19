@@ -194,7 +194,8 @@ def test_formal_writer_commits_before_completed_receipt(tmp_path):
     prefix = "model-results/minimax/test/async"
     metadata = tmp_path / prefix / "first.json"
     volume.commit.side_effect = lambda: observed.append(json.loads(metadata.read_text())["status"])
-    writer = PreviewWriter(volume, tmp_path, "", None, flush_interval=.01)
+    # An isolated formal request must complete before the preview flush timer.
+    writer = PreviewWriter(volume, tmp_path, "", None, flush_interval=60)
     item = {"id": "first", "prompt": "snow", "seed": 1}
     try:
         with patch("runtime.serving.inference_execution.Path", side_effect=lambda *p: tmp_path if p == ("/data",) else Path(*p)), \

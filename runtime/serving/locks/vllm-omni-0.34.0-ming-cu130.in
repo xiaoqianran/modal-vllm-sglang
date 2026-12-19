@@ -1,0 +1,11 @@
+# Omni 0.34.0 officially rebases on vLLM 0.34.0.
+vllm-omni==0.34.0
+vllm==0.34.0
+torch==2.14.0+cu130
+flashinfer-python==0.7.3
+
+# Match CUDA 13.0 runtime headers; prevent unbounded NVCC upgrades.
+nvidia-cuda-nvcc==13.0.88
+nvidia-cuda-crt==13.0.88
+nvidia-nvvm==13.0.88
+nvidia-cuda-cccl==13.0.85

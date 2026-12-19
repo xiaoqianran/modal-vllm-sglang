@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "id": "ming-design-t2i",
+  "steps": [
+    {
+      "id": "image",
+      "uses": "ming-design.t2i",
+      "inputs": {
+        "prompt": {
+          "ref": "input.prompt"
+        }
+      }
+    }
+  ],
+  "outputs": {
+    "image": {
+      "ref": "image.image"
+    }
+  }
+}

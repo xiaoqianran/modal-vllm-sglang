@@ -69,8 +69,10 @@ class ImageBuildPolicyTests(unittest.TestCase):
             for spec in (pika, minimax):
                 build_image(spec, offline=True)
             install = native.return_value.uv_pip_install
-            self.assertEqual(install.call_count, 2)
-            self.assertEqual(install.call_args_list[0], install.call_args_list[1])
+            pika_install = native.return_value.run_commands.return_value.uv_pip_install
+            install.assert_called_once()
+            pika_install.assert_called_once()
+            self.assertEqual(install.call_args, pika_install.call_args)
             self.assertEqual(install.call_args.kwargs["requirements"], [str(lock)])
             self.assertEqual(install.call_args.kwargs["uv_version"], "0.12.5")
             self.assertIn("--require-hashes", install.call_args.kwargs["extra_options"])
@@ -78,10 +80,10 @@ class ImageBuildPolicyTests(unittest.TestCase):
             self.assertEqual(install.call_args.kwargs["extra_index_url"], pika["uv_extra_index_url"])
         self.assertEqual(pika["build_commands"][0], minimax["build_commands"][0])
         self.assertEqual(len(minimax["build_commands"]), 1)
-        self.assertEqual(len(pika["build_commands"]), 3)
-        self.assertIn("apt-get install -y --no-install-recommends ffmpeg", pika["build_commands"][1])
+        self.assertEqual(len(pika["build_commands"]), 2)
+        self.assertEqual(pika["apt_packages"], ["ffmpeg"])
         for path in (ROOT / "models/002-pika-h3-flex").glob("model*.json"):
-            command = read_json(path)["build_commands"][2]
+            command = read_json(path)["build_commands"][1]
             self.assertTrue(command.startswith("python -m compileall -q -j 4 "))
             for package in ("sglang", "transformers", "diffusers"):
                 self.assertIn("/site-packages/" + package, command)
@@ -96,7 +98,7 @@ class ImageBuildPolicyTests(unittest.TestCase):
         self.assertEqual(stable["uv_requirements"], "sglang-1.0.0-cu130.txt")
         with patch("runtime.serving.modal_setup.modal.Image.debian_slim") as native:
             build_image(stable, offline=True)
-            opts = native.return_value.uv_pip_install.call_args.kwargs
+            opts = native.return_value.run_commands.return_value.uv_pip_install.call_args.kwargs
             self.assertIn("--require-hashes", opts["extra_options"])
             self.assertIn("--only-binary=:all:", opts["extra_options"])
             self.assertEqual(opts["requirements"], [str(ROOT / "runtime/serving/locks" / stable["uv_requirements"])])
@@ -114,9 +116,25 @@ class ImageBuildPolicyTests(unittest.TestCase):
         self.assertEqual(candidate["uv_requirements"], "sglang-20261207-cu130.txt")
         with patch("runtime.serving.modal_setup.modal.Image.debian_slim") as native:
             build_image(candidate, offline=True)
-            opts = native.return_value.uv_pip_install.call_args.kwargs
+            opts = native.return_value.run_commands.return_value.uv_pip_install.call_args.kwargs
             self.assertIn("--require-hashes", opts["extra_options"])
             self.assertIn("--only-binary=:all:", opts["extra_options"])
+
+    def test_ming_uses_locked_cuda_toolchain_for_gpu_fallback(self):
+        spec = spec_for("models/008-ming-image-design")
+        self.assertEqual(spec["gpu"], ["RTX-PRO-6000", "B200+", "H200"])
+        self.assertEqual(spec["uv_torch_backend"], "cu130")
+        self.assertEqual(spec["memory_snapshot"], "gpu")
+        self.assertEqual(spec["env"]["CUDA_HOME"], "/usr/local/lib/python3.12/site-packages/nvidia/cu13")
+        lock = ROOT / "runtime/serving/locks" / spec["uv_requirements"]
+        pins = lock.read_text(encoding="utf-8")
+        for package in ("nvidia-cuda-nvcc", "nvidia-cuda-crt", "nvidia-nvvm"):
+            self.assertRegex(pins, rf"(?m)^{package}==13\.0\.88 ")
+        self.assertRegex(pins, r"(?m)^nvidia-cuda-cccl==13\.0\.85 ")
+        self.assertEqual(spec["env"]["VLLM_USE_FLASHINFER_SAMPLER"], "0")
+        commands = "\n".join(spec["build_commands"])
+        for expected in ('g++', 'bin/nvcc', 'lib/libcudart.so', 'sm_90a', 'sm_100a', 'sm_103a', 'sm_120a', 'cuda_toolkit.h', "['moe_backend']='triton'", "['attention_backend']='TRITON_ATTN'"):
+            self.assertIn(expected, commands)
 
     def test_moss_uses_native_modal_and_matching_omni_release(self):
         spec = spec_for("models/001-moss-image")
@@ -124,23 +142,25 @@ class ImageBuildPolicyTests(unittest.TestCase):
         self.assertEqual(spec["python_version"], "3.12")
         self.assertEqual(spec["uv_packages"], ["vllm-omni==0.34.0", "vllm==0.34.0"])
         self.assertEqual(spec["uv_torch_backend"], "cu130")
-        self.assertEqual(spec["build_commands"][:2], ["flashinfer install-cubin-wheel", "flashinfer install-jit-cache-wheel --cuda-version 13.0 --mode minimal --sm sm120"])
-        self.assertIn("libxcb1 libgl1 libglib2.0-0", spec["build_commands"][2])
-        self.assertIn("import cv2; from vllm_omni.entrypoints.cli.main import main", spec["build_commands"][3])
-        self.assertIn('find_spec("vllm._C_stable_libtorch")', spec["build_commands"][3])
+        self.assertEqual(spec["gpu"], ["RTX-PRO-6000", "H100"])
+        self.assertEqual(spec["memory_snapshot"], "gpu")
+        self.assertEqual(spec["build_commands"][:2], ["flashinfer install-cubin-wheel", "flashinfer install-jit-cache-wheel --cuda-version 13.0 --mode minimal --sm sm120 --sm sm90a"])
+        self.assertEqual(spec["apt_packages"], ["libxcb1", "libgl1", "libglib2.0-0"])
+        self.assertIn("import cv2; from vllm_omni.entrypoints.cli.main import main", spec["build_commands"][2])
+        self.assertIn('find_spec("vllm._C_stable_libtorch")', spec["build_commands"][2])
 
     def test_omni_services_share_locked_binary_recipe(self):
         moss = spec_for("models/001-moss-image")
         minimax = spec_for("models/006-minimax-h3-image-vllm")
         for field in ("image", "python_version", "uv_packages", "uv_torch_backend",
-                      "uv_only_binary", "uv_requirements", "build_commands"):
+                      "uv_only_binary", "uv_requirements", "apt_packages"):
             self.assertEqual(moss[field], minimax[field], field)
         lock = ROOT / "runtime/serving/locks" / moss["uv_requirements"]
         self.assertTrue(lock.is_file())
         with patch("runtime.serving.modal_setup.modal.Image.debian_slim") as native:
             for spec in (moss, minimax):
                 build_image(spec, offline=True)
-            install = native.return_value.uv_pip_install
+            install = native.return_value.run_commands.return_value.uv_pip_install
             self.assertEqual(install.call_count, 2)
             self.assertEqual(install.call_args_list[0], install.call_args_list[1])
             self.assertEqual(install.call_args.args, ())
@@ -154,6 +174,26 @@ class ImageBuildPolicyTests(unittest.TestCase):
                 build_image({**moss, "uv_packages": ["vllm==9.9.9"]}, offline=True)
             with self.assertRaisesRegex(ValueError, "Missing engine requirements"):
                 build_image({**moss, "uv_requirements": "missing.txt"}, offline=True)
+
+    def test_apt_layer_precedes_python_and_engine_commands(self):
+        with patch("runtime.serving.modal_setup.modal.Image.debian_slim") as native:
+            base = native.return_value
+            apt = base.run_commands.return_value
+            installed = apt.uv_pip_install.return_value
+            runtime_image("debian_slim", env={}, python_version="3.12",
+                          apt_packages=("libgl1",), uv_packages=("torch==2.0",),
+                          commands=("python -c 'import torch'",))
+            base.run_commands.assert_called_once_with(
+                "apt-get update && apt-get install -y --no-install-recommends libgl1 && rm -rf /var/lib/apt/lists/*")
+            base.uv_pip_install.assert_not_called()
+            apt.uv_pip_install.assert_called_once_with("torch==2.0")
+            installed.run_commands.assert_called_once_with("python -c 'import torch'")
+
+    def test_invalid_apt_packages_rejected(self):
+        spec = spec_for("models/001-moss-image")
+        for invalid in (None, "libgl1", ["--help"], ["libgl1; echo bad"], ["libgl1", "libgl1"], [1]):
+            with self.subTest(value=invalid), self.assertRaisesRegex(ValueError, "apt_packages"):
+                validate({**spec, "apt_packages": invalid})
 
     def test_native_image_config_is_validated_before_any_cloud_build(self):
         spec = spec_for("models/001-moss-image")

@@ -1,7 +1,7 @@
 {
   "volume_name": "model-store",
   "revision": "main",
-  "gpu": "RTX-PRO-6000",
+  "gpu": ["RTX-PRO-6000", "H100"],
   "cpu": 4,
   "memory": 8192,
   "port": 8000,
@@ -29,10 +29,10 @@
     "flashinfer-python",
     "triton"
   ],
+  "apt_packages": ["libxcb1", "libgl1", "libglib2.0-0"],
   "build_commands": [
     "flashinfer install-cubin-wheel",
-    "flashinfer install-jit-cache-wheel --cuda-version 13.0 --mode minimal --sm sm120",
-    "apt-get update && apt-get install -y --no-install-recommends libxcb1 libgl1 libglib2.0-0 && rm -rf /var/lib/apt/lists/*",
+    "flashinfer install-jit-cache-wheel --cuda-version 13.0 --mode minimal --sm sm120 --sm sm90a",
     "python -c 'import cv2; from vllm_omni.entrypoints.cli.main import main; print(cv2.__version__); from importlib.util import find_spec; assert find_spec(\"vllm._C_stable_libtorch\") is not None, \"Missing vLLM CUDA extension\"'"
   ],
   "command": [

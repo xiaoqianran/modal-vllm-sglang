@@ -7,7 +7,8 @@ import pytest
 from orchestration.studio_works import list_works, work_detail
 from runtime.archive.huggingface import public_url
 from runtime.archive.works import (derivative_path, media_path, parse_media,
-                                   task_definition, task_path, validate_task, work_id)
+                                   task_definition, task_path, validate_task, work_id,
+                                   work_prefix)
 from runtime.delivery.outbox import validate_receipt
 from tools.migrate_native_works import migration_plan, apply_migration
 
@@ -34,9 +35,9 @@ def test_work_names_are_deterministic_and_unambiguous():
     assert work_id({**plan, "hash": "transient", "work": {"task": {}}}) == identity
     assert work_id({**plan, "jobs": [{**job, "inputs": {"prompt": "different"}}]}) != identity
     original = media_path({"id": identity, "item": "001", "step": "source"}, ".png")
-    assert original == f"works/{identity}/001/source.png"
-    assert derivative_path(original) == f"works/{identity}/001/source.preview.webp"
-    assert derivative_path(original.removesuffix(".png") + ".mp4").endswith("/source.poster.webp")
+    assert original == f"{work_prefix(identity)}/001.source.png"
+    assert derivative_path(original) == f"{work_prefix(identity)}/001.source.preview.webp"
+    assert derivative_path(original.removesuffix(".png") + ".mp4").endswith("/001.source.poster.webp")
     assert parse_media(derivative_path(original)) is None
     with pytest.raises(ValueError):
         media_path({"id": identity, "item": "../secret", "step": "source"}, ".png")
@@ -54,26 +55,26 @@ def test_task_definition_excludes_private_execution_metadata():
 def test_directory_enumeration_is_nonrecursive_and_does_not_load_media():
     plan, _ = fixture()
     identity = work_id(plan)
-    tree = Mock(return_value=[
-        SimpleNamespace(type="directory", path=f"works/{identity}"),
-        SimpleNamespace(type="directory", path="works/invalid"),
-        SimpleNamespace(type="file", path=f"works/{identity}/task.json", size=5),
-    ])
+    year = identity[:4]
+    tree = Mock(side_effect=lambda _bucket, prefix, _recursive: (
+        [SimpleNamespace(type="directory", path=year)] if prefix is None else
+        [SimpleNamespace(type="file", path=task_path(identity), size=5)] if prefix == year else []))
     assert list_works(BUCKET, tree=tree) == [{"id": identity, "name": plan["name"]}]
-    tree.assert_called_once_with(BUCKET, "works", False)
+    assert tree.call_args_list[0].args == (BUCKET, None, False)
+    assert tree.call_args_list[1].args == (BUCKET, year, True)
 
 
 def test_work_detail_uses_actual_files_and_optional_sibling_preview():
     plan, job = fixture()
     plan["jobs"].append({**job, "item": "002", "key": "source/002"})
     identity = work_id(plan)
-    prefix = f"works/{identity}"
-    original = prefix + "/001/source.png"
+    prefix = work_prefix(identity)
+    original = media_path({"id": identity, "item": "001", "step": "source"}, ".png")
     preview = derivative_path(original)
     tree = Mock(return_value=[SimpleNamespace(type="file", path=path, size=123)
                               for path in (task_path(identity), original, preview,
-                                           prefix + "/999/source.png",
-                                           prefix + "/002/source.preview.webp")])
+                                           prefix + "/999.source.png",
+                                           prefix + "/002.source.preview.webp")])
     load = Mock(return_value=task_definition(plan))
     detail = work_detail(BUCKET, identity, tree=tree, load_task=load)
     assert detail["expected"] == 2 and detail["published"] == 1
@@ -88,7 +89,7 @@ def test_work_detail_uses_actual_files_and_optional_sibling_preview():
 def test_no_preview_falls_back_to_original_and_duplicate_originals_fail_closed():
     plan, _ = fixture()
     identity = work_id(plan)
-    original = f"works/{identity}/001/source.png"
+    original = media_path({"id": identity, "item": "001", "step": "source"}, ".png")
     rows = [SimpleNamespace(type="file", path=p, size=123)
             for p in (task_path(identity), original)]
     read = lambda *_: task_definition(plan)
@@ -130,7 +131,8 @@ def test_historical_migration_is_pure_and_keeps_source_addresses():
                "original_sha256": DIGEST, "original_bytes": 123}
     current = {"jobs": {job["key"]: {"artifacts": {"image": artifact}, "cloud_archive": receipt}}}
     result = migration_plan(plan, current)
-    assert result["copies"] == [{"source": old_path, "target": f"works/{work_id(plan)}/001/source.png",
+    target = media_path({"id": work_id(plan), "item": "001", "step": "source"}, ".png")
+    assert result["copies"] == [{"source": old_path, "target": target,
                                   "size": 123, "sha256": DIGEST}]
     assert receipt["path"] == old_path
     assert result["missing"] == []
@@ -261,7 +263,9 @@ def test_native_original_batch_keeps_paths_and_no_index(tmp_path):
     provider = _provider(SETTINGS["bucket"])
     rows = publish_originals(tmp_path, requests, provider_factory=lambda _: provider)
     assert len(rows) == 2 and all("receipt" in row for row in rows)
-    assert provider.publish.call_count == 1
+    assert provider.publish.call_count == 2  # prompts.md plus the immutable task definition
+    published_paths = {call.args[1] for call in provider.publish.call_args_list}
+    assert published_paths == {task_path(identity), f"{work_prefix(identity)}/prompts.md"}
     entries = provider.publish_many.call_args.args[0]
     assert set(entries) == {media_path(r["work"], ".png") for r in requests}
     assert provider.publish_many.call_args.kwargs["indexes"] == {}

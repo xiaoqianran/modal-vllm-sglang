@@ -137,6 +137,7 @@ def build_image(spec, *, offline):
         env.update(HF_HUB_OFFLINE="0", TRANSFORMERS_OFFLINE="0")
     return runtime_image(spec["image"], env=env, commands=spec.get("build_commands", ()),
                          uv_packages=spec.get("uv_packages", ()),
+                         apt_packages=spec.get("apt_packages", ()),
                          python_version=spec.get("python_version"),
                          uv_torch_backend=spec.get("uv_torch_backend"),
                          uv_extra_index_url=spec.get("uv_extra_index_url"),

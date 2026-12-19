@@ -305,6 +305,12 @@ def inherit_archive_layout(plan, directory):
     existing = Path(directory) / "plan.json"
     if existing.is_file() and plan.get("work"):
         old = read_json(existing)
+        if old.get("work"):
+            from runtime.archive.works import work_id
+            candidate = {**plan, "work": old["work"]}
+            if work_id(candidate) == old["work"]["id"]:
+                candidate["hash"] = intent_digest({k: v for k, v in candidate.items() if k != "hash"})
+                return candidate
         if not old.get("work"):
             plan = {k: v for k, v in plan.items() if k not in {"work", "hash"}}
             plan["hash"] = intent_digest(plan)

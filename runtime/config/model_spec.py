@@ -186,6 +186,12 @@ def validate(spec):
         raise ValueError("env must map strings to strings")
     if not isinstance(spec.get("build_commands", []), list) or not all(isinstance(v, str) for v in spec.get("build_commands", [])):
         raise ValueError("build_commands must be a string list")
+    apt_packages = spec.get("apt_packages", [])
+    if (not isinstance(apt_packages, list)
+            or not all(isinstance(v, str) and re.fullmatch(r"[a-z0-9][a-z0-9+.-]*", v)
+                       for v in apt_packages)
+            or len(set(apt_packages)) != len(apt_packages)):
+        raise ValueError("apt_packages must be a list of unique Debian package names")
     if (not isinstance(spec.get("uv_packages", []), list)
             or not all(isinstance(v, str) and v.strip() and not v.startswith("-")
                        for v in spec.get("uv_packages", []))):

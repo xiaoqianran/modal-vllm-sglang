@@ -4,8 +4,10 @@ const labels = { image: '图片', first: '首帧', last: '尾帧', video: '视�
 
 export function mergeSnapshot(previous, incoming, summary = false) {
   // A delayed summary must not roll back a more recent detailed record.
-  if (Number.isFinite(previous?.updated_at) && Number.isFinite(incoming.updated_at)
-      && incoming.updated_at < previous.updated_at) return previous
+  if (!incoming || typeof incoming !== 'object') return previous
+  if (previous?.name && incoming.name && previous.name !== incoming.name) return previous
+  if (Number.isFinite(previous?.updated_at)
+      && (!Number.isFinite(incoming.updated_at) || incoming.updated_at < previous.updated_at)) return previous
   if (!summary) return incoming
   const { jobs, ...fields } = incoming
   return { ...previous, ...fields }
@@ -103,12 +105,23 @@ export function monitorAsset(job, project, mediaIndex = {}, thumbs = {}) {
 
 export function galleryPreview(asset, allowRemoteOriginal = false) {
   if (!asset) return ''
-  if (asset.thumb) return asset.thumb
+  // Some older records use the full original as their thumbnail.
+  // Never bypass the user's original-loading preference with that alias.
+  if (asset.thumb && asset.thumb !== asset.url) return asset.thumb
   return asset.kind === 'image' && (!cloud(asset.url) || allowRemoteOriginal) ? asset.url || '' : ''
 }
 
 export function canFallbackToOriginal(asset, allowRemoteOriginal = false) {
   return asset?.kind === 'image' && !!asset.url && (!cloud(asset.url) || allowRemoteOriginal)
+}
+
+export function handlePreviewError(event,asset,allowRemoteOriginal=false) {
+  const img=event.currentTarget
+  if(canFallbackToOriginal(asset,allowRemoteOriginal)&&img.getAttribute('src')!==asset.url){
+    img.src=asset.url
+  }else{
+    img.alt='预览暂时无法加载，点击查看原件'
+  }
 }
 
 export function mergeCatalogTasks(tasks, incoming) {

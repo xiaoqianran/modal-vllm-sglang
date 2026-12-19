@@ -144,6 +144,7 @@ def _task_status(directory):
     else:
         status = "local_registered"
     return {"task_id": plan["name"], "project": plan["project"], "scene": plan["scene"],
+             "plan_hash": plan.get("hash"),
             "status": status, "archive_blocked": blocked_archive, "cloud_owned": owned and not terminal,
             "safe_to_close": (owned or terminal and all(r["status"] == "failed" for r in records))
                              and not locally_pending and status != "submission_uncertain",
@@ -362,6 +363,20 @@ class StudioService:
             result["worker_error"] = error
         return self._studio_status(directory, result)
 
+    def monitor(self, task_id):
+        """Read the published snapshot shared with offline HTML, without executing JS."""
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", task_id) or task_id in {".", ".."}:
+            raise ValueError("Invalid monitor ID")
+        root = (state.runtime_root(OUTPUT) / "monitor").resolve()
+        path = (root / (task_id + ".js")).resolve()
+        if not path.is_relative_to(root):
+            raise FileNotFoundError(task_id)
+        value = studio.read_feed(path)
+        if not value or value.get("name") != task_id:
+            raise FileNotFoundError(task_id)
+        from runtime.archive.aliases import rewrite_urls
+        return rewrite_urls(value)
+
     def tasks(self):
         result = []
         for directory in _task_directories():
@@ -391,6 +406,7 @@ class StudioService:
         from orchestration.studio_works import work_detail
         bucket = self.works_bucket()
         data = work_detail(bucket, identity)
+        identity = data["id"]
         # Only attach a live Volume reference if the existing local execution
         # record proves the same work and step. Browsing needs no such record.
         from runtime.archive.works import media_path, work_id
@@ -401,7 +417,8 @@ class StudioService:
             if directory is None:
                 return data
             plan, current = snapshot(directory)
-            if (plan.get("work") or {}).get("id", work_id(plan)) != identity:
+            from runtime.archive.aliases import canonical_work
+            if canonical_work(bucket, (plan.get("work") or {}).get("id", work_id(plan))) != identity:
                 return data
             data["local_task_id"] = f"{plan['project']}/{plan['scene']}"
             for asset in data["assets"]:
@@ -422,6 +439,22 @@ class StudioService:
         except (OSError, ValueError, KeyError, TypeError, RuntimeError):
             pass  # Optional edit-source metadata cannot block gallery reading.
         return data
+
+    def prepare_work_input(self, identity, value):
+        from orchestration.studio_inputs import prepare_work_input
+        from runtime.serving.modal_setup import model_volume
+        from runtime.tasks.artifacts import IMAGE_FIELDS
+        if (not isinstance(value, dict) or set(value) != {"asset_id", "field"}
+                or not isinstance(value["asset_id"], str) or value["field"] not in IMAGE_FIELDS):
+            raise ValueError("Expected a work asset ID and input field")
+        work = self.work(identity)
+        asset_id = value["asset_id"]
+        if asset_id.startswith(identity + "/"):
+            asset_id = work["id"] + asset_id[len(identity):]
+        asset = next((a for a in work["assets"] if a["id"] == asset_id), None)
+        if asset is None:
+            raise FileNotFoundError("Work original not found")
+        return prepare_work_input(self.works_bucket(), work["id"], asset, value["field"], model_volume())
 
     def render_home(self):
         from runtime.utils.files import atomic_write
@@ -537,6 +570,9 @@ class StudioHandler(BaseHTTPRequestHandler):
                 from orchestration.model_capabilities import CAPABILITIES
                 from orchestration.studio_workflows import image_workflows
                 return self._json({"capabilities": CAPABILITIES, "image_workflows": image_workflows(ROOT)})
+            if path.startswith("/api/tasks/") and path.endswith("/monitor"):
+                task_id = unquote(path.removeprefix("/api/tasks/").removesuffix("/monitor"))
+                return self._json(self.service.monitor(task_id))
             if path.startswith("/api/tasks/"):
                 task_id = unquote(path.removeprefix("/api/tasks/"))
                 if "/" in task_id:
@@ -604,6 +640,9 @@ class StudioHandler(BaseHTTPRequestHandler):
             return self._error(403, "Open Studio in this browser session first")
         path = urlsplit(self.path).path
         try:
+            if path.startswith("/api/works/") and path.endswith("/input"):
+                identity = unquote(path.removeprefix("/api/works/").removesuffix("/input"))
+                return self._json(self.service.prepare_work_input(identity, self._body()))
             if path == "/api/tasks/validate":
                 return self._json(self.service.validate(self._body()))
             if path == "/api/tasks":

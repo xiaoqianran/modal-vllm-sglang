@@ -14,10 +14,17 @@ def warm_image_engine(spec, *, timeout):
     started = time.perf_counter()
     print(json.dumps({"event": "snapshot_warmup_start", "service": spec["service"],
                       "params": item["params"]}), flush=True)
-    data, _ = ImageGenerationClient(
-        f"http://127.0.0.1:{spec.get('port', 8000)}",
-        output_directory=spec.get("image_output_directory")
-    ).generate(payload, timeout=timeout)
+    if spec.get("image_protocol") == "omni_chat":
+        from runtime.serving.inference_api import omni_chat_payload, omni_chat_result
+        from runtime.utils.http import request_json
+        body = request_json(f"http://127.0.0.1:{spec.get('port', 8000)}/v1/chat/completions",
+                            omni_chat_payload(payload), timeout=timeout)
+        data, _ = ImageGenerationClient._decode(omni_chat_result(body))
+    else:
+        data, _ = ImageGenerationClient(
+            f"http://127.0.0.1:{spec.get('port', 8000)}",
+            output_directory=spec.get("image_output_directory")
+        ).generate(payload, timeout=timeout)
     print(json.dumps({"event": "snapshot_warmup_completed", "service": spec["service"],
                       "seconds": time.perf_counter() - started, "bytes": len(data)}), flush=True)
 

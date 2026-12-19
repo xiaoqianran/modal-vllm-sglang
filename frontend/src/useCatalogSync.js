@@ -5,7 +5,7 @@ import { mergeCatalogTasks, mergeLiveAssets, mergeSnapshot, mergeTaskAssets } fr
 // Own the lifecycle of both catalog transports, not task execution.
 export function useCatalogSync(initial, assets, tasks, selected) {
   const connection = ref('idle')
-  let timer, script, timeout, pending = false, disposed = false
+  let timer, script, timeout, controller, pending = false, disposed = false
   function updateTask(snapshot, summary = false) {
     const task = tasks.value.find(t => t.snapshot.name === snapshot.name)
     if (!task) return
@@ -14,9 +14,11 @@ export function useCatalogSync(initial, assets, tasks, selected) {
     task.snapshot = next
     // New HF works are listed directly; the runtime feed must not create a
     // second gallery identity for the same native media.
-    const prefix = initial.bucket_url + '/resolve/works/'
+    const prefix = initial.bucket_url + '/resolve/'
+    const native = url => url?.startsWith(prefix) &&
+      /^(?:works\/|20\d{2}\/\d{4}\/[A-Za-z0-9_-]+--[a-f0-9]{16}\/)/.test(url.slice(prefix.length))
     const jobs = initial.remote_works ? (snapshot.jobs || []).filter(j =>
-      !j.asset?.url?.startsWith(prefix)) : snapshot.jobs
+      !native(j.asset?.url)) : snapshot.jobs
     mergeTaskAssets(assets.value, {...snapshot, jobs})
   }
   function selectFirst() {
@@ -26,7 +28,8 @@ export function useCatalogSync(initial, assets, tasks, selected) {
     if (pending || disposed) return
     pending = true
     try {
-      const data = await getCatalog()
+      controller = new AbortController()
+      const data = await getCatalog({signal:controller.signal})
       if (disposed) return
       if (Array.isArray(data.assets)) assets.value = mergeLiveAssets(assets.value, data.assets)
       mergeCatalogTasks(tasks.value, data.tasks)
@@ -34,7 +37,7 @@ export function useCatalogSync(initial, assets, tasks, selected) {
       connection.value = 'connected'
     } catch {
       if (!disposed) connection.value = 'unavailable'
-    } finally { pending = false }
+    } finally { pending = false; controller=undefined }
   }
   function clearScript() {
     clearTimeout(timeout)
@@ -44,8 +47,10 @@ export function useCatalogSync(initial, assets, tasks, selected) {
   function receive(list) {
     if (disposed || !Array.isArray(list)) return
     for (const t of list) {
-      if (!tasks.value.some(x => x.id === t.id)) tasks.value.push({...t, snapshot:{...t.snapshot, jobs:[]}})
-      updateTask(t.snapshot, true)
+      const existing=tasks.value.find(x=>x.id===t.id)
+      if(!existing)tasks.value.push({...t,snapshot:{...t.snapshot,jobs:[]}})
+      else if(t.feed)existing.feed=t.feed
+      updateTask(t.snapshot,true)
     }
     selectFirst()
     connection.value = 'connected'
@@ -67,6 +72,7 @@ export function useCatalogSync(initial, assets, tasks, selected) {
   })
   onUnmounted(() => {
     disposed = true
+    controller?.abort()
     clearInterval(timer)
     clearScript()
     if (window.updateStudioCatalog === receive) delete window.updateStudioCatalog

@@ -111,7 +111,8 @@ def prepare_original(volume, root, asset, *, opener=urlopen):
         # or re-encoded file for the declared original identity.
         if hf.get("sha256", ref["sha256"]) != ref["sha256"] or hf.get("size", ref["size"]) != ref["size"]:
             raise ValueError("HF asset does not match original byte identity")
-        url = public_url(hf["bucket"], hf["path"])
+        from runtime.archive.aliases import resolve_url
+        url = resolve_url(public_url(hf["bucket"], hf["path"]))
         try:
             with opener(Request(url, headers={"Accept-Encoding": "identity"}), timeout=120) as response:
                 if response.status != 200:
@@ -347,6 +348,10 @@ class PreviewWriter:
                     # Never wait for a full microbatch when the producer is
                     # blocked by the byte/count bound, or the deadline expires.
                     while not self.queue and not self.closed:
+                        # Formal callers already need a durable receipt. Batch
+                        # queued work, but do not wait for another arrival.
+                        if publications:
+                            break
                         remaining = None if deadline is None else deadline - perf_counter()
                         if remaining is not None and remaining <= 0:
                             break

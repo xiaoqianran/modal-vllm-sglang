@@ -357,8 +357,79 @@ def test_cross_platform_launchers_exist_and_shell_syntax_is_valid():
     assert (root / "start-studio.bat").is_file()
     shell = root / "start-studio.sh"
     assert shell.is_file()
-    result = subprocess.run(["sh", "-n", str(shell)], capture_output=True, text=True)
+    interpreter = shutil.which("sh") or shutil.which("bash")
+    if interpreter is None:
+        pytest.skip("A POSIX shell is unavailable on this host")
+    result = subprocess.run([interpreter, "-n", str(shell)], capture_output=True, text=True)
     if result.returncode not in (0, 127):
         pytest.fail(result.stderr)
     assert "python run.py studio" in (root / "start-studio.bat").read_text()
     assert "run.py studio" in shell.read_text()
+
+def test_monitor_json_endpoint_reuses_published_feed(tmp_path, monkeypatch):
+    from orchestration.monitor import safe_json
+    from orchestration import state
+    output = tmp_path / "outputs"
+    output.mkdir()
+    monkeypatch.setattr(studio_server, "OUTPUT", output)
+    service = StudioService(output=output)
+    directory = state.runtime_root(output) / "monitor"
+    directory.mkdir(parents=True, exist_ok=True)
+    snapshot = {"name": "099-ming-test", "updated_at": 42, "status": "completed", "jobs": []}
+    (directory / "099-ming-test.js").write_text("window.updateTaskMonitor(" + safe_json(snapshot) + ");", encoding="utf-8")
+    (directory / "mismatch.js").write_text("window.updateTaskMonitor(" + safe_json(snapshot) + ");", encoding="utf-8")
+    server = StudioHTTPServer(("127.0.0.1", 0), service)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, value, _ = request(server, "GET", "/api/tasks/099-ming-test/monitor")
+        assert status == 200 and value == snapshot
+        assert request(server, "GET", "/api/tasks/mismatch/monitor")[0] == 404
+        assert request(server, "GET", "/api/tasks/missing/monitor")[0] == 404
+        assert request(server, "GET", "/api/tasks/..%2Foutside/monitor")[0] == 400
+        assert not service.worker.thread
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+def test_archive_input_endpoint_requires_session_and_exact_asset_id(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    from orchestration import studio_inputs
+    from runtime.serving import modal_setup
+    from runtime.archive.huggingface import public_url
+    identity = "099-work--" + "a"*64
+    asset_id = identity+"/image/001"
+    asset = {"id":asset_id,"name":"image.png","kind":"image",
+             "url":public_url("example/public","works/"+identity+"/001/image.png"),"bytes":10}
+    output = tmp_path / "outputs"
+    output.mkdir()
+    monkeypatch.setattr(studio_server, "OUTPUT", output)
+    service = StudioService(output=output)
+    monkeypatch.setattr(service,"works_bucket",lambda:"example/public")
+    monkeypatch.setattr(service,"work",lambda _:{"id":identity,"assets":[asset]})
+    fake_volume = object()
+    monkeypatch.setattr(modal_setup,"model_volume",lambda:fake_volume)
+    prepare = Mock(return_value={"artifact":{"path":"workflow-inputs/preview-originals/"+"b"*64,"sha256":"b"*64,"size":10},"source":"hf"})
+    monkeypatch.setattr(studio_inputs,"prepare_work_input",prepare)
+    server = StudioHTTPServer(("127.0.0.1",0), service)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        path = "/api/works/"+identity+"/input"
+        body = {"asset_id":asset_id,"field":"image"}
+        assert request(server,"POST",path,body)[0] == 403
+        token = service.session_token
+        headers = {"token":token,"cookie":"studio_session="+token}
+        assert request(server,"POST",path,{**body,"url":"https://example.invalid"},**headers)[0] == 400
+        assert request(server,"POST",path,{**body,"asset_id":"missing"},**headers)[0] == 404
+        assert request(server,"POST",path,{**body,"field":"bad"},**headers)[0] == 400
+        prepare.assert_not_called()
+        status, value, _ = request(server,"POST",path,body,**headers)
+        assert status == 200 and value["source"] == "hf"
+        prepare.assert_called_once_with("example/public",identity,asset,"image",fake_volume)
+        assert not service.worker.thread
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)

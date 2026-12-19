@@ -21,7 +21,7 @@ from runtime.utils.files import atomic_json
 from tools.run_image_batch import media_tools, require_deployment, run_batch
 
 
-SERVICES = ("moss", "minimax-omni", "minimax", "pika")
+SERVICES = ("moss", "minimax-omni", "minimax", "pika", "ming-design")
 IMAGE_PROMPT = "A red ceramic teapot on a pale wooden table beside a small white vase, soft window light, realistic photograph."
 EDIT_PROMPT = "Change the red teapot to cobalt blue. Preserve the table, vase, lighting and camera composition."
 VIDEO_PROMPT = "A small wooden sailboat moves gently across a quiet lake at sunrise, steady camera, natural motion."

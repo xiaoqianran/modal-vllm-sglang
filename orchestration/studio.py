@@ -100,7 +100,12 @@ def feed_preview(url, thumb):
 
 def collect(root, previous=None, *, thumbs=True, native_bucket=None):
     root = Path(root).resolve()
-    native_prefix = public_url(native_bucket, "works") + "/" if native_bucket else None
+    from runtime.archive.works import parse_media
+    native_prefix = public_url(native_bucket, "works").removesuffix("works") if native_bucket else None
+
+    def is_native(url):
+        return native_prefix and url.startswith(native_prefix) and parse_media(url[len(native_prefix):])
+
     previous = previous or {}
     old = {a.get("digest") or a.get("original_sha256"): a
            for a in previous.get("assets", []) if a.get("thumb") and not a["thumb"].startswith("data:")}
@@ -142,7 +147,7 @@ def collect(root, previous=None, *, thumbs=True, native_bucket=None):
             if not path.is_relative_to(root):
                 continue
             href = public_url(row["bucket"], row["path"])
-            if native_prefix and href.startswith(native_prefix):
+            if is_native(href):
                 continue
             if row.get("url") != href or row["kind"] not in {"image", "video"}:
                 continue
@@ -182,7 +187,7 @@ def collect(root, previous=None, *, thumbs=True, native_bucket=None):
     for name, (snapshot, feed) in sorted(snapshots.items(), reverse=True):
         title_map = projects.setdefault(name, titles(root, name))
         summary_fields = ("name", "task_id", "status", "status_label", "counts", "total",
-                          "downloaded", "updated_at", "elapsed_ms", "started_at", "finished_at")
+                          "downloaded", "updated_at", "elapsed_ms", "started_at", "finished_at", "monitor_static")
         task_snapshot = ({key: snapshot[key] for key in summary_fields if key in snapshot}
                          if feed else snapshot)
         tasks.append({"id": name, "feed": feed, "snapshot": task_snapshot})
@@ -196,7 +201,7 @@ def collect(root, previous=None, *, thumbs=True, native_bucket=None):
             if not url:
                 job["asset"] = None
                 continue
-            if native_prefix and url.startswith(native_prefix):
+            if is_native(url):
                 continue
             local_key = a.get("local_url") or url
             if local_key in canonical:
@@ -254,8 +259,9 @@ def collect(root, previous=None, *, thumbs=True, native_bucket=None):
                 item["thumb"] = by_id.get(candidate, {}).get("thumb", "")
     from orchestration.gallery_derivatives import INDEX, apply_derivatives
     apply_derivatives(assets, read_json(root / INDEX, {}) or {}, root)
-    return {"assets": assets, "tasks": tasks,
-            "bucket_url": "https://huggingface.co/buckets/" + sorted(buckets)[0] if buckets else None}
+    from runtime.archive.aliases import rewrite_urls
+    return rewrite_urls({"assets": assets, "tasks": tasks,
+            "bucket_url": "https://huggingface.co/buckets/" + sorted(buckets)[0] if buckets else None})
 
 
 
@@ -269,7 +275,7 @@ def publish_catalog(root, snapshots):
             continue
         data = {k: snapshot.get(k) for k in
                 ("name", "task_id", "status", "status_label", "counts", "total",
-                 "downloaded", "updated_at", "elapsed_ms")}
+                 "downloaded", "updated_at", "elapsed_ms", "monitor_static")}
         # Keep only enough media information for the gallery; the selected task
         # loads the full existing monitor feed on demand.
         data["jobs"] = [{"key": j["key"], "item": j["item"], "step": j["step"],
@@ -277,7 +283,8 @@ def publish_catalog(root, snapshots):
                         if j.get("asset") and safe_url(j["asset"].get("url"))]
         tasks.append({"id": name, "snapshot": data,
                       "feed": quote("../.runtime/monitor/" + name + ".js")})
-    payload = json.dumps(tasks, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    from runtime.archive.aliases import rewrite_urls
+    payload = json.dumps(rewrite_urls(tasks), ensure_ascii=False, separators=(",", ":"), allow_nan=False)
     payload = payload.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     path = root / ".runtime" / "studio-catalog.js"
     path.parent.mkdir(parents=True, exist_ok=True)

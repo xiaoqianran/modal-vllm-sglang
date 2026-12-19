@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "name": "037-pika-hd-cudnn-ab",
+  "workflow": "pika-t2va",
+  "render": {
+    "resolution": "768p",
+    "aspect_ratio": "16:9"
+  },
+  "params": {
+    "seconds": 5,
+    "num_inference_steps": 8
+  },
+  "items": [
+    {
+      "id": "take-1",
+      "seed": 1234,
+      "prompt": "A small wooden sailboat moves gently across a quiet lake at sunrise, steady camera, natural motion and synchronized lake sounds."
+    },
+    {
+      "id": "take-2",
+      "seed": 1234,
+      "prompt": "A small wooden sailboat moves gently across a quiet lake at sunrise, steady camera, natural motion and synchronized lake sounds."
+    },
+    {
+      "id": "take-3",
+      "seed": 1234,
+      "prompt": "A small wooden sailboat moves gently across a quiet lake at sunrise, steady camera, natural motion and synchronized lake sounds."
+    }
+  ]
+}

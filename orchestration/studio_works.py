@@ -5,6 +5,7 @@ from urllib.request import urlopen
 
 from runtime.archive.huggingface import public_url
 from runtime.archive.works import (MAX_TASK_BYTES, derivative_path, parse_media,
+                                   discover_works, work_name, work_prefix,
                                    task_path, validate_task, validate_work_id)
 
 
@@ -18,22 +19,25 @@ def list_works(bucket, *, tree=_tree):
     from huggingface_hub.errors import EntryNotFoundError, HfHubHTTPError
     import httpx
     public_url(bucket, "works")
+    from runtime.archive.aliases import aliases
+    migrated = aliases(bucket).get("works", {})
     works = {}
     try:
-        for entry in tree(bucket, "works", False):
-            path = entry.path.split("/")
-            if getattr(entry, "type", None) != "directory" or len(path) != 2 or path[0] != "works":
-                continue
-            try:
-                identity = validate_work_id(path[1])
-            except ValueError:
-                continue
-            works[identity] = {"id": identity, "name": identity.rsplit("--", 1)[0]}
+        for identity in discover_works(bucket, tree):
+            if identity not in migrated:
+                works[identity] = {"id": identity, "name": work_name(identity)}
     except EntryNotFoundError:
         return []
     except (HfHubHTTPError, httpx.HTTPError) as exc:
         raise RuntimeError("HF work directory unavailable") from exc
-    return sorted(works.values(), key=lambda row: row["id"], reverse=True)
+    # During migration an unfinished legacy work can have a staged daily copy.
+    # Keep the still-writable original visible until its alias is finalized.
+    active = {identity.rsplit("--", 1)[0] + "--" + identity.rsplit("--", 1)[1][:16]
+              for identity in works if not (identity[:8].isdigit() and identity[8:9] == ".")}
+    for identity in list(works):
+        if identity[:8].isdigit() and identity[8:9] == "." and identity[9:] in active:
+            del works[identity]
+    return sorted(works.values(), key=lambda row: (row["id"][:8].isdigit() and row["id"][8:9] == ".", row["id"]), reverse=True)
 
 
 def read_task(bucket, identity):
@@ -45,8 +49,9 @@ def read_task(bucket, identity):
 
 
 def work_detail(bucket, identity, *, tree=_tree, load_task=read_task):
-    identity = validate_work_id(identity)
-    prefix = "works/" + identity
+    from runtime.archive.aliases import canonical_work
+    identity = canonical_work(bucket, identity)
+    prefix = work_prefix(identity)
     from huggingface_hub.errors import EntryNotFoundError, HfHubHTTPError
     import httpx
     try:

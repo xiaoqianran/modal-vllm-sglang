@@ -101,6 +101,32 @@ class GatewayTests(unittest.TestCase):
             second.result(3)
         self.assertEqual(self.submissions, 2)
 
+    def test_omni_chat_image_roundtrip_and_invalid_payload(self):
+        import base64
+        self.spec.update(kind="image", image_protocol="omni_chat")
+        encoded = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"test").decode()
+        self.response = {"choices": [{"message": {"content": [
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64," + encoded}}
+        ]}}]}
+        url = self.endpoint + "/v1/images/generations"
+        payload = {"model": "ming", "prompt": "poster", "size": "2560x1440",
+                   "seed": 42, "num_inference_steps": 12, "guidance_scale": 1.0}
+        self.assertEqual(request_json(url, payload, timeout=3),
+                         {"data": [{"b64_json": encoded}]})
+        path, _, body = self.forwarded
+        self.assertEqual(path, "/v1/chat/completions")
+        self.assertEqual(json.loads(body), {
+            "model": "ming", "messages": [{"role": "user", "content": "poster"}],
+            "modalities": ["image"], "extra_body": {"width": 2560, "height": 1440,
+                "seed": 42, "num_inference_steps": 12, "guidance_scale": 1.0}})
+        with self.assertRaises(RuntimeError):
+            request_json(url, {**payload, "size": "1025x1024"}, timeout=3)
+        self.assertEqual(self.submissions, 1)
+        self.response = {"choices": []}
+        with self.assertRaises(RuntimeError):
+            request_json(url, payload, timeout=3)
+        self.assertEqual(self.submissions, 2)
+
     def test_edit_endpoint_is_opt_in_and_keeps_the_multipart_boundary(self):
         import urllib.error
         import urllib.request

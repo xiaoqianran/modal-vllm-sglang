@@ -41,6 +41,25 @@ class ImageClientTests(unittest.TestCase):
                     "http://localhost:8000/v1/images/generations",
                     {"prompt": "Example", "size": "1024x1024"}, timeout=60)
 
+    def test_ming_snapshot_warmup_uses_chat_protocol(self):
+        from pathlib import Path
+        from runtime.config.model_spec import validate
+        from runtime.utils.files import read_json
+        from runtime.serving.snapshot_warmup import warm_image_engine
+        root = Path(__file__).resolve().parents[1]
+        spec = validate(read_json(root / "models/008-ming-image-design/model.json"))
+        encoded = base64.b64encode(PNG).decode()
+        body = {"choices": [{"message": {"content": [
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64," + encoded}}
+        ]}}]}
+        with patch("runtime.utils.http.request_json", return_value=body) as call:
+            warm_image_engine(spec, timeout=90)
+        self.assertEqual(call.call_args.args[0], "http://127.0.0.1:8000/v1/chat/completions")
+        self.assertEqual(call.call_args.args[1]["extra_body"], {
+            "width": 2048, "height": 2048, "seed": 0,
+            "num_inference_steps": 12, "guidance_scale": 1.0})
+        self.assertEqual(call.call_args.kwargs["timeout"], 90)
+
     def test_invalid_responses_rejected(self):
         client = ImageGenerationClient("http://localhost")
         for body in ({"data": []}, {"data": [{}]},

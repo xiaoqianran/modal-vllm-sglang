@@ -69,7 +69,7 @@ def model_mounts(spec):
     return {VOLUME_MOUNT: model_volume().with_mount_options(sub_path=VOLUME_SUB_PATH)}
 
 
-def runtime_image(base, *, env, files=(), commands=(), uv_packages=(),
+def runtime_image(base, *, env, files=(), commands=(), uv_packages=(), apt_packages=(),
                   python_version=None, uv_torch_backend=None,
                   uv_extra_index_url=None, uv_only_binary=False, uv_requirements=None):
     """Prefer native Modal images; registry images remain an explicit alternative."""
@@ -80,6 +80,11 @@ def runtime_image(base, *, env, files=(), commands=(), uv_packages=(),
         image = modal.Image.debian_slim(python_version=python_version)
     else:
         image = modal.Image.from_registry(base).entrypoint([])
+    if apt_packages:
+        # Keep stable OS dependencies before the more frequently changing Python stack.
+        packages = " ".join(apt_packages)
+        image = image.run_commands("apt-get update && apt-get install -y --no-install-recommends "
+                                   + packages + " && rm -rf /var/lib/apt/lists/*")
     if uv_packages:
         # SGLang's optional Rust extensions are not needed by the image
         # diffusion runtime. The build flag must precede uv_pip_install:
@@ -121,7 +126,7 @@ def runtime_image(base, *, env, files=(), commands=(), uv_packages=(),
             image = image.uv_pip_install(**options)
         else:
             image = image.uv_pip_install(*uv_packages, **options)
-    # Separate shared kernel setup from model-specific system packages.
+    # Engine-specific commands run only after Python dependencies are installed.
     for command in commands:
         image = image.run_commands(command)
     image = image.env(environment)

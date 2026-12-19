@@ -1,4 +1,4 @@
-// Only expose image workflows with a formal Task contract.
+// Legacy offline fallback. The live catalog is derived from actual Task contracts.
 export const imageModels = [
   { id:'minimax', label:'MiniMax H3 Image · SGLang', workflows:{t2i:'minimax-t2i',i2i:'minimax-i2i'} },
   { id:'minimax-omni', label:'MiniMax H3 Image · vLLM Omni', workflows:{t2i:'minimax-omni-t2i',i2i:'minimax-omni-i2i'} },
@@ -19,13 +19,34 @@ export function validCanvas(model,dims){
   return dims.every(v=>Number.isInteger(v)&&v>0)&&(!model.startsWith('minimax')||(dims.every(v=>v%32===0)&&dims[0]*dims[1]>=1048576&&dims[0]*dims[1]<=20971520))
 }
 export const validSeed=seed=>Number.isInteger(seed)&&seed>=0&&seed<2**32
-export function draftTask({name,workflow,ratio,quality,prompt,count,seed,image,delivery}){
+export const modeLabels={t2i:'文生图',i2i:'图生图',t2va:'文生视频',fl2va:'首尾帧生视频'}
+export const inputLabels={image:'编辑原图',first_frame:'首帧',last_frame:'尾帧'}
+export function requiredInputs(model,mode){
+  return model?.inputs?.[mode] ?? (mode==='i2i'?{image:64*1024*1024}:{})
+}
+export function validReference(ref,limit){
+  return !!ref&&typeof ref.path==='string'&&/^(model-results|workflow-inputs)\/[A-Za-z0-9_./-]+$/.test(ref.path)
+    &&!ref.path.split('/').some(p=>!p||p==='.'||p==='..')
+    &&!ref.path.startsWith('workflow-inputs/managed-v1/')
+    &&typeof ref.sha256==='string'&&/^[a-f0-9]{64}$/.test(ref.sha256)
+    &&Number.isSafeInteger(Number(ref.size))&&Number(ref.size)>0&&Number(ref.size)<=limit
+}
+export function nativeWorkAsset(asset){
+  return asset?.kind==='image'&&typeof asset.project==='string'
+    &&/^(?:[A-Za-z0-9][A-Za-z0-9_-]{0,63}--[a-f0-9]{64}|20\d{6}\.[A-Za-z0-9][A-Za-z0-9_-]{0,63}--[a-f0-9]{16})$/.test(asset.project)
+    &&typeof asset.id==='string'&&asset.id.startsWith(asset.project+'/')
+    &&asset.id.split('/').length===3
+}
+export function draftTask({name,workflow,ratio,quality,prompt,count,seed,image,inputs,seconds,delivery}){
   return {version:1,name,workflow,render:{aspect_ratio:ratio,resolution:quality},
     ...(delivery==='project'?{}:{delivery:{provider:delivery}}),
+    ...(seconds===undefined?{}:{params:{seconds}}),
     items:Array.from({length:Math.max(0,Math.min(12,Number(count)||0))},(_,i)=>({
       id:String(i+1).padStart(3,'0'),prompt:prompt.trim(),
       ...(seed===undefined?{}:{seed:(seed+i)%2**32}),
-      ...(image?{image:{artifact:image}}:{})
+      ...(image?{image:{artifact:image}}:{}),
+      ...Object.fromEntries(Object.entries(inputs||{}).map(([field,ref])=>[field,{artifact:{
+        path:ref?.path||'',sha256:ref?.sha256||'',size:Number(ref?.size)||0}}]))
     }))}
 }
 

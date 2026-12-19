@@ -1,6 +1,7 @@
 #!/usr/bin/env sh
 set -eu
-cd "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+SCRIPT_DIR=$(dirname "$0")
+cd "$SCRIPT_DIR"
 if [ -x ".venv/bin/python" ]; then
   exec .venv/bin/python run.py studio "$@"
 fi

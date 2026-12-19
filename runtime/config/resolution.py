@@ -1,5 +1,6 @@
 """Project canvas presets. Model acceptance remains a separate validation."""
 import copy
+import re
 DEFAULT_RESOLUTION = "1k"
 
 LONG_EDGES = {"256": 256, "512": 512, "768": 768, "1k": 1024, "2k": 2048, "4k": 4096}
@@ -11,8 +12,9 @@ def normalize(render):
     if not isinstance(render, dict) or set(render) - {"aspect_ratio", "resolution"}:
         raise ValueError("render accepts only aspect_ratio and resolution")
     ratio, resolution = render.get("aspect_ratio", "1:1"), render.get("resolution", DEFAULT_RESOLUTION)
-    if not isinstance(resolution, str) or not isinstance(ratio, str) or ratio not in RATIOS:
-        raise ValueError("Use a string resolution and aspect_ratio: " + ", ".join(RATIOS))
+    if (not isinstance(resolution, str) or not isinstance(ratio, str)
+            or not re.fullmatch(r"[1-9][0-9]*:[1-9][0-9]*", ratio)):
+        raise ValueError("Use a string resolution and positive aspect_ratio (width:height)")
     resolution = resolution.lower().strip()
     resolution = ALIASES.get(resolution, resolution)
     if resolution not in LONG_EDGES and resolution not in {"480p", "768p"}:
@@ -25,6 +27,8 @@ def image_size(render):
     if render["resolution"] not in LONG_EDGES:
         raise ValueError("A video-native preset needs a model-specific canvas mapping")
     edge = LONG_EDGES[render["resolution"]]
+    if render["aspect_ratio"] not in RATIOS:
+        raise ValueError("Aspect ratio requires a declared native canvas: " + render["aspect_ratio"])
     x, y = RATIOS[render["aspect_ratio"]]
     width, height = edge * x // max(x, y), edge * y // max(x, y)
     return f"{width}x{height}"
@@ -33,24 +37,25 @@ def image_size(render):
 def apply_render_preset(render, steps, specs, parameters):
     """A task-level preset overrides workflow defaults, never model limits."""
     render = normalize(render)
-    videos = [step for step in steps.values() if specs[step["uses"]]["kind"] == "video"]
     canvas = None
-    for step in videos:
+    for step in steps.values():
         spec = specs[step["uses"]]
         profiles = spec.get("resolution_profiles", {})
-        profile = profiles.get(render["resolution"], {})
-        dims = profile.get(render["aspect_ratio"])
+        if spec["kind"] != "video" and not (spec["kind"] == "image" and profiles):
+            continue
+        dims = profiles.get(render["resolution"], {}).get(render["aspect_ratio"])
         if not dims:
             raise ValueError(f"{spec['service']}: resolution {render['resolution']} at {render['aspect_ratio']} is not a declared native canvas; available presets: {', '.join(profiles) or 'none'}. No automatic upscaling or downgrade.")
         size = f"{dims[0]}x{dims[1]}"
         if canvas is not None and canvas != size:
-            raise ValueError("Workflow video models require different native canvases; use separate tasks")
+            raise ValueError("Workflow models require different native canvases; use separate tasks")
         canvas = size
-        supplied = step["supplied_params"]
-        target = copy.deepcopy(step["params"]["target"])
-        target.update(short_edge=min(dims), aspect_ratio=render["aspect_ratio"])
-        supplied["target"] = target
-        step["params"] = parameters(step["uses"], supplied)
+        if spec["kind"] == "video":
+            supplied = step["supplied_params"]
+            target = copy.deepcopy(step["params"]["target"])
+            target.update(short_edge=min(dims), aspect_ratio=render["aspect_ratio"])
+            supplied["target"] = target
+            step["params"] = parameters(step["uses"], supplied)
     canvas = canvas or image_size(render)
     for step in steps.values():
         spec = specs[step["uses"]]
@@ -63,7 +68,12 @@ def apply_render_preset(render, steps, specs, parameters):
     return render
 
 
-def catalog():
+def catalog(spec=None):
+    """Native model canvases take precedence over generic project presets."""
+    profiles = (spec or {}).get("resolution_profiles", {})
+    if profiles:
+        return {tier: {ratio: f"{dims[0]}x{dims[1]}" for ratio, dims in ratios.items()}
+                for tier, ratios in profiles.items()}
     return {tier: {ratio: image_size({"resolution": tier, "aspect_ratio": ratio}) for ratio in RATIOS}
             for tier in LONG_EDGES}
 

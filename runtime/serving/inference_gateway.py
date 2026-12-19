@@ -119,6 +119,8 @@ class Handler(BaseHTTPRequestHandler):
                 or self.path == "/v1/videos"
                 or self.path.startswith("/v1/videos/")):
             return self._fail(404, "Unknown endpoint")
+        upstream_path = self.path
+        chat_image = False
         body = None
         content_type = "application/json"
         if method == "POST":
@@ -143,8 +145,13 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("Request must be a JSON object")
                     if SPEC.get("frame_transport") == "keyframes":
                         payload = prepare_request(payload, SPEC)
+                    if SPEC.get("image_protocol") == "omni_chat":
+                        from runtime.serving.inference_api import omni_chat_payload
+                        payload = omni_chat_payload(payload)
+                        upstream_path = "/v1/chat/completions"
+                        chat_image = True
                     body = json.dumps(payload).encode("utf-8")
-                except (ValueError, json.JSONDecodeError) as exc:
+                except (ValueError, KeyError, TypeError) as exc:
                     return self._fail(400, exc)
         ensure_engine = getattr(self.server, "ensure_engine", None)
         if ensure_engine is not None:
@@ -155,7 +162,7 @@ class Handler(BaseHTTPRequestHandler):
                 # No upstream request has been issued.
                 return self._fail(503, "Engine initialization failed", rejected=method == "POST")
         req = urllib.request.Request(
-            UPSTREAM + self.path, data=body, method=method,
+            UPSTREAM + upstream_path, data=body, method=method,
             headers={"Content-Type": content_type} if body else {},
         )
         try:
@@ -171,6 +178,9 @@ class Handler(BaseHTTPRequestHandler):
                 # Read the complete engine response before replying to the caller.
                 # Reject malformed success responses without inventing a task ID.
                 if 200 <= code < 300:
+                    if chat_image:
+                        from runtime.serving.inference_api import omni_chat_result
+                        response = json.dumps(omni_chat_result(json.loads(response))).encode("utf-8")
                     if SPEC["kind"] == "image" and SPEC.get("image_output_directory"):
                         result = json.loads(response)
                         for entry in result.get("data", []):
@@ -191,7 +201,7 @@ class Handler(BaseHTTPRequestHandler):
                             paths = [Path(urllib.request.url2pathname(urlparse(c["uri"]).path)) for c in payload["conditions"]]
                             with FRAME_LOCK:
                                 FRAME_JOBS[str(value)] = paths
-        except (OSError, ValueError, HTTPException, urllib.error.URLError):
+        except (OSError, ValueError, KeyError, IndexError, TypeError, HTTPException, urllib.error.URLError):
             return self._fail(503, "Engine response unavailable; generation acceptance may be unknown")
         if method == "POST":
             self.send_response(code)

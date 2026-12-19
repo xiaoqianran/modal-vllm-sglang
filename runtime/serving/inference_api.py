@@ -11,6 +11,30 @@ from urllib.parse import quote
 from runtime.utils.http import poll_job, request_bytes, request_json
 
 
+def omni_chat_payload(payload):
+    """Adapt one image request to the documented Omni chat protocol."""
+    width, height = map(int, payload["size"].split("x"))
+    if width <= 0 or height <= 0 or width % 16 or height % 16:
+        raise ValueError("Image dimensions must be positive multiples of 16")
+    if payload.get("response_format", "b64_json") != "b64_json":
+        raise ValueError("Omni chat requires base64 response")
+    return {"model": payload["model"], "messages": [{"role": "user", "content": payload["prompt"]}],
+            "modalities": ["image"], "extra_body": {
+                "width": width, "height": height, "seed": payload["seed"],
+                "num_inference_steps": payload["num_inference_steps"],
+                "guidance_scale": payload["guidance_scale"]}}
+
+
+def omni_chat_result(body):
+    content = body["choices"][0]["message"]["content"]
+    images = [part["image_url"]["url"] for part in content if part.get("type") == "image_url"]
+    if len(images) != 1 or not images[0].startswith("data:image/png;base64,"):
+        raise ValueError("Expected exactly one inline PNG image")
+    result = {"data": [{"b64_json": images[0].split(",", 1)[1]}]}
+    ImageGenerationClient._decode(result)
+    return result
+
+
 class ImageGenerationClient:
     """Base64 image protocol shared by vLLM-Omni and SGLang.
 

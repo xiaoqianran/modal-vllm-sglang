@@ -1,0 +1,154 @@
+{
+  "volume_name": "model-store",
+  "revision": "3538f4c311cf8f5256d631ddb7f47793f741aa2e",
+  "gpu": [
+    "RTX-PRO-6000",
+    "B200+",
+    "H200"
+  ],
+  "cpu": 4,
+  "max_inputs": 1,
+  "max_containers": 1,
+  "buffer_containers": 0,
+  "memory": 24576,
+  "port": 8000,
+  "proxy_port": 8001,
+  "timeout": 14400,
+  "startup_timeout": 3600,
+  "scaledown_window": 60,
+  "memory_snapshot": "gpu",
+  "service": "ming-design",
+  "app_name": "008-ming-image-design",
+  "operation": "t2i",
+  "operations": {
+    "t2i": {
+      "inputs": {
+        "prompt": "string"
+      }
+    }
+  },
+  "kind": "image",
+  "enable_image_edits": false,
+  "model": "inclusionAI/Ming-Image-0.2-Design",
+  "image": "debian_slim",
+  "uv_packages": [
+    "vllm-omni==0.34.0",
+    "vllm==0.34.0"
+  ],
+  "command": [
+    "vllm",
+    "serve",
+    "{model_path}",
+    "--omni",
+    "--deploy-config",
+    "/opt/ming-single.yaml",
+    "--host",
+    "0.0.0.0",
+    "--port",
+    "{port}",
+    "--served-model-name",
+    "{model}"
+  ],
+  "defaults": {
+    "size": "2048x2048",
+    "num_inference_steps": 12,
+    "guidance_scale": 1.0,
+    "response_format": "b64_json"
+  },
+  "options": {
+    "size": {
+      "type": "string",
+      "enum": [
+        "1024x1024",
+        "2048x2048",
+        "2560x1440",
+        "2432x1824",
+        "1664x2496"
+      ]
+    },
+    "num_inference_steps": {
+      "type": "integer",
+      "enum": [
+        12
+      ]
+    }
+  },
+  "cache": {
+    "mode": "hf",
+    "allow_patterns": [
+      "config.json",
+      "mllm/*",
+      "mlp/*",
+      "connector/*",
+      "scheduler/*",
+      "transformer/*",
+      "vae/*"
+    ],
+    "required_files": [
+      "config.json",
+      "mllm/*.safetensors",
+      "mlp/model.safetensors",
+      "connector/*.safetensors",
+      "scheduler/scheduler_config.json",
+      "transformer/*.safetensors",
+      "vae/*.safetensors"
+    ]
+  },
+  "endpoint_label": "008-ming-image-design-serve",
+  "modal_class": "Model",
+  "service_directory": "008-ming-image-design",
+  "python_version": "3.12",
+  "uv_torch_backend": "cu130",
+  "uv_requirements": "vllm-omni-0.34.0-ming-cu130.txt",
+  "uv_only_binary": [
+    "vllm",
+    "vllm-omni",
+    "torch",
+    "flashinfer-python",
+    "triton"
+  ],
+  "build_commands": [
+    "flashinfer install-cubin-wheel",
+    "apt-get update && apt-get install -y --no-install-recommends g++ libxcb1 libgl1 libglib2.0-0 && rm -rf /var/lib/apt/lists/*",
+    "set -e; CUDA_ROOT=/usr/local/lib/python3.12/site-packages/nvidia/cu13; test -x \"$CUDA_ROOT/bin/nvcc\"; test -f \"$CUDA_ROOT/lib/libcudart.so.13\"; test -e \"$CUDA_ROOT/lib64\" || ln -s lib \"$CUDA_ROOT/lib64\"; test -e \"$CUDA_ROOT/lib/libcudart.so\" || ln -s libcudart.so.13 \"$CUDA_ROOT/lib/libcudart.so\"; \"$CUDA_ROOT/bin/nvcc\" --version; printf \"%s\\n\" \"#include <cuda_runtime.h>\" \"#include <cuda/std/__cccl/cuda_toolkit.h>\" \"__global__ void probe() {}\" > /tmp/ming-cuda-probe.cu; \"$CUDA_ROOT/bin/nvcc\" -I/usr/local/lib/python3.12/site-packages/flashinfer/data/cccl/libcudacxx/include -c /tmp/ming-cuda-probe.cu -o /tmp/ming-cuda-probe.o -gencode arch=compute_90a,code=sm_90a -gencode arch=compute_100a,code=sm_100a -gencode arch=compute_103a,code=sm_103a -gencode arch=compute_120a,code=sm_120a; rm /tmp/ming-cuda-probe.cu /tmp/ming-cuda-probe.o",
+    "python -c 'import cv2; from vllm_omni.entrypoints.cli.main import main; print(cv2.__version__); from importlib.util import find_spec; assert find_spec(\"vllm._C_stable_libtorch\") is not None, \"Missing vLLM CUDA extension\"'",
+    "python -c \"import pathlib, yaml, vllm_omni; p=pathlib.Path(vllm_omni.__file__).parent / 'deploy' / 'ming_image.yaml'; d=yaml.safe_load(p.read_text()); d['stages'][1]['devices']='0'; d['stages'][0]['gpu_memory_utilization']=0.50; d['stages'][0]['max_model_len']=4096; d['stages'][0]['moe_backend']='triton'; d['stages'][0]['attention_backend']='TRITON_ATTN'; pathlib.Path('/opt/ming-single.yaml').write_text(yaml.safe_dump(d))\""
+  ],
+  "snapshot_warmup": {
+    "params": {
+      "size": "2048x2048",
+      "num_inference_steps": 12
+    }
+  },
+  "image_protocol": "omni_chat",
+  "env": {
+    "CUDA_HOME": "/usr/local/lib/python3.12/site-packages/nvidia/cu13",
+    "VLLM_USE_FLASHINFER_SAMPLER": "0"
+  },
+  "resolution_profiles": {
+    "1k": {
+      "1:1": [
+        1024,
+        1024
+      ]
+    },
+    "2k": {
+      "1:1": [
+        2048,
+        2048
+      ],
+      "16:9": [
+        2560,
+        1440
+      ],
+      "4:3": [
+        2432,
+        1824
+      ],
+      "2:3": [
+        1664,
+        2496
+      ]
+    }
+  }
+}
