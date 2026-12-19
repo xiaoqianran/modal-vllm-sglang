@@ -8,11 +8,11 @@ from runtime.config.model_spec import validate
 from runtime.config.storage import runtime_volume_name
 
 
-def optional_hf_download_secrets():
+def optional_hf_download_secrets(secret_name="huggingface-secret"):
     """Use a configured HF_TOKEN, otherwise keep public downloads anonymous."""
     import modal
     try:
-        secret = modal.Secret.from_name("huggingface-secret", required_keys=["HF_TOKEN"])
+        secret = modal.Secret.from_name(secret_name, required_keys=["HF_TOKEN"])
         secret.hydrate()
     except modal.exception.NotFoundError:
         print("HF download: huggingface-secret not found; using anonymous access", flush=True)
@@ -65,7 +65,8 @@ def create_download_app(config_path):
     download = app.function(
         name="download", image=image, serialized=False, cpu=4, memory=8192,
         timeout=86400, max_containers=1, volumes=mounts,
-        secrets=optional_hf_download_secrets(),
+        secrets=(optional_hf_download_secrets(spec["hf_secret_name"])
+                 if spec.get("hf_secret_name") else []),
     )(legacy_prepare_cache_entry)
     check_cache = app.function(
         name="check_cache", image=image, serialized=False, cpu=2, memory=8192,

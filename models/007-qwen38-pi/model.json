@@ -23,7 +23,6 @@
   "app_name": "modal-model-qwen38-pi",
   "modal_class": "Qwen38Pi",
   "endpoint_label": "qwen38-pi-serve",
-  "api_key_secret": "modal-qwen38-27B-pi",
   "cache_directory": "/data/models/qwen38-pi",
   "cache": {
     "mode": "hf",
