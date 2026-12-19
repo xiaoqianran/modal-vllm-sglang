@@ -3,7 +3,7 @@
 独立音频插件，复用现有 Modal SDK 调度、结果校验及本地下载，不新增公开 HTTP 服务。
 
 - 模型：[ACE-Music/ACE-Music-V1-Flash](https://huggingface.co/ACE-Music/ACE-Music-V1-Flash)，使用模型卡所列许可证。
-- 官方运行时：v0.3.2，PyTorch + vLLM，BF16，RTX PRO 6000（单卡），关闭 DSpark。
+- 官方运行时：v0.3.2，PyTorch + vLLM，BF16，L40S（单卡），关闭 DSpark。
 - 输入：prompt、lyrics（可选）、duration（秒，1–600）、seed、abc（可选）。
 - 输出：FLAC，交付到现有 outputs 目录。暂不支持 Studio 播放、Hugging Face 归档或混音渲染。
 

@@ -1,7 +1,7 @@
 {
   "volume_name": "model-store",
   "revision": "24af681c6be59f85cca8213a898de2e0b854ea04",
-  "gpu": "RTX-PRO-6000",
+  "gpu": "L40S",
   "cpu": 4,
   "memory": 32768,
   "port": 23765,
