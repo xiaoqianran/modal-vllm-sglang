@@ -22,6 +22,7 @@ def test_plan_and_model_registration():
     spec = validate(read_json(SPEC_PATH))
     assert discover()["ace-music.t2a"]["kind"] == "audio"
     assert spec["client_module"] == ace.__name__
+    assert spec["hf_secret_name"] == "huggingface-secret"
     plan = build_plan(ROOT / "tasks/038-ace-music-demo.json")
     assert plan["delivery"]["provider"] == "local"
     assert plan["jobs"][0]["params"]["duration"] == 30

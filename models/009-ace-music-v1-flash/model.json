@@ -104,5 +104,6 @@
   },
   "cache_directory": "/data/models/009-ace-music-v1-flash",
   "modal_class": "Audio",
-  "service_directory": "009-ace-music-v1-flash"
+  "service_directory": "009-ace-music-v1-flash",
+  "hf_secret_name": "huggingface-secret"
 }
