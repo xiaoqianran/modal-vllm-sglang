@@ -81,15 +81,21 @@ def snapshot_evidence(origin, current, capture_id):
                                 if origin.get("cpu_flags_hash") and current.get("cpu_flags_hash") else None)}
 
 
-def pika_kernel_cache_env(spec, identity):
+def kernel_cache_namespace(identity):
     """Reuse executable caches only within one verified deployment/hardware."""
-    if spec.get("service") != "pika":
-        return {}
     keys = ("deployment_version", "spec_hash", "gpu_name", "driver_version",
             "cpu_model", "cpu_flags_hash")
     if any(not identity.get(key) for key in keys) or identity["deployment_version"] == "manual":
+        return None
+    return intent_digest({key: identity[key] for key in keys})
+
+
+def pika_kernel_cache_env(spec, identity):
+    if spec.get("service") != "pika":
         return {}
-    namespace = intent_digest({key: identity[key] for key in keys})
+    namespace = kernel_cache_namespace(identity)
+    if not namespace:
+        return {}
     root = cache_directory(spec) + "/sglang/kernel-cache/" + namespace
     # Explicit JIT root is needed on the pinned SGLang nightly (#35621).
     # Diffusion may otherwise select its model/overlay root for Triton/Inductor.
@@ -100,6 +106,21 @@ def pika_kernel_cache_env(spec, identity):
         "TORCHINDUCTOR_CACHE_DIR": root + "/inductor",
         "CUDA_CACHE_PATH": root + "/sglang/nv",
         "FLASHINFER_WORKSPACE_BASE": root + "/sglang",
+    }
+
+
+def ace_kernel_cache_env(spec, identity):
+    if spec.get("service") != "ace-music":
+        return {}
+    namespace = kernel_cache_namespace(identity)
+    if not namespace:
+        return {}
+    root = cache_directory(spec) + "/engine-cache/" + namespace
+    return {
+        "VLLM_CACHE_ROOT": root + "/vllm",
+        "TRITON_CACHE_DIR": root + "/triton",
+        "TORCHINDUCTOR_CACHE_DIR": root + "/inductor",
+        "CUDA_CACHE_PATH": root + "/cuda",
     }
 
 
@@ -150,6 +171,9 @@ class ModelRuntime:
         try:
             if paths is None:
                 paths, self.cache_fingerprint = verify_cache(spec, phase="engine_start")
+            if spec["service"] == "ace-music":
+                client_module = import_module(spec["client_module"])
+                paths = {**paths, "model": client_module.local_model_view(paths["model"])}
             if spec.get("local_encoder_view"):
                 from runtime.config.model_cache import local_encoder_view
                 paths = {**paths, "model": local_encoder_view(paths)}
@@ -170,17 +194,21 @@ class ModelRuntime:
                 }), flush=True)
             else:
                 argv = command_argv(spec, paths)
+            if spec["service"] == "ace-music":
+                identity = snapshot_environment(spec)
+                self.engine_gpu_name = identity.get("gpu_name")
+                cache_env = ace_kernel_cache_env(spec, identity)
             if cache_env:
                 try:
                     for directory in set(cache_env.values()):
                         Path(directory).mkdir(parents=True, exist_ok=True)
                 except OSError as exc:
-                    print(json.dumps({"event": "pika_kernel_cache_unavailable",
+                    print(json.dumps({"event": spec["service"] + "_kernel_cache_unavailable",
                                       "error": str(exc)}), flush=True)
                     cache_env = {}
             if cache_env:
-                print(json.dumps({"event": "pika_kernel_cache_configured",
-                                  "root": cache_env["SGLANG_CACHE_DIR"]}), flush=True)
+                print(json.dumps({"event": spec["service"] + "_kernel_cache_configured",
+                                  "root": cache_env.get("SGLANG_CACHE_DIR", cache_env.get("VLLM_CACHE_ROOT"))}), flush=True)
                 self.process = subprocess.Popen(argv, env={**os.environ, **cache_env})
             else:
                 self.process = subprocess.Popen(argv)
@@ -195,6 +223,10 @@ class ModelRuntime:
                     f"http://127.0.0.1:{spec.get('port', 8000)}/health",
                     timeout=startup - 60, **health_options,
                 )
+            if spec["service"] == "ace-music" and cache_env:
+                from runtime.serving.modal_setup import model_volume
+                from runtime.serving.llm_runtime import commit_engine_cache
+                commit_engine_cache(model_volume(), spec["service"])
             if spec.get("memory_snapshot") == "gpu" and "snapshot_warmup" in spec:
                 from runtime.serving.snapshot_warmup import warm_image_engine
                 warm_image_engine(spec, timeout=max(1, startup - 60 - (time.perf_counter() - started)))
@@ -327,17 +359,20 @@ class ModelRuntime:
                 getattr(self, "snapshot_capture_id", None))
             if self.snapshot_startup_evidence["gpu_matches"] is False:
                 raise RuntimeError("GPU differs from captured snapshot; refusing engine admission")
-            wait_for_health(
-                self.process,
-                f"http://127.0.0.1:{spec.get('port', 8000)}/health",
-                timeout=startup - 60,
-            )
-            self.gateway = subprocess.Popen([
-                "python", "-m", "runtime.serving.inference_gateway",
-                "--config", "/opt/model.json",
-            ])
-            port = spec.get("proxy_port", spec.get("port", 8000) + 1)
-            wait_for_health(self.gateway, f"http://127.0.0.1:{port}/health", timeout=120)
+            if spec["kind"] == "audio":
+                import_module(spec["client_module"]).wait_ready(self.process, spec, timeout=startup - 60)
+            else:
+                wait_for_health(
+                    self.process,
+                    f"http://127.0.0.1:{spec.get('port', 8000)}/health",
+                    timeout=startup - 60,
+                )
+                self.gateway = subprocess.Popen([
+                    "python", "-m", "runtime.serving.inference_gateway",
+                    "--config", "/opt/model.json",
+                ])
+                port = spec.get("proxy_port", spec.get("port", 8000) + 1)
+                wait_for_health(self.gateway, f"http://127.0.0.1:{port}/health", timeout=120)
         except BaseException:
             if self.gateway is not None:
                 stop_process(self.gateway)
@@ -346,8 +381,8 @@ class ModelRuntime:
             raise
 
         self.monitor = monitor_processes(
-            (self.process, self.gateway), self.volume,
-            label=spec["service"], stopping=self.stopping,
+            ((self.process,) if spec["kind"] == "audio" else (self.process, self.gateway)),
+            self.volume, label=spec["service"], stopping=self.stopping,
             on_failure=lambda: os._exit(1),
         )
         self.startup_seconds = time.perf_counter() - started
@@ -629,7 +664,7 @@ class WebModelRuntime(ModelRuntime):
     )(serve)
 
 
-class SnapshotModelRuntime(WebModelRuntime):
+class SnapshotRuntime(ModelRuntime):
     """Snapshot-enabled variant; only this class declares a pre-snapshot hook."""
 
     @modal.enter(snap=True)
@@ -650,6 +685,10 @@ class SnapshotModelRuntime(WebModelRuntime):
                           "origin": self.snapshot_origin,
                           "cache_fingerprint": self.cache_fingerprint,
                           "engine_initialization_seconds": self.engine_initialization_seconds}), flush=True)
+
+
+class SnapshotModelRuntime(SnapshotRuntime, WebModelRuntime):
+    pass
 
 
 # The non-snapshot and snapshot variants retain the same deployed class tags.

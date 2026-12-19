@@ -55,6 +55,78 @@ def test_sdk_only_audio_has_no_inherited_or_registered_web_method():
         Audio, _PartialFunctionFlags.CALLABLE_INTERFACE)
 
 
+
+def test_audio_snapshot_and_cache_contract(tmp_path, monkeypatch):
+    from modal._partial_function import _find_partial_methods_for_user_cls, _PartialFunctionFlags
+    from runtime.serving.model_runtime import create_app, ace_kernel_cache_env
+    from runtime.serving.snapshot_classes import Audio
+    from runtime.serving import model_runtime
+    from runtime.serving import process_lifecycle
+    from runtime.telemetry import sampler
+
+    spec = validate({**read_json(SPEC_PATH), "memory_snapshot": "gpu"})
+    path = tmp_path / "model.json"
+    path.write_text(json.dumps(spec), encoding="utf-8")
+    _, handle = create_app(path)
+    assert handle._get_user_cls() is Audio
+    assert not _find_partial_methods_for_user_cls(Audio, _PartialFunctionFlags.WEB_INTERFACE)
+    assert "capture_engine" in _find_partial_methods_for_user_cls(
+        Audio, _PartialFunctionFlags.ENTER_PRE_SNAPSHOT)
+    identity = dict(deployment_version="v1", spec_hash="spec", gpu_name="L40S",
+                    driver_version="driver", cpu_model="cpu", cpu_flags_hash="flags")
+    cache = ace_kernel_cache_env(spec, identity)
+    assert set(cache) == {"VLLM_CACHE_ROOT", "TRITON_CACHE_DIR",
+                          "TORCHINDUCTOR_CACHE_DIR", "CUDA_CACHE_PATH"}
+    assert cache != ace_kernel_cache_env(spec, {**identity, "driver_version": "new"})
+    assert not ace_kernel_cache_env(spec, {**identity, "gpu_name": None})
+    assert not ace_kernel_cache_env({**spec, "service": "other"}, identity)
+    obj = Audio()
+    obj.spec = spec
+    obj.volume = Mock()
+    obj.telemetry = Mock()
+    obj.process = Mock()
+    obj.cache_fingerprint = "fingerprint"
+    obj.engine_initialization_seconds = 193.0
+    obj.snapshot_origin = {**identity, "container_id": "original"}
+    obj.snapshot_capture_id = "capture"
+    monkeypatch.setattr(model_runtime, "verify_cache", Mock(return_value=({}, "fingerprint")))
+    monkeypatch.setattr(model_runtime, "snapshot_environment",
+                        Mock(return_value={**identity, "container_id": "restored"}))
+    monkeypatch.setattr(sampler, "ResourceMonitor", Mock(return_value=Mock(snapshot=Mock(return_value={}))))
+    ready = Mock()
+    monkeypatch.setattr(ace, "wait_ready", ready)
+    health = Mock()
+    monkeypatch.setattr(process_lifecycle, "wait_for_health", health)
+    monitor = Mock()
+    monkeypatch.setattr(process_lifecycle, "monitor_processes", monitor)
+    popen = Mock()
+    monkeypatch.setattr(model_runtime.subprocess, "Popen", popen)
+    obj._start()
+    ready.assert_called_once()
+    health.assert_not_called()
+    popen.assert_not_called()
+    assert monitor.call_args.args[0] == (obj.process,)
+    assert obj.snapshot_startup_evidence["restored_from_capture"]
+    assert obj.engine_initialization_seconds == 193.0
+
+
+
+def test_ace_model_view_keeps_lock_outside_weights(tmp_path, monkeypatch):
+    source = tmp_path / "weights"
+    source.mkdir()
+    (source / "config.json").write_text("{}", encoding="utf-8")
+    (source / "lm").mkdir()
+    view = tmp_path / "view"
+    view.mkdir()
+    monkeypatch.setattr(ace, "mkdtemp", lambda **_: str(view))
+    links = Mock()
+    monkeypatch.setattr(Path, "symlink_to", links)
+    assert ace.local_model_view(source) == view
+    assert links.call_count == 2
+    (view / ".acemusic-models.lock").touch()
+    assert not (source / ".acemusic-models.lock").exists()
+
+
 def test_one_submission_and_complete_flac(monkeypatch):
     client = ace.build_client({"port": 23765})
     job_id = "1" * 32

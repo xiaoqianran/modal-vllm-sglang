@@ -1,5 +1,5 @@
 """Source-importable GPU snapshot variants with stable deployed class names."""
-from runtime.serving.model_runtime import SnapshotModelRuntime
+from runtime.serving.model_runtime import SnapshotModelRuntime, SnapshotRuntime
 
 
 class Model(SnapshotModelRuntime):
@@ -22,4 +22,8 @@ class Qwen38Pi(SnapshotModelRuntime):
     pass
 
 
-RUNTIME_CLASSES = {cls.__name__: cls for cls in (Model, Moss, Pika, H3, Qwen38Pi)}
+class Audio(SnapshotRuntime):
+    pass
+
+
+RUNTIME_CLASSES = {cls.__name__: cls for cls in (Model, Moss, Pika, H3, Qwen38Pi, Audio)}

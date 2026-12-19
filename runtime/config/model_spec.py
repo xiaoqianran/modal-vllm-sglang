@@ -94,11 +94,11 @@ def validate(spec):
         if (not isinstance(client_module, str) or not directory
                 or client_module != f"models.{directory}.model_impl.client"
                 or spec["operation"] != "t2a"
-                or spec.get("memory_snapshot", "off") != "off"
+                or spec.get("modal_class") != "Audio"
                 or spec.get("max_inputs", 1) != 1
                 or spec.get("target_inputs", 1) != 1
                 or spec.get("enable_image_edits")):
-            raise ValueError("Audio requires its own client module and serial, non-snapshot t2a runtime")
+            raise ValueError("Audio requires its own client module and serial SDK-only t2a runtime")
     elif client_module is not None:
         raise ValueError("Custom client modules are currently supported for audio only")
     if spec["kind"] == "llm" and spec["operation"] != "chat":

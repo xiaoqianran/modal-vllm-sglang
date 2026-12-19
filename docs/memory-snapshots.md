@@ -155,3 +155,23 @@ GPU Snapshot 的收益主要体现在首次可用时间，几个方案的热态�
 [`llm_runtime.py`](../runtime/serving/llm_runtime.py) 里加入可选的 Snapshot + Sleep Mode 生命周期，
 多次缩到零后复测恢复时间、LoRA、SSE、Pi 工具调用及长上下文，再考虑启用。
 参考：[Modal 官方 vLLM 快照实现](https://github.com/modal-labs/modal-examples/blob/main/06_gpu_and_ml/llm-serving/ministral3_inference.py)。
+
+## ACE Music V1 Flash（2026-12-19）
+
+沿用已有 GPU 快照生命周期与部署/硬件隔离的编译缓存命名空间。ACE Music 仍是 SDK-only，
+不新增 Web 网关。权重使用容器本地符号链接视图，避免原生服务锁污染 Volume 权重清单。
+vLLM、Triton、Inductor 和 CUDA 缓存位于独立的 engine-cache 目录，初始化完成后提交 Volume。
+
+独立 modal deploy + SDK，单张 L40S，每轮生成同一提示词、种子的 30 秒 FLAC：
+
+| 轮次 | 引擎初始化 | SDK 端到端 | 结果 |
+| --- | ---: | ---: | --- |
+| 首次捕获 | 241.91 s | 273.94 s | 生成成功 |
+| 第二轮（恢复失败后回退） | 154.15 s | 179.03 s | 生成成功 |
+
+首轮缩到零后，第二轮平台尝试恢复快照，返回 exit code 137，随后重新初始化。
+编译缓存实际写入 Volume（含 vLLM torch_compile_cache），第二轮使用相同命名空间；
+不同宿主区域可能影响耗时，不能单独量化缓存收益。第三轮分配了不同 CPU flags 的宿主并开始重新捕获，
+未继续等待完整冷启动，停止了独立实验 App。两次成功的 FLAC 回执 SHA-256 一致。
+目前没有跨容器成功恢复的证据，因此 ACE 正式配置仍为 memory_snapshot: off；
+GPU 快照仅保留为可选实验能力，不改变其他模型的默认配置。

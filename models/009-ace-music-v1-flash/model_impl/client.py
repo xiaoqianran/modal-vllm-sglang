@@ -2,6 +2,8 @@
 import json
 import re
 import time
+from pathlib import Path
+from tempfile import mkdtemp
 from urllib.error import URLError
 from urllib.request import ProxyHandler, build_opener, Request
 
@@ -9,6 +11,14 @@ from runtime.utils.media import audio_format
 
 MAX_JSON = 65536
 MAX_AUDIO = 256 * 1024 * 1024
+
+
+def local_model_view(source):
+    """Keep ACE's runtime lock outside the immutable shared model inventory."""
+    view = Path(mkdtemp(prefix="ace-music-models-"))
+    for child in Path(source).iterdir():
+        (view / child.name).symlink_to(child.resolve(), target_is_directory=child.is_dir())
+    return view
 
 
 class AceMusicClient:
