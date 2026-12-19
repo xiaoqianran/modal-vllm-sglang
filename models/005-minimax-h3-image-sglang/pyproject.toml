@@ -2,4 +2,4 @@
 name = "005-minimax-h3-image-sglang"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = ["modal[api-proxy-support]>=1.6,<2"]
+dependencies = ["modal[api-proxy-support]>=1.7.1,<2"]

@@ -4,7 +4,7 @@ version = "0.1.1"
 description = "Local CPU orchestration for independent inference services"
 requires-python = ">=3.11"
 dependencies = [
-    "modal[api-proxy-support]>=1.6.4,<2",
+    "modal[api-proxy-support]>=1.7.1,<2",
     "modal-benchmark==1.5.1",
     "pillow>=13.0.0",
     "huggingface-hub>=2.4.0",
