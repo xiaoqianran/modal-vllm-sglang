@@ -10,12 +10,14 @@ from runtime.utils.files import read_json, sha256_file
 
 
 MEDIA_SUFFIXES = (".png", ".jpg", ".webp", ".mp4")
+AUDIO_SUFFIXES = (".flac", ".wav")
 
 
-def validate_media_record(job, record):
+def validate_media_record(job, record, *, kind=None):
+    suffixes = AUDIO_SUFFIXES if kind == "audio" else MEDIA_SUFFIXES
     shot = validate_path_component(job["id"])
     if (record.get("id") != shot
-            or record.get("file") not in {shot + suffix for suffix in MEDIA_SUFFIXES}
+            or record.get("file") not in {shot + suffix for suffix in suffixes}
             or type(record.get("bytes")) is not int or record["bytes"] <= 0
             or not isinstance(record.get("sha256"), str)
             or not re.fullmatch(r"[0-9a-f]{64}", record["sha256"])):

@@ -3,8 +3,9 @@ from contextlib import contextmanager
 import hashlib
 import time
 from pathlib import Path
+from typing import Protocol, runtime_checkable
 
-from runtime.tasks.result_integrity import MEDIA_SUFFIXES, validate_media_record, verify_local_media
+from runtime.tasks.result_integrity import AUDIO_SUFFIXES, MEDIA_SUFFIXES, validate_media_record, verify_local_media
 from runtime.utils.files import atomic_json, read_json, sha256_file
 from runtime.utils.media import media_suffix
 from runtime.utils.outputs import validate_path_component
@@ -34,10 +35,30 @@ def inference_slot(lock, telemetry, timings=None):
         lock.release()
 
 
+@runtime_checkable
+class GenerationClient(Protocol):
+    """Synchronous plugin port. Factories must not start the engine."""
+
+    def generate(self, payload: dict, *, timeout: float) -> tuple[bytes, str]: ...
+
+
+def build_client(spec):
+    """Default adapter. Model plugins can inject their own client factory."""
+    from runtime.serving.inference_api import ImageGenerationClient, SGLangVideoClient
+
+    port = spec.get("proxy_port", spec.get("port", 8000) + 1)
+    url = f"http://127.0.0.1:{port}"
+    if spec["kind"] == "image":
+        output = spec.get("image_output_directory")
+        return ImageGenerationClient(url, **({"output_directory": output} if output else {}))
+    if spec["kind"] == "video":
+        return SGLangVideoClient(url)
+    raise ValueError(f"Missing inference adapter for {spec['kind']}")
+
+
 def execute(spec, items, prefix, volume, cache_fingerprint="unverified", recorder=None,
             background_telemetry=False, ensure_engine=None, result_writer=None,
-            inference_lock=None, timings=None, on_video_uncertain=None):
-    from runtime.serving.inference_api import ImageGenerationClient, SGLangVideoClient
+            inference_lock=None, timings=None, on_video_uncertain=None, *, client_factory=build_client):
     parts = prefix.split("/")
     for part in parts:
         validate_path_component(part)
@@ -46,9 +67,13 @@ def execute(spec, items, prefix, volume, cache_fingerprint="unverified", recorde
     prepared = [(item, *prepare(spec, item)) for item in items]
     if not prepared or len({x[0]["id"].lower() for x in prepared}) != len(prepared):
         raise ValueError("Nonempty batch with unique IDs required")
-    port = spec.get("proxy_port", spec.get("port", 8000) + 1)
-    client = (ImageGenerationClient(f"http://127.0.0.1:{port}", **({"output_directory": spec["image_output_directory"]} if spec.get("image_output_directory") else {}))
-              if spec["kind"] == "image" else SGLangVideoClient(f"http://127.0.0.1:{port}"))
+    kind = spec["kind"]
+    if kind not in {"image", "video", "audio"}:
+        raise ValueError(f"Unsupported inference kind: {kind}")
+    suffixes = AUDIO_SUFFIXES if kind == "audio" else MEDIA_SUFFIXES
+    client = client_factory(spec)
+    if kind == "audio" and (not isinstance(client, GenerationClient) or not callable(client.generate)):
+        raise TypeError("Audio plugin requires generate()")
     if result_writer is not None and len(prepared) != 1:
         raise ValueError("Deferred publication requires one formal item")
     if inference_lock is not None and len(prepared) != 1:
@@ -78,14 +103,14 @@ def execute(spec, items, prefix, volume, cache_fingerprint="unverified", recorde
         if old.get("status") in {"collecting", "completed"} and old.get("intent_hash") != signature:
             raise ValueError("Remote task signature missing or changed")
         if old.get("status") == "completed":
-            validate_media_record(item, old)
+            validate_media_record(item, old, kind=kind)
             target = folder / old["file"]
             if not verify_local_media(target, old):
                 raise ValueError("Remote result damaged")
             yield old
             continue
         if old.get("status") == "collecting":
-            validate_media_record(item, old)
+            validate_media_record(item, old, kind=kind)
             target = folder / old["file"]
             if verify_local_media(target, old):
                 old["status"] = "completed"
@@ -93,7 +118,7 @@ def execute(spec, items, prefix, volume, cache_fingerprint="unverified", recorde
                 volume.commit()
                 yield old
                 continue
-        if not old and any((folder / (item["id"] + suffix)).exists() for suffix in MEDIA_SUFFIXES):
+        if not old and any((folder / (item["id"] + suffix)).exists() for suffix in suffixes):
             raise FileExistsError("Unverified remote media already exists")
         action = recovery_action(old)
         if action == "stop":
@@ -140,8 +165,8 @@ def execute(spec, items, prefix, volume, cache_fingerprint="unverified", recorde
                         commit_checkpoint("not_submitted")
                         raise
                 try:
-                    if spec["kind"] == "image":
-                        with telemetry.span("generate", operation="image"):
+                    if kind in {"image", "audio"}:
+                        with telemetry.span("generate", operation=kind):
                             if source is not None:
                                 data, _ = client.edit(payload, source, timeout=spec.get("timeout", 3600))
                             else:

@@ -15,6 +15,17 @@ from orchestration import model_capabilities, state
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def dependency_order(steps):
+    """Preserve declaration order within each ready wave for stable plan hashes."""
+    ordered = []
+    while len(ordered) < len(steps):
+        ready = [key for key, step in steps.items() if key not in ordered and all(d in ordered for d in step["deps"])]
+        if not ready:
+            raise ValueError("Workflow has a dependency cycle")
+        ordered.extend(ready)
+    return ordered
+
+
 def validate_frame_dimensions(steps):
     """Reject image/video canvas mismatches before any paid generation."""
     for video in steps.values():
@@ -153,12 +164,7 @@ def build_plan(task_path, *, root=ROOT):
         from runtime.config.resolution import apply_render_preset
         render = apply_render_preset(render, steps, model_capabilities.MODEL_SPECS, model_capabilities.parameters)
     validate_frame_dimensions(steps)
-    ordered = []
-    while len(ordered) < len(steps):
-        ready = [key for key, step in steps.items() if key not in ordered and all(d in ordered for d in step["deps"])]
-        if not ready:
-            raise ValueError("Workflow has a dependency cycle")
-        ordered.extend(ready)
+    ordered = dependency_order(steps)
     if not isinstance(workflow["outputs"], dict) or not workflow["outputs"]:
         raise ValueError("Workflow needs named outputs")
     for name, binding in workflow["outputs"].items():

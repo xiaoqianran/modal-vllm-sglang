@@ -1,12 +1,31 @@
-"""Content-verified cloud image references; no host paths cross this boundary."""
+"""Media receipts and content-verified cloud image references."""
 import base64
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 import re
+from typing import NotRequired, TypedDict
 
 from runtime.utils.media import MAX_FRAME, MAX_EDIT_IMAGE, image_format
 from runtime.config.storage import volume_key
+
+
+class Artifact(TypedDict):
+    """Keep the existing local and Volume receipt keys on the wire."""
+    type: str
+    path: str
+    size: int
+    sha256: str
+    storage: NotRequired[str]
+    source: NotRequired[object]
+
+
+def artifact_record(kind, path, size, sha256, *, storage=None) -> Artifact:
+    result = Artifact(type=kind, path=path, size=size, sha256=sha256)
+    if storage is not None:
+        result["storage"] = storage
+    return result
+
 
 IMAGE_FIELDS = ("first_frame", "last_frame", "image")
 

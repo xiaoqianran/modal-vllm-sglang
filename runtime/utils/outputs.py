@@ -30,8 +30,10 @@ def step_dir(run, item, step):
 
 def record_artifact(run, path, kind, *, source=None):
     run, path = Path(run).resolve(), Path(path).resolve()
-    artifact = {"type": kind, "path": path.relative_to(run).as_posix(),
-                "size": path.stat().st_size, "sha256": sha256_file(path)}
+    from runtime.tasks.artifacts import artifact_record
+
+    artifact = artifact_record(kind, path.relative_to(run).as_posix(),
+                               path.stat().st_size, sha256_file(path))
     if source:
         artifact["source"] = source
     metadata = step_dir(run, path.stem, kind) / "artifacts.json"

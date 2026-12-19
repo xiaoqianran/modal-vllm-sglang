@@ -54,3 +54,17 @@
   结构、已发布任务 JSON 字段或 GPU 镜像固定 digest
 - 名称整理通过离线单元测试，不等价于 Modal 云端构建、Overlay 物化和 GPU
   真实生成的端到端验收
+
+## 媒体插件边界（P0–P2）
+
+- 模型专属适配器放在 model_impl/。由受信任的 Python 入口向
+  runtime.serving.inference_execution.execute 注入 client_factory(spec)。
+  工厂只构造客户端，引擎启动留给 ensure_engine，复用已验证结果时无需启动引擎。
+- 同步客户端实现 GenerationClient.generate(payload, timeout=...)，返回字节和后缀。
+  写入时按文件头识别格式。图片编辑和异步视频保留各自的调用及恢复协议。
+- runtime.tasks.artifacts.Artifact 沿用原 JSON 字段，调用方负责内容与摘要校验。
+  FLAC、WAV 只做文件头识别，音频回执需显式指定 audio。
+- pipeline.s01_build_plan.dependency_order 接收已校验的依赖关系，
+  同批就绪节点保持声明顺序，避免改变历史计划哈希。
+- 音频目前仅支持离线适配测试。正式启用前还需接入模型发现、远程收集、
+  归档及 Studio。现有交付和归档白名单保持不变。

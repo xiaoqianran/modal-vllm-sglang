@@ -14,7 +14,7 @@ from runtime.tasks.task_identity import intent_digest
 from runtime.tasks.task_spec import prepare, result_prefix, execution_signature
 from runtime.tasks.job_client import remote_cache_fingerprint, remote_record, check_record, recovery_path
 from runtime.tasks.result_integrity import verify_remote_media
-from runtime.tasks.artifacts import image_reference, IMAGE_FIELDS, image_limit
+from runtime.tasks.artifacts import artifact_record, image_reference, IMAGE_FIELDS, image_limit
 from runtime.utils.files import read_json
 from runtime.telemetry.recorder import local_recorder
 from runtime.telemetry.schema import utc_now
@@ -387,8 +387,8 @@ def update(directory, key, *, checkpoint=None, **changes):
 
 def cloud_artifact(record, kind):
     result = record["result"]
-    return {"type": kind, "storage": "volume", "path": record["prefix"] + "/" + result["file"],
-            "sha256": result["sha256"], "size": result["bytes"]}
+    return artifact_record(kind, record["prefix"] + "/" + result["file"],
+                           result["bytes"], result["sha256"], storage="volume")
 
 
 def item_for(directory, job, records, spec, backend):
