@@ -1,0 +1,163 @@
+{
+  "version": 1,
+  "name": "040-moss-openworld-ui-30",
+  "project": "040-moss-openworld-ui-30",
+  "scene": "001-main",
+  "workflow": "moss-t2i",
+  "render": {
+    "aspect_ratio": "16:9",
+    "resolution": "1k"
+  },
+  "items": [
+    {
+      "id": "001",
+      "seed": 310037,
+      "prompt": "High-end anime open-world action RPG game UI screen, 16:9 widescreen, cel-shaded 3D anime aesthetic, bright airy fantasy world, clean modern dark translucent frosted-glass panels, thin white borders, rounded cards, teal and warm gold accents, luminous elemental icons, crisp Simplified Chinese sans-serif UI labels, polished commercial game interface design, full-screen UI layout with game world visible, original characters, high detail, no device mockup frame, no watermark. Title screen: vast floating islands and cloud sea at sunrise, game logo text '云海行纪', minimal buttons '开始游戏' and '公告', version label bottom-right, dreamy atmospheric background."
+    },
+    {
+      "id": "002",
+      "seed": 310074,
+      "prompt": "High-end anime open-world action RPG game UI screen, 16:9 widescreen, cel-shaded 3D anime aesthetic, bright airy fantasy world, clean modern dark translucent frosted-glass panels, thin white borders, rounded cards, teal and warm gold accents, luminous elemental icons, crisp Simplified Chinese sans-serif UI labels, polished commercial game interface design, full-screen UI layout with game world visible, original characters, high detail, no device mockup frame, no watermark. Main menu overlay over open world vista: vertical translucent menu on right with '继续旅程', '角色', '背包', '任务', '设置'; top-left player avatar and level; soft golden hover highlight."
+    },
+    {
+      "id": "003",
+      "seed": 310111,
+      "prompt": "High-end anime open-world action RPG game UI screen, 16:9 widescreen, cel-shaded 3D anime aesthetic, bright airy fantasy world, clean modern dark translucent frosted-glass panels, thin white borders, rounded cards, teal and warm gold accents, luminous elemental icons, crisp Simplified Chinese sans-serif UI labels, polished commercial game interface design, full-screen UI layout with game world visible, original characters, high detail, no device mockup frame, no watermark. Party setup screen: four anime characters in a row with element icons and health bars, selected character highlighted, side panel with '队伍编成', '出战', '更换角色', role tags, airy 3D character renders."
+    },
+    {
+      "id": "004",
+      "seed": 310148,
+      "prompt": "High-end anime open-world action RPG game UI screen, 16:9 widescreen, cel-shaded 3D anime aesthetic, bright airy fantasy world, clean modern dark translucent frosted-glass panels, thin white borders, rounded cards, teal and warm gold accents, luminous elemental icons, crisp Simplified Chinese sans-serif UI labels, polished commercial game interface design, full-screen UI layout with game world visible, original characters, high detail, no device mockup frame, no watermark. Character details screen: full-body anime character on left, right panel '角色属性' with level, '突破', attack/health/defense stats, element icon, tabs '属性' '武器' '声骸' '技能', elegant dark glass card."
+    },
+    {
+      "id": "005",
+      "seed": 310185,
+      "prompt": "High-end anime open-world action RPG game UI screen, 16:9 widescreen, cel-shaded 3D anime aesthetic, bright airy fantasy world, clean modern dark translucent frosted-glass panels, thin white borders, rounded cards, teal and warm gold accents, luminous elemental icons, crisp Simplified Chinese sans-serif UI labels, polished commercial game interface design, full-screen UI layout with game world visible, original characters, high detail, no device mockup frame, no watermark. Character ascension screen: glowing character portrait, ascension stage stars, required material icons, stat increase preview, big gold button '突破', background soft teal gradient."
+    },
+    {
+      "id": "006",
+      "seed": 310222,
+      "prompt": "High-end anime open-world action RPG game UI screen, 16:9 widescreen, cel-shaded 3D anime aesthetic, bright airy fantasy world, clean modern dark translucent frosted-glass panels, thin white borders, rounded cards, teal and warm gold accents, luminous elemental icons, crisp Simplified Chinese sans-serif UI labels, polished commercial game interface design, full-screen UI layout with game world visible, original characters, high detail, no device mockup frame, no watermark. Weapon upgrade screen: ornate fantasy sword centered with luminous glow, level and rarity stars, material slots, before/after stat comparison, button '强化', sleek dark glass panels."
+    },
+    {
+      "id": "007",
+      "seed": 310259,
+      "prompt": "High-end anime open-world action RPG game UI screen, 16:9 widescreen, cel-shaded 3D anime aesthetic, bright airy fantasy world, clean modern dark translucent frosted-glass panels, thin white borders, rounded cards, teal and warm gold accents, luminous elemental icons, crisp Simplified Chinese sans-serif UI labels, polished commercial game interface design, full-screen UI layout with game world visible, original characters, high detail, no device mockup frame, no watermark. Equipment screen: circular/hexagonal slots with glowing anime-style relics or echoes, set bonus panel, inventory list on right, tabs '装备' '圣遗物', teal rarity accents."
+    },
+    {
+      "id": "008",
+      "seed": 310296,
+      "prompt": "High-end anime open-world action RPG game UI screen, 16:9 widescreen, cel-shaded 3D anime aesthetic, bright airy fantasy world, clean modern dark translucent frosted-glass panels, thin white borders, rounded cards, teal and warm gold accents, luminous elemental icons, crisp Simplified Chinese sans-serif UI labels, polished commercial game interface design, full-screen UI layout with game world visible, original characters, high detail, no device mockup frame, no watermark. Skill and talent tree screen: circular skill icons connected in a branching tree, selected skill detail panel with description and upgrade cost, button '升级', glowing elemental nodes."
+    },
+    {
+      "id": "009",
+      "seed": 310333,
+      "prompt": "High-end anime open-world action RPG game UI screen, 16:9 widescreen, cel-shaded 3D anime aesthetic, bright airy fantasy world, clean modern dark translucent frosted-glass panels, thin white borders, rounded cards, teal and warm gold accents, luminous elemental icons, crisp Simplified Chinese sans-serif UI labels, polished commercial game interface design, full-screen UI layout with game world visible, original characters, high detail, no device mockup frame, no watermark. Resonance chain / constellation screen: vertical sequence of glowing character nodes, some unlocked bright and some locked with padlock icons, detail text panel, button '激活', starry dark background."
+    },
+    {
+      "id": "010",
+      "seed": 310370,
+      "prompt": "High-end anime open-world action RPG game UI screen, 16:9 widescreen, cel-shaded 3D anime aesthetic, bright airy fantasy world, clean modern dark translucent frosted-glass panels, thin white borders, rounded cards, teal and warm gold accents, luminous elemental icons, crisp Simplified Chinese sans-serif UI labels, polished commercial game interface design, full-screen UI layout with game world visible, original characters, high detail, no device mockup frame, no watermark. Character archive grid: rows of anime character portrait cards, owned and unowned states, rarity stars and element badges, side profile panel, header '角色图鉴', search and filter tabs."
+    },
+    {
+      "id": "011",
+      "seed": 310407,
+      "prompt": "High-end anime open-world action RPG game UI screen, 16:9 widescreen, cel-shaded 3D anime aesthetic, bright airy fantasy world, clean modern dark translucent frosted-glass panels, thin white borders, rounded cards, teal and warm gold accents, luminous elemental icons, crisp Simplified Chinese sans-serif UI labels, polished commercial game interface design, full-screen UI layout with game world visible, original characters, high detail, no device mockup frame, no watermark. Open world exploration HUD overlay: lush fantasy landscape with distant floating ruins, top-left circular minimap and region name '云海', quest tracker on left, four party character avatars on right, bottom-right skill buttons with cooldown, health bar and stamina bar."
+    },
+    {
+      "id": "012",
+      "seed": 310444,
+      "prompt": "High-end anime open-world action RPG game UI screen, 16:9 widescreen, cel-shaded 3D anime aesthetic, bright airy fantasy world, clean modern dark translucent frosted-glass panels, thin white borders, rounded cards, teal and warm gold accents, luminous elemental icons, crisp Simplified Chinese sans-serif UI labels, polished commercial game interface design, full-screen UI layout with game world visible, original characters, high detail, no device mockup frame, no watermark. World map screen: stylized topographic fantasy continent map with teleport waypoints, domains, city icons, exploration percentage, region labels in Chinese, clean dark side panel and zoom controls."
+    },
+    {
+      "id": "013",
+      "seed": 310481,
+      "prompt": "High-end anime open-world action RPG game UI screen, 16:9 widescreen, cel-shaded 3D anime aesthetic, bright airy fantasy world, clean modern dark translucent frosted-glass panels, thin white borders, rounded cards, teal and warm gold accents, luminous elemental icons, crisp Simplified Chinese sans-serif UI labels, polished commercial game interface design, full-screen UI layout with game world visible, original characters, high detail, no device mockup frame, no watermark. Quest journal screen: left list of '主线任务' '支线任务' '探索', right detail panel with quest title, objectives, rewards icons and '追踪' button, semi-transparent dark panels over blurred world."
+    },
+    {
+      "id": "014",
+      "seed": 310518,
+      "prompt": "High-end anime open-world action RPG game UI screen, 16:9 widescreen, cel-shaded 3D anime aesthetic, bright airy fantasy world, clean modern dark translucent frosted-glass panels, thin white borders, rounded cards, teal and warm gold accents, luminous elemental icons, crisp Simplified Chinese sans-serif UI labels, polished commercial game interface design, full-screen UI layout with game world visible, original characters, high detail, no device mockup frame, no watermark. Dialogue interface: anime NPC half-body portrait on right, elegant bottom dialogue box with character name, dialogue text in Chinese, choice buttons, small '自动' and '跳过' controls, soft cinematic background."
+    },
+    {
+      "id": "015",
+      "seed": 310555,
+      "prompt": "High-end anime open-world action RPG game UI screen, 16:9 widescreen, cel-shaded 3D anime aesthetic, bright airy fantasy world, clean modern dark translucent frosted-glass panels, thin white borders, rounded cards, teal and warm gold accents, luminous elemental icons, crisp Simplified Chinese sans-serif UI labels, polished commercial game interface design, full-screen UI layout with game world visible, original characters, high detail, no device mockup frame, no watermark. Exploration reward popup: centered translucent panel '探索完成', row of glowing reward item icons with quantities, exploration progress bar, buttons '继续探索' and '收取', celebratory sparkles."
+    },
+    {
+      "id": "016",
+      "seed": 310592,
+      "prompt": "High-end anime open-world action RPG game UI screen, 16:9 widescreen, cel-shaded 3D anime aesthetic, bright airy fantasy world, clean modern dark translucent frosted-glass panels, thin white borders, rounded cards, teal and warm gold accents, luminous elemental icons, crisp Simplified Chinese sans-serif UI labels, polished commercial game interface design, full-screen UI layout with game world visible, original characters, high detail, no device mockup frame, no watermark. Action combat HUD: anime warrior fighting fantastical enemies, enemy health bars and lock-on reticle, character health bar, dodge stamina, skill icons with cooldown at bottom-right, damage numbers, movement hints."
+    },
+    {
+      "id": "017",
+      "seed": 310629,
+      "prompt": "High-end anime open-world action RPG game UI screen, 16:9 widescreen, cel-shaded 3D anime aesthetic, bright airy fantasy world, clean modern dark translucent frosted-glass panels, thin white borders, rounded cards, teal and warm gold accents, luminous elemental icons, crisp Simplified Chinese sans-serif UI labels, polished commercial game interface design, full-screen UI layout with game world visible, original characters, high detail, no device mockup frame, no watermark. Boss battle HUD: large intimidating fantasy boss at center, long boss health bar at top with name and phase markers, warning rings, party status on right, skill cooldown icons bottom-right, dramatic lighting."
+    },
+    {
+      "id": "018",
+      "seed": 310666,
+      "prompt": "High-end anime open-world action RPG game UI screen, 16:9 widescreen, cel-shaded 3D anime aesthetic, bright airy fantasy world, clean modern dark translucent frosted-glass panels, thin white borders, rounded cards, teal and warm gold accents, luminous elemental icons, crisp Simplified Chinese sans-serif UI labels, polished commercial game interface design, full-screen UI layout with game world visible, original characters, high detail, no device mockup frame, no watermark. Victory settlement screen: bold '挑战成功' title, star rating, reward item cards, character experience bar, button '继续', bright celebratory particles over battlefield."
+    },
+    {
+      "id": "019",
+      "seed": 310703,
+      "prompt": "High-end anime open-world action RPG game UI screen, 16:9 widescreen, cel-shaded 3D anime aesthetic, bright airy fantasy world, clean modern dark translucent frosted-glass panels, thin white borders, rounded cards, teal and warm gold accents, luminous elemental icons, crisp Simplified Chinese sans-serif UI labels, polished commercial game interface design, full-screen UI layout with game world visible, original characters, high detail, no device mockup frame, no watermark. Co-op battle HUD: multiple party members fighting together, teammate avatars with health bars, voice/chat quick buttons, shared objective tracker, cross-play style clean minimalist interface."
+    },
+    {
+      "id": "020",
+      "seed": 310740,
+      "prompt": "High-end anime open-world action RPG game UI screen, 16:9 widescreen, cel-shaded 3D anime aesthetic, bright airy fantasy world, clean modern dark translucent frosted-glass panels, thin white borders, rounded cards, teal and warm gold accents, luminous elemental icons, crisp Simplified Chinese sans-serif UI labels, polished commercial game interface design, full-screen UI layout with game world visible, original characters, high detail, no device mockup frame, no watermark. Inventory screen: grid of item cards with rarity color borders and icons, category tabs '全部' '材料' '武器' '消耗品', right detail panel with item name, description, quantity and action button."
+    },
+    {
+      "id": "021",
+      "seed": 310777,
+      "prompt": "High-end anime open-world action RPG game UI screen, 16:9 widescreen, cel-shaded 3D anime aesthetic, bright airy fantasy world, clean modern dark translucent frosted-glass panels, thin white borders, rounded cards, teal and warm gold accents, luminous elemental icons, crisp Simplified Chinese sans-serif UI labels, polished commercial game interface design, full-screen UI layout with game world visible, original characters, high detail, no device mockup frame, no watermark. Crafting station UI: recipe list on left, glowing alchemy/crafting circle in center, material slots with counts, result preview card, button '合成', fantasy workshop atmosphere."
+    },
+    {
+      "id": "022",
+      "seed": 310814,
+      "prompt": "High-end anime open-world action RPG game UI screen, 16:9 widescreen, cel-shaded 3D anime aesthetic, bright airy fantasy world, clean modern dark translucent frosted-glass panels, thin white borders, rounded cards, teal and warm gold accents, luminous elemental icons, crisp Simplified Chinese sans-serif UI labels, polished commercial game interface design, full-screen UI layout with game world visible, original characters, high detail, no device mockup frame, no watermark. Gacha banner screen: featured anime character key art in center, celestial summoning circle, banner title and event tabs, buttons '祈愿一次' and '祈愿十次', currency counter top-right, gold and teal highlights."
+    },
+    {
+      "id": "023",
+      "seed": 310851,
+      "prompt": "High-end anime open-world action RPG game UI screen, 16:9 widescreen, cel-shaded 3D anime aesthetic, bright airy fantasy world, clean modern dark translucent frosted-glass panels, thin white borders, rounded cards, teal and warm gold accents, luminous elemental icons, crisp Simplified Chinese sans-serif UI labels, polished commercial game interface design, full-screen UI layout with game world visible, original characters, high detail, no device mockup frame, no watermark. Ten-pull gacha result screen: row of glowing character and weapon cards, rarity stars and light beams, one highlighted 5-star card, buttons '再抽一次' and '确认', celebratory dark starry backdrop."
+    },
+    {
+      "id": "024",
+      "seed": 310888,
+      "prompt": "High-end anime open-world action RPG game UI screen, 16:9 widescreen, cel-shaded 3D anime aesthetic, bright airy fantasy world, clean modern dark translucent frosted-glass panels, thin white borders, rounded cards, teal and warm gold accents, luminous elemental icons, crisp Simplified Chinese sans-serif UI labels, polished commercial game interface design, full-screen UI layout with game world visible, original characters, high detail, no device mockup frame, no watermark. In-game shop screen: left category tabs '礼包' '时装' '材料', grid of bundle cards with prices and discount tags, featured banner on top, currency display, purchase button."
+    },
+    {
+      "id": "025",
+      "seed": 310925,
+      "prompt": "High-end anime open-world action RPG game UI screen, 16:9 widescreen, cel-shaded 3D anime aesthetic, bright airy fantasy world, clean modern dark translucent frosted-glass panels, thin white borders, rounded cards, teal and warm gold accents, luminous elemental icons, crisp Simplified Chinese sans-serif UI labels, polished commercial game interface design, full-screen UI layout with game world visible, original characters, high detail, no device mockup frame, no watermark. Battle pass screen: two-column reward track with free and premium tiers, level progress bar, locked and unlocked reward cards, header '纪行', premium unlock button, sleek dark glass UI."
+    },
+    {
+      "id": "026",
+      "seed": 310962,
+      "prompt": "High-end anime open-world action RPG game UI screen, 16:9 widescreen, cel-shaded 3D anime aesthetic, bright airy fantasy world, clean modern dark translucent frosted-glass panels, thin white borders, rounded cards, teal and warm gold accents, luminous elemental icons, crisp Simplified Chinese sans-serif UI labels, polished commercial game interface design, full-screen UI layout with game world visible, original characters, high detail, no device mockup frame, no watermark. Events hub screen: large rotating event banners on top, list of limited-time event cards with countdown timers, tabs '进行中' '即将结束', button '前往参与', colorful anime key art."
+    },
+    {
+      "id": "027",
+      "seed": 310999,
+      "prompt": "High-end anime open-world action RPG game UI screen, 16:9 widescreen, cel-shaded 3D anime aesthetic, bright airy fantasy world, clean modern dark translucent frosted-glass panels, thin white borders, rounded cards, teal and warm gold accents, luminous elemental icons, crisp Simplified Chinese sans-serif UI labels, polished commercial game interface design, full-screen UI layout with game world visible, original characters, high detail, no device mockup frame, no watermark. Daily commissions screen: list of daily tasks with progress checkmarks, activity progress bar with reward chests, '每日委托' header, refresh timer, clean card layout."
+    },
+    {
+      "id": "028",
+      "seed": 311036,
+      "prompt": "High-end anime open-world action RPG game UI screen, 16:9 widescreen, cel-shaded 3D anime aesthetic, bright airy fantasy world, clean modern dark translucent frosted-glass panels, thin white borders, rounded cards, teal and warm gold accents, luminous elemental icons, crisp Simplified Chinese sans-serif UI labels, polished commercial game interface design, full-screen UI layout with game world visible, original characters, high detail, no device mockup frame, no watermark. Achievements screen: wall of glowing badge icons, progress bars, categories and claimed/unclaimed states, side detail panel, header '成就'."
+    },
+    {
+      "id": "029",
+      "seed": 311073,
+      "prompt": "High-end anime open-world action RPG game UI screen, 16:9 widescreen, cel-shaded 3D anime aesthetic, bright airy fantasy world, clean modern dark translucent frosted-glass panels, thin white borders, rounded cards, teal and warm gold accents, luminous elemental icons, crisp Simplified Chinese sans-serif UI labels, polished commercial game interface design, full-screen UI layout with game world visible, original characters, high detail, no device mockup frame, no watermark. Friends and co-op screen: friend list with anime avatars, online status dots, world level, buttons '邀请' and '申请联机', side panel with co-op settings, clean modern layout."
+    },
+    {
+      "id": "030",
+      "seed": 311110,
+      "prompt": "High-end anime open-world action RPG game UI screen, 16:9 widescreen, cel-shaded 3D anime aesthetic, bright airy fantasy world, clean modern dark translucent frosted-glass panels, thin white borders, rounded cards, teal and warm gold accents, luminous elemental icons, crisp Simplified Chinese sans-serif UI labels, polished commercial game interface design, full-screen UI layout with game world visible, original characters, high detail, no device mockup frame, no watermark. Settings and tutorial overlay: left settings categories '画面' '声音' '操作' '账号' with sliders and toggles, right side highlighted tutorial callout pointing to HUD area with short text '移动角色' and button '知道了'."
+    }
+  ]
+}

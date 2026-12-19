@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "name": "039-moss-smoke",
+  "workflow": "moss-t2i",
+  "items": [
+    {
+      "id": "001",
+      "prompt": "A red paper boat close to the shore of a quiet lake at sunrise, cinematic wide shot, warm soft light.",
+      "seed": 42
+    }
+  ]
+}
