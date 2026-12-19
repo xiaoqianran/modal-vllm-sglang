@@ -1,0 +1,108 @@
+{
+  "volume_name": "model-store",
+  "revision": "24af681c6be59f85cca8213a898de2e0b854ea04",
+  "gpu": "RTX-PRO-6000",
+  "cpu": 4,
+  "memory": 32768,
+  "port": 23765,
+  "timeout": 1800,
+  "startup_timeout": 900,
+  "scaledown_window": 30,
+  "max_containers": 1,
+  "max_inputs": 1,
+  "memory_snapshot": "off",
+  "service": "ace-music",
+  "app_name": "009-ace-music-v1-flash",
+  "operation": "t2a",
+  "kind": "audio",
+  "model": "ACE-Music/ACE-Music-V1-Flash",
+  "image": "debian_slim",
+  "python_version": "3.12",
+  "uv_packages": [
+    "uv==0.13.12"
+  ],
+  "build_commands": [
+    "apt-get update && apt-get install -y git ca-certificates curl ffmpeg libsndfile1 build-essential && rm -rf /var/lib/apt/lists/* && git clone --depth 1 --branch v0.3.2 https://github.com/ACE-Music/ACE-Music-V1-Flash.git /opt/ace && test \"$(git -C /opt/ace rev-parse HEAD)\" = 9ceb015365da1b90dbeaab9e64f8e75ca6db1e83",
+    "cd /opt/ace && uv sync --locked --no-dev --python 3.12 --extra pytorch --extra vllm",
+    "curl --fail --location --retry 2 https://github.com/ACE-Music/ACE-Music-V1-Flash/releases/download/v0.3.2/acemusic-linux-x86_64.tar.gz -o /tmp/ace.tar.gz && echo '7d6b237f8deed6f32804f02652492567bae4bafd5c1d1ea9d03cf8726e9080ce  /tmp/ace.tar.gz' | sha256sum -c - && tar -xzf /tmp/ace.tar.gz -C /usr/local/bin acemusic && rm /tmp/ace.tar.gz && acemusic --version"
+  ],
+  "env": {
+    "ACEMUSIC_PYTHON": "/opt/ace/.venv/bin/python",
+    "ACEMUSIC_AUTO_CONFIG": "0",
+    "VLLM_USE_FLASHINFER_SAMPLER": "0"
+  },
+  "command": [
+    "acemusic",
+    "serve",
+    "--models",
+    "{model_path}",
+    "--target",
+    "{model_path}/lm",
+    "--dit",
+    "{model_path}/dit",
+    "--decoder",
+    "{model_path}/decoder",
+    "--out",
+    "/tmp/ace-songs",
+    "--port",
+    "{port}",
+    "--backend",
+    "pytorch",
+    "--lm-backend",
+    "vllm",
+    "--bits",
+    "16",
+    "--draft-text",
+    "0",
+    "--draft-music",
+    "0",
+    "--gpu-memory-utilization",
+    "0.5",
+    "--kv-cache-memory-bytes",
+    "4294967296"
+  ],
+  "defaults": {
+    "duration": 30,
+    "lyrics": "",
+    "abc": false
+  },
+  "options": {
+    "duration": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 600
+    },
+    "lyrics": {
+      "type": "string"
+    },
+    "abc": {
+      "type": "boolean"
+    }
+  },
+  "client_module": "models.009-ace-music-v1-flash.model_impl.client",
+  "cache": {
+    "mode": "hf",
+    "allow_patterns": [
+      "config.json",
+      "lm/*",
+      "dit/*",
+      "decoder/*"
+    ],
+    "required_files": [
+      "config.json",
+      "lm/config.json",
+      "lm/model.safetensors",
+      "lm/loop/config.json",
+      "lm/loop/weights.safetensors",
+      "lm/tokenizer.json",
+      "dit/config.json",
+      "dit/weights.safetensors",
+      "dit/tokenizer/tokenizer.json",
+      "decoder/config.json",
+      "decoder/weights.safetensors"
+    ]
+  },
+  "cache_directory": "/data/models/009-ace-music-v1-flash",
+  "modal_class": "Audio",
+  "service_directory": "009-ace-music-v1-flash"
+}

@@ -237,7 +237,8 @@ def tick(directory, backend, downloads, pool, *, item=None, pinned_preparation=N
                 if record.get("dependency_wait_started_at"):
                     recorder.interval("wait", record["dependency_wait_started_at"], reason="dependency")
                 stem = state.output_stem(job)
-                suffixes = (".png", ".jpg", ".jpeg", ".webp") if kind == "image" else (".mp4",)
+                suffixes = {"image": (".png", ".jpg", ".jpeg", ".webp"),
+                            "video": (".mp4",), "audio": (".flac", ".wav")}[kind]
                 if any((state.media_directory(directory) / (stem + suffix)).exists() for suffix in suffixes):
                     advance(key, status="failed", error="Untracked local output; refusing GPU submission. Import frames explicitly instead.")
                     continue
@@ -252,6 +253,8 @@ def tick(directory, backend, downloads, pool, *, item=None, pinned_preparation=N
                 receipt = {"id": request["id"], "prefix": prefix, "intent_hash": signature,
                            "cache_fingerprint": fingerprint,
                            "execution_hash": execution_signature(signature, fingerprint)}
+                if kind == "audio":
+                    receipt["kind"] = kind
                 # Persist delivery intent before a generation can be accepted.
                 delivery_intent = None
                 if plan.get("delivery", {}).get("provider") in {"huggingface", "both"}:

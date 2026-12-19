@@ -58,9 +58,9 @@ def source_version(root=ROOT):
         spec = read_json(config)
         if spec.get("uv_requirements"):
             paths.add(root / "runtime/serving/locks" / spec["uv_requirements"])
-        validator = spec.get("validator_module")
-        if validator:
-            paths.update(dependency_files(root, [validator]))
+        for module in (spec.get("validator_module"), spec.get("client_module")):
+            if module:
+                paths.update(dependency_files(root, [module]))
     return digest_files(root, paths)
 
 
@@ -70,9 +70,8 @@ def model_source_version(spec, root=ROOT):
     if len(matches) != 1:
         raise ValueError("Expected one model.json for " + spec["service"])
     runtime = "runtime.serving.model_runtime" if (root / "runtime/serving/model_runtime.py").exists() else "runtime.serving.legacy_cache_preparer"
-    validator = spec.get("validator_module")
-    paths = dependency_files(root, [runtime, "runtime.serving.inference_gateway",
-                                     *([validator] if validator else [])])
+    modules = [module for module in (spec.get("validator_module"), spec.get("client_module")) if module]
+    paths = dependency_files(root, [runtime, "runtime.serving.inference_gateway", *modules])
     entry = root / "orchestration/provision_entry.py"
     if entry.is_file():
         paths.add(entry)

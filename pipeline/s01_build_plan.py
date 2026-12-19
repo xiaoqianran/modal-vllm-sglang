@@ -269,6 +269,11 @@ def build_plan(task_path, *, root=ROOT):
         configured = configured_delivery(root)
         if configured["provider"] != "local":
             plan["delivery"] = configured
+    if any(service["spec"]["kind"] == "audio" for service in services.values()):
+        if render is not None:
+            raise ValueError("Audio workflows do not support image/video render presets")
+        if plan.get("delivery", {}).get("provider", "local") != "local":
+            raise ValueError("Audio currently requires local delivery")
     from runtime.delivery import v3
     protocol = task.get("delivery_protocol", v3.PROTOCOL)
     if type(protocol) is not int or protocol != v3.PROTOCOL:
@@ -442,7 +447,7 @@ def _new_run(plan, *, root=ROOT, output="outputs"):
         directory.mkdir(parents=True, exist_ok=True)
         if any(directory.iterdir()) and not (
             all(p.name in {".runner", ".runner.lock"} or
-                (p.is_file() and p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".mp4"})
+                (p.is_file() and p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp", ".mp4", ".flac", ".wav"})
                 for p in directory.iterdir())):
             raise ValueError("Scene contains unrecognized files; refusing to initialize")
         for relative, entry in plan["imports"].items():

@@ -4,6 +4,7 @@ Remote classes are module-level and imported from source (serialized=False).
 The model spec is read inside the container from /opt/model.json.
 """
 from contextlib import contextmanager
+from importlib import import_module
 from concurrent.futures import Future
 import json
 import os
@@ -185,12 +186,15 @@ class ModelRuntime:
                 self.process = subprocess.Popen(argv)
             if spec.get("pika_prefetch_mib"):
                 prefetch_process = start_prefetch(spec, paths, self.engine_gpu_name)
-            health_options = {"interval": 0.5} if spec["service"] == "pika" else {}
-            wait_for_health(
-                self.process,
-                f"http://127.0.0.1:{spec.get('port', 8000)}/health",
-                timeout=startup - 60, **health_options,
-            )
+            if spec.get("client_module"):
+                import_module(spec["client_module"]).wait_ready(self.process, spec, timeout=startup - 60)
+            else:
+                health_options = {"interval": 0.5} if spec["service"] == "pika" else {}
+                wait_for_health(
+                    self.process,
+                    f"http://127.0.0.1:{spec.get('port', 8000)}/health",
+                    timeout=startup - 60, **health_options,
+                )
             if spec.get("memory_snapshot") == "gpu" and "snapshot_warmup" in spec:
                 from runtime.serving.snapshot_warmup import warm_image_engine
                 warm_image_engine(spec, timeout=max(1, startup - 60 - (time.perf_counter() - started)))
@@ -299,10 +303,11 @@ class ModelRuntime:
             self.process = None
             self.engine_initialization_seconds = 0.0
             self.monitor = None
-            from runtime.serving.inference_gateway import make_server, serve_gateway
-            self.gateway_server = make_server(spec, ensure_engine=self._ensure_engine)
-            self.gateway_thread = threading.Thread(target=serve_gateway, args=(self.gateway_server,), daemon=True)
-            self.gateway_thread.start()
+            if spec["kind"] != "audio":
+                from runtime.serving.inference_gateway import make_server, serve_gateway
+                self.gateway_server = make_server(spec, ensure_engine=self._ensure_engine)
+                self.gateway_thread = threading.Thread(target=serve_gateway, args=(self.gateway_server,), daemon=True)
+                self.gateway_thread.start()
             self.startup_seconds = time.perf_counter() - started
             print(json.dumps({"event": "runtime_ready", "service": spec["service"],
                               "engine_ready": False, "startup_seconds": self.startup_seconds,
@@ -508,11 +513,13 @@ class ModelRuntime:
             record = next(execute(
                 spec, [item], prefix, self.volume, self.cache_fingerprint,
                 recorder=telemetry, background_telemetry=True,
-                ensure_engine=self._ensure_engine if image_pipeline else self._ensure_video_admission,
+                ensure_engine=self._ensure_engine if spec["kind"] in {"image", "audio"} else self._ensure_video_admission,
                 result_writer=writer,
                 inference_lock=self.batch_lock,
                 timings=timings,
-                on_video_uncertain=None if image_pipeline else self._mark_video_uncertain,
+                on_video_uncertain=None if spec["kind"] != "video" else self._mark_video_uncertain,
+                **({"client_factory": import_module(spec["client_module"]).build_client}
+                   if spec.get("client_module") else {}),
             ))
             # Never keep the engine slot while the bounded writer commits.
             # The output identity is still held by generate_one.
@@ -662,7 +669,11 @@ class Qwen38Pi(ModelRuntime):
     pass
 
 
-_RUNTIME_CLASSES = {cls.__name__: cls for cls in (Model, Moss, Pika, H3, Qwen38Pi)}
+class Audio(ModelRuntime):
+    serve = None
+
+
+_RUNTIME_CLASSES = {cls.__name__: cls for cls in (Model, Moss, Pika, H3, Qwen38Pi, Audio)}
 
 
 def create_app(config_path):
@@ -695,14 +706,13 @@ def create_app(config_path):
     image = build_image(spec, offline=True).add_local_file(
         str(config_path), "/opt/model.json", copy=False
     )
-    if spec.get("validator_module"):
-        relative = Path(*spec["validator_module"].split(".")).with_suffix(".py")
-        validator_file = ROOT / relative
-        if not validator_file.is_file():
-            raise FileNotFoundError(f"Missing model validator: {validator_file}")
-        image = image.add_local_file(
-            str(validator_file), "/opt/" + relative.as_posix(), copy=False
-        )
+    for module in (spec.get("validator_module"), spec.get("client_module")):
+        if module:
+            relative = Path(*module.split(".")).with_suffix(".py")
+            source = ROOT / relative
+            if not source.is_file():
+                raise FileNotFoundError(f"Missing model implementation: {source}")
+            image = image.add_local_file(str(source), "/opt/" + relative.as_posix(), copy=False)
 
     gpu_snapshot = spec.get("memory_snapshot", "off") == "gpu"
     class_name = spec.get("modal_class", "Model")

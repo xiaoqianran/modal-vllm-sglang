@@ -87,8 +87,20 @@ def validate(spec):
     for key in ("service", "operation"):
         if not isinstance(spec[key], str) or not IDENTIFIER.fullmatch(spec[key]):
             raise ValueError(f"Invalid model {key}")
-    if spec["kind"] not in {"image", "video", "llm"}:
-        raise ValueError("kind must be image, video or llm")
+    if spec["kind"] not in {"image", "video", "audio", "llm"}:
+        raise ValueError("kind must be image, video, audio or llm")
+    client_module = spec.get("client_module")
+    if spec["kind"] == "audio":
+        if (not isinstance(client_module, str) or not directory
+                or client_module != f"models.{directory}.model_impl.client"
+                or spec["operation"] != "t2a"
+                or spec.get("memory_snapshot", "off") != "off"
+                or spec.get("max_inputs", 1) != 1
+                or spec.get("target_inputs", 1) != 1
+                or spec.get("enable_image_edits")):
+            raise ValueError("Audio requires its own client module and serial, non-snapshot t2a runtime")
+    elif client_module is not None:
+        raise ValueError("Custom client modules are currently supported for audio only")
     if spec["kind"] == "llm" and spec["operation"] != "chat":
         raise ValueError("LLM only supports chat")
     for key in ("model", "revision", "image"):

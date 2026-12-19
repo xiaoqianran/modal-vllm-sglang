@@ -281,7 +281,8 @@ def tick_shot(directory, item, backend, downloads, pool):
                     continue
                 kind = sdk.model_capabilities.CAPABILITIES[job["uses"]]["output"]
                 stem = state.output_stem(job)
-                suffixes = (".png", ".jpg", ".jpeg", ".webp") if kind == "image" else (".mp4",)
+                suffixes = {"image": (".png", ".jpg", ".jpeg", ".webp"),
+                            "video": (".mp4",), "audio": (".flac", ".wav")}[kind]
                 if any((state.media_directory(directory) / (stem + suffix)).exists() for suffix in suffixes):
                     raise FileExistsError("Untracked output; refusing GPU submission")
             identity = run_id(plan, item)

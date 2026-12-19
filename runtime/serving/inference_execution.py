@@ -184,7 +184,7 @@ def execute(spec, items, prefix, volume, cache_fingerprint="unverified", recorde
                 except BaseException:
                     # POST may have been accepted, including a failure to
                     # persist its returned job ID. Do not admit another job.
-                    if spec["kind"] == "video" and on_video_uncertain is not None:
+                    if kind in {"video", "audio"} and on_video_uncertain is not None:
                         on_video_uncertain()
                     raise
             if spec["kind"] == "video":
@@ -223,6 +223,8 @@ def execute(spec, items, prefix, volume, cache_fingerprint="unverified", recorde
                        "bytes": len(blob), "sha256": digest,
                        "execution_seconds": time.perf_counter() - started,
                        "intent_hash": signature, "execution_hash": execution_hash}
+                if kind == "audio":
+                    row["type"] = "audio"
                 if spec["kind"] == "video":
                     row["job_id"] = job
                 if telemetry.writer is not None:
@@ -250,6 +252,8 @@ def execute(spec, items, prefix, volume, cache_fingerprint="unverified", recorde
         record = {"id": item["id"], "file": target.name, "status": "collecting", "bytes": len(data),
                   "execution_seconds": time.perf_counter() - started,
                   "intent_hash": signature, "execution_hash": execution_hash, "sha256": digest}
+        if kind == "audio":
+            record["type"] = "audio"
         if spec["kind"] == "video":
             record["job_id"] = job
         if telemetry.writer is not None:

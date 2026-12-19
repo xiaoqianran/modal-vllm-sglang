@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "id": "ace-music-t2a",
+  "steps": [
+    {
+      "id": "audio",
+      "uses": "ace-music.t2a",
+      "inputs": {
+        "prompt": {
+          "ref": "input.prompt"
+        }
+      }
+    }
+  ],
+  "outputs": {
+    "audio": {
+      "ref": "audio.audio"
+    }
+  }
+}

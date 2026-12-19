@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "name": "038-ace-music-demo",
+  "workflow": "ace-music-t2a",
+  "delivery": {
+    "provider": "local"
+  },
+  "items": [
+    {
+      "id": "001",
+      "seed": 42,
+      "prompt": "Original cinematic instrumental, distant piano, soft strings, cosmic loneliness, restrained crescendo.",
+      "params": {
+        "duration": 30
+      }
+    }
+  ]
+}

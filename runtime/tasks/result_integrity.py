@@ -14,6 +14,7 @@ AUDIO_SUFFIXES = (".flac", ".wav")
 
 
 def validate_media_record(job, record, *, kind=None):
+    kind = kind or job.get("kind") or record.get("type")
     suffixes = AUDIO_SUFFIXES if kind == "audio" else MEDIA_SUFFIXES
     shot = validate_path_component(job["id"])
     if (record.get("id") != shot
