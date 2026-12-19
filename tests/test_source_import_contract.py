@@ -32,6 +32,10 @@ class SourceImportContractTests(unittest.TestCase):
         for name, cls in model_runtime._RUNTIME_CLASSES.items():
             self.assertEqual(cls.__name__, name)
             self.assertIs(getattr(importlib.import_module(cls.__module__), name), cls)
+            if name == "Audio":
+                self.assertNotIn("serve", dir(cls))
+                self.assertNotIn(name, snapshot_classes.RUNTIME_CLASSES)
+                continue
             snapshot = snapshot_classes.RUNTIME_CLASSES[name]
             self.assertEqual(snapshot.__name__, name)
             self.assertIs(getattr(importlib.import_module(snapshot.__module__), name), snapshot)

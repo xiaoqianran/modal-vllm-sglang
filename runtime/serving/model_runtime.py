@@ -436,12 +436,6 @@ class ModelRuntime:
             "resources": self.resources.snapshot(),
         }
 
-    serve = modal.web_server(
-        port=int(os.environ.get("MODEL_RUNTIME_WEB_PORT", "8001")),
-        startup_timeout=float(os.environ.get("MODEL_RUNTIME_WEB_TIMEOUT", "3600")),
-        requires_proxy_auth=True,
-    )(serve)
-
     @contextmanager
     def _claim_output(self, prefix, item_id):
         """Hold the local output identity until its durable publication finishes.
@@ -625,7 +619,17 @@ class ModelRuntime:
                     stop_process(process)
 
 
-class SnapshotModelRuntime(ModelRuntime):
+class WebModelRuntime(ModelRuntime):
+    """HTTP-capable runtime; SDK-only classes do not inherit a web method."""
+
+    serve = modal.web_server(
+        port=int(os.environ.get("MODEL_RUNTIME_WEB_PORT", "8001")),
+        startup_timeout=float(os.environ.get("MODEL_RUNTIME_WEB_TIMEOUT", "3600")),
+        requires_proxy_auth=True,
+    )(serve)
+
+
+class SnapshotModelRuntime(WebModelRuntime):
     """Snapshot-enabled variant; only this class declares a pre-snapshot hook."""
 
     @modal.enter(snap=True)
@@ -649,28 +653,28 @@ class SnapshotModelRuntime(ModelRuntime):
 
 
 # The non-snapshot and snapshot variants retain the same deployed class tags.
-class Model(ModelRuntime):
+class Model(WebModelRuntime):
     pass
 
 
-class Moss(ModelRuntime):
+class Moss(WebModelRuntime):
     pass
 
 
-class Pika(ModelRuntime):
+class Pika(WebModelRuntime):
     pass
 
 
-class H3(ModelRuntime):
+class H3(WebModelRuntime):
     pass
 
 
-class Qwen38Pi(ModelRuntime):
+class Qwen38Pi(WebModelRuntime):
     pass
 
 
 class Audio(ModelRuntime):
-    serve = None
+    pass
 
 
 _RUNTIME_CLASSES = {cls.__name__: cls for cls in (Model, Moss, Pika, H3, Qwen38Pi, Audio)}
@@ -723,13 +727,14 @@ def create_app(config_path):
     if class_name not in RUNTIME_CLASSES:
         raise ValueError(f"Unknown modal_class {class_name!r}; register a module-level runtime class")
     runtime_cls = RUNTIME_CLASSES[class_name]
-    original_serve = serve
-    runtime_cls.serve = modal.web_server(
-        port=proxy_port,
-        label=spec.get("endpoint_label", spec["service"] + "-serve"),
-        startup_timeout=startup,
-        requires_proxy_auth=True,
-    )(original_serve)
+    web_enabled = issubclass(runtime_cls, WebModelRuntime)
+    if web_enabled:
+        runtime_cls.serve = modal.web_server(
+            port=proxy_port,
+            label=spec.get("endpoint_label", spec["service"] + "-serve"),
+            startup_timeout=startup,
+            requires_proxy_auth=True,
+        )(serve)
     try:
         wrapped_cls = modal.concurrent(max_inputs=spec.get("max_inputs", 1),
                                        target_inputs=spec.get("target_inputs"))(runtime_cls)
@@ -753,6 +758,7 @@ def create_app(config_path):
     finally:
         # The registration captures Modal's web-server metadata. Restore the
         # source class so multiple model apps can be created in one process.
-        del runtime_cls.serve
+        if web_enabled:
+            del runtime_cls.serve
 
     return app, model_handle

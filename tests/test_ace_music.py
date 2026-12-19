@@ -36,6 +36,25 @@ def test_plan_and_model_registration():
     assert entry.app.name == "009-ace-music-v1-flash"
 
 
+def test_sdk_only_audio_has_no_inherited_or_registered_web_method():
+    from modal._partial_function import _find_partial_methods_for_user_cls, _PartialFunctionFlags
+    from runtime.serving.model_runtime import Audio, Model, create_app
+    from runtime.serving.snapshot_classes import Model as SnapshotModel
+    from unittest.mock import patch
+    import modal
+
+    flags = _PartialFunctionFlags.WEB_INTERFACE
+    for cls in (Model, SnapshotModel):
+        assert "serve" in _find_partial_methods_for_user_cls(cls, flags)
+    with patch.object(modal, "web_server", wraps=modal.web_server) as web_server:
+        _, handle = create_app(SPEC_PATH)
+        web_server.assert_not_called()
+    assert handle._get_user_cls() is Audio
+    assert not _find_partial_methods_for_user_cls(Audio, flags)
+    assert "generate_one" in _find_partial_methods_for_user_cls(
+        Audio, _PartialFunctionFlags.CALLABLE_INTERFACE)
+
+
 def test_one_submission_and_complete_flac(monkeypatch):
     client = ace.build_client({"port": 23765})
     job_id = "1" * 32
