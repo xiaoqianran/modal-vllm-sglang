@@ -23,7 +23,7 @@
   ],
   "build_commands": [
     "apt-get update && apt-get install -y git ca-certificates curl ffmpeg libsndfile1 build-essential && rm -rf /var/lib/apt/lists/* && git clone --depth 1 --branch v0.3.2 https://github.com/ACE-Music/ACE-Music-V1-Flash.git /opt/ace && test \"$(git -C /opt/ace rev-parse HEAD)\" = 9ceb015365da1b90dbeaab9e64f8e75ca6db1e83",
-    "cd /opt/ace && uv sync --locked --no-dev --python 3.12 --extra pytorch --extra vllm",
+    "cd /opt/ace && uv sync --locked --default-index https://pypi.org/simple --no-dev --python 3.12 --extra pytorch --extra vllm",
     "curl --fail --location --retry 2 https://github.com/ACE-Music/ACE-Music-V1-Flash/releases/download/v0.3.2/acemusic-linux-x86_64.tar.gz -o /tmp/ace.tar.gz && echo '7d6b237f8deed6f32804f02652492567bae4bafd5c1d1ea9d03cf8726e9080ce  /tmp/ace.tar.gz' | sha256sum -c - && tar -xzf /tmp/ace.tar.gz -C /usr/local/bin acemusic && rm /tmp/ace.tar.gz && acemusic --version"
   ],
   "env": {
