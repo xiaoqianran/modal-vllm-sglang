@@ -23,7 +23,7 @@ def test_plan_and_model_registration():
     assert discover()["ace-music.t2a"]["kind"] == "audio"
     assert spec["client_module"] == ace.__name__
     assert spec["gpu"] == "L40S"
-    assert spec["hf_secret_name"] == "huggingface-secret"
+    assert "hf_secret_name" not in spec
     plan = build_plan(ROOT / "tasks/038-ace-music-demo.json")
     assert plan["delivery"]["provider"] == "local"
     assert plan["jobs"][0]["params"]["duration"] == 30
@@ -58,7 +58,7 @@ def test_sdk_only_audio_has_no_inherited_or_registered_web_method():
 
 def test_audio_snapshot_and_cache_contract(tmp_path, monkeypatch):
     from modal._partial_function import _find_partial_methods_for_user_cls, _PartialFunctionFlags
-    from runtime.serving.model_runtime import create_app, ace_kernel_cache_env
+    from runtime.serving.model_runtime import create_app, client_kernel_cache_env
     from runtime.serving.snapshot_classes import Audio
     from runtime.serving import model_runtime
     from runtime.serving import process_lifecycle
@@ -74,12 +74,13 @@ def test_audio_snapshot_and_cache_contract(tmp_path, monkeypatch):
         Audio, _PartialFunctionFlags.ENTER_PRE_SNAPSHOT)
     identity = dict(deployment_version="v1", spec_hash="spec", gpu_name="L40S",
                     driver_version="driver", cpu_model="cpu", cpu_flags_hash="flags")
-    cache = ace_kernel_cache_env(spec, identity)
+    cache = client_kernel_cache_env(spec, identity)
     assert set(cache) == {"VLLM_CACHE_ROOT", "TRITON_CACHE_DIR",
                           "TORCHINDUCTOR_CACHE_DIR", "CUDA_CACHE_PATH"}
-    assert cache != ace_kernel_cache_env(spec, {**identity, "driver_version": "new"})
-    assert not ace_kernel_cache_env(spec, {**identity, "gpu_name": None})
-    assert not ace_kernel_cache_env({**spec, "service": "other"}, identity)
+    assert cache != client_kernel_cache_env(spec, {**identity, "driver_version": "new"})
+    assert not client_kernel_cache_env(spec, {**identity, "gpu_name": None})
+    assert not client_kernel_cache_env({**spec, "client_module": None}, identity)
+    assert client_kernel_cache_env({**spec, "service": "other"}, identity) == cache
     obj = Audio()
     obj.spec = spec
     obj.volume = Mock()
@@ -131,7 +132,7 @@ def test_one_submission_and_complete_flac(monkeypatch):
     client = ace.build_client({"port": 23765})
     job_id = "1" * 32
     reads = Mock(side_effect=[
-        json.dumps({"id": job_id, "status": "running"}).encode(),
+        json.dumps({"id": job_id, "status": "created"}).encode(),
         b'{"status":"complete"}', FLAC])
     monkeypatch.setattr(client, "_read", reads)
     monkeypatch.setattr(ace.time, "sleep", lambda _: None)
@@ -147,6 +148,26 @@ def test_one_submission_and_complete_flac(monkeypatch):
     with pytest.raises(TimeoutError):
         client.generate(payload, timeout=10)
     reads.assert_called_once()
+
+
+def test_invalid_audio_payload_fails_before_submit_checkpoint(tmp_path, monkeypatch):
+    spec = validate(read_json(SPEC_PATH))
+
+    class Client:
+        def validate_payload(self, payload):
+            raise ValueError("ACE Music request exceeds 64 KiB")
+
+        def generate(self, payload, *, timeout):
+            raise AssertionError("generate must not be called")
+
+    monkeypatch.setattr(inference_execution, "Path",
+                        lambda *p: tmp_path if p == ("/data",) else Path(*p))
+    volume = Mock()
+    item = {"id": "song", "prompt": "piano", "seed": 7}
+    with pytest.raises(ValueError, match="64 KiB"):
+        next(inference_execution.execute(
+            spec, [item], "demo", volume, client_factory=lambda _: Client()))
+    volume.commit.assert_not_called()
 
 
 def test_audio_execution_receipt_is_collectable(tmp_path, monkeypatch):

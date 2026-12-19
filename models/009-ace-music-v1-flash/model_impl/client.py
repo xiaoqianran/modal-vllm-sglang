@@ -21,6 +21,21 @@ def local_model_view(source):
     return view
 
 
+def prepare_model_paths(paths):
+    return {**paths, "model": local_model_view(paths["model"])}
+
+
+def kernel_cache_env(spec, namespace):
+    from runtime.config.model_cache import cache_directory
+    root = cache_directory(spec) + "/engine-cache/" + namespace
+    return {
+        "VLLM_CACHE_ROOT": root + "/vllm",
+        "TRITON_CACHE_DIR": root + "/triton",
+        "TORCHINDUCTOR_CACHE_DIR": root + "/inductor",
+        "CUDA_CACHE_PATH": root + "/cuda",
+    }
+
+
 class AceMusicClient:
     def __init__(self, port):
         self.url = f"http://127.0.0.1:{port}"
@@ -43,13 +58,20 @@ class AceMusicClient:
             raise ValueError("Invalid ACE Music response")
         return data
 
-    def generate(self, payload, *, timeout):
-        deadline = time.monotonic() + timeout
+    def _request_body(self, payload):
         data = {key: payload[key] for key in ("duration", "lyrics", "abc", "seed") if key in payload}
         data["caption"] = payload["prompt"]
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
         if len(body) > MAX_JSON:
             raise ValueError("ACE Music request exceeds 64 KiB")
+        return body
+
+    def validate_payload(self, payload):
+        return self._request_body(payload)
+
+    def generate(self, payload, *, timeout):
+        deadline = time.monotonic() + timeout
+        body = self._request_body(payload)
         # Submit once. An ambiguous POST must never be automatically repeated.
         job = self._json("/api/sessions", deadline=deadline, body=body)
         session = job.get("id")
@@ -63,7 +85,7 @@ class AceMusicClient:
                 if audio_format(audio)[0] != ".flac":
                     raise ValueError("ACE Music did not return FLAC")
                 return audio, ".flac"
-            if status not in {"queued", "running"}:
+            if status not in {"created", "queued", "running"}:
                 raise RuntimeError(f"ACE Music generation stopped: {status}")
             remaining = deadline - time.monotonic()
             if remaining <= 0:

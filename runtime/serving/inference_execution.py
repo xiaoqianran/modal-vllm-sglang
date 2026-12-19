@@ -74,6 +74,10 @@ def execute(spec, items, prefix, volume, cache_fingerprint="unverified", recorde
     client = client_factory(spec)
     if kind == "audio" and (not isinstance(client, GenerationClient) or not callable(client.generate)):
         raise TypeError("Audio plugin requires generate()")
+    preflight = getattr(client, "validate_payload", None)
+    if callable(preflight):
+        for _, payload, _ in prepared:
+            preflight(payload)
     if result_writer is not None and len(prepared) != 1:
         raise ValueError("Deferred publication requires one formal item")
     if inference_lock is not None and len(prepared) != 1:

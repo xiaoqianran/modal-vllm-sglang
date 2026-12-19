@@ -121,8 +121,8 @@ class ImageBatchTests(unittest.TestCase):
 
 
     def test_capture_calls_warmup_before_capture_identity(self):
-        from runtime.serving.model_runtime import SnapshotModelRuntime
-        instance = object.__new__(SnapshotModelRuntime)
+        from runtime.serving.model_runtime import SnapshotRuntime
+        instance = object.__new__(SnapshotRuntime)
         instance._load_spec = Mock(return_value=SPEC)
         with patch("runtime.serving.model_runtime.verify_cache", return_value=({}, "cache")), \
              patch("runtime.serving.model_runtime.command_argv", return_value=["engine"]), \
@@ -133,7 +133,7 @@ class ImageBatchTests(unittest.TestCase):
                 self.assertFalse(hasattr(instance, "snapshot_capture_id"))
             warm.side_effect = check
             # Modal wraps lifecycle hooks as partial functions; call the raw hook.
-            hook = SnapshotModelRuntime.__dict__["capture_engine"]
+            hook = SnapshotRuntime.__dict__["capture_engine"]
             hook._get_raw_f()(instance)
             warm.assert_called_once()
             self.assertEqual(len(instance.snapshot_capture_id), 32)

@@ -109,19 +109,17 @@ def pika_kernel_cache_env(spec, identity):
     }
 
 
-def ace_kernel_cache_env(spec, identity):
-    if spec.get("service") != "ace-music":
+def client_kernel_cache_env(spec, identity):
+    module_name = spec.get("client_module")
+    if not module_name:
         return {}
     namespace = kernel_cache_namespace(identity)
     if not namespace:
         return {}
-    root = cache_directory(spec) + "/engine-cache/" + namespace
-    return {
-        "VLLM_CACHE_ROOT": root + "/vllm",
-        "TRITON_CACHE_DIR": root + "/triton",
-        "TORCHINDUCTOR_CACHE_DIR": root + "/inductor",
-        "CUDA_CACHE_PATH": root + "/cuda",
-    }
+    factory = getattr(import_module(module_name), "kernel_cache_env", None)
+    if not callable(factory):
+        return {}
+    return factory(spec, namespace)
 
 
 def build_image(spec, *, offline):
@@ -171,9 +169,11 @@ class ModelRuntime:
         try:
             if paths is None:
                 paths, self.cache_fingerprint = verify_cache(spec, phase="engine_start")
-            if spec["service"] == "ace-music":
-                client_module = import_module(spec["client_module"])
-                paths = {**paths, "model": client_module.local_model_view(paths["model"])}
+            client_impl = import_module(spec["client_module"]) if spec.get("client_module") else None
+            if client_impl is not None:
+                prepare_paths = getattr(client_impl, "prepare_model_paths", None)
+                if callable(prepare_paths):
+                    paths = prepare_paths(paths)
             if spec.get("local_encoder_view"):
                 from runtime.config.model_cache import local_encoder_view
                 paths = {**paths, "model": local_encoder_view(paths)}
@@ -194,10 +194,11 @@ class ModelRuntime:
                 }), flush=True)
             else:
                 argv = command_argv(spec, paths)
-            if spec["service"] == "ace-music":
+            client_cache_hook = getattr(client_impl, "kernel_cache_env", None) if client_impl else None
+            if callable(client_cache_hook):
                 identity = snapshot_environment(spec)
                 self.engine_gpu_name = identity.get("gpu_name")
-                cache_env = ace_kernel_cache_env(spec, identity)
+                cache_env = client_kernel_cache_env(spec, identity)
             if cache_env:
                 try:
                     for directory in set(cache_env.values()):
@@ -223,7 +224,7 @@ class ModelRuntime:
                     f"http://127.0.0.1:{spec.get('port', 8000)}/health",
                     timeout=startup - 60, **health_options,
                 )
-            if spec["service"] == "ace-music" and cache_env:
+            if callable(client_cache_hook) and cache_env:
                 from runtime.serving.modal_setup import model_volume
                 from runtime.serving.llm_runtime import commit_engine_cache
                 commit_engine_cache(model_volume(), spec["service"])
