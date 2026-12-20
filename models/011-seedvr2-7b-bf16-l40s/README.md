@@ -1,0 +1,24 @@
+# Tela SeedVR2 7B Sharp BF16 - L40S
+
+Isolated Modal app for x2 video upscaling. Uses Tela v0.5.25, the Comfy-Org/SeedVR2 Sharp 7B FP16 checkpoint, Tela explicit BF16 mode, and the shared FP16 EMA VAE.
+
+- GPU: NVIDIA L40S (Ada, sm_89)
+- Model: seedvr2_7b_sharp_fp16.safetensors
+- VAE: seedvr2_ema_vae_fp16.safetensors
+- Output: x2; Tela standalone upscaler preserves source FPS and AAC audio.
+- Weight storage: existing model-store Modal Volume, under /comfyui/models/.
+- Results: outputs/seedvr2-7b-bf16-l40s/; includes .metrics.json with render time, peak VRAM and sampled GPU utilization.
+
+## Run
+
+~~~powershell
+.venv/Scripts/modal.exe run --profile zhangchenzer models/011-seedvr2-7b-bf16-l40s/app.py --input-path "D:/videos/input.mp4"
+~~~
+
+Optional output path:
+
+~~~powershell
+.venv/Scripts/modal.exe run --profile zhangchenzer models/011-seedvr2-7b-bf16-l40s/app.py --input-path "D:/videos/input.mp4" --output-path "D:/videos/input_x2.mp4"
+~~~
+
+First invocation downloads the 7B Sharp checkpoint (~16.5 GB) and shared VAE (~501 MB) to the model-store Volume. Subsequent runs reuse them. This integration is isolated and does not modify existing model defaults.
