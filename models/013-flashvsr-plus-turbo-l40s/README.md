@@ -15,6 +15,17 @@
 
     .venv/Scripts/modal.exe run --profile zhangchenzer models/013-flashvsr-plus-turbo-l40s/app.py --input-path "D:/videos/input.mp4"
 
-默认输出到 outputs/sr-l40s-comparison-20261220/。可通过 --output-path 指定其他位置。
+默认输出文件名为 flashvsr-plus-turbo-d{decode_every}-{decoder_parallel_mode}.mp4，位于 outputs/sr-l40s-comparison-20261220/。可通过 --output-path 指定其他位置。
 
 首次运行需要构建 CUDA/PyTorch/FlashAttention 环境并下载模型权重；后续复用镜像和共享 Volume。
+
+可复现实验参数（默认值保持生产安全策略）：
+
+- --decode-every 28|56|84：必须为 4 的倍数；较大值减少解码分段，但可能增加峰值显存。
+- --decoder-parallel-mode auto|serial|parallel：默认 auto；4K L40S 上 parallel 已实测 OOM，不建议启用。
+- --cache-offload-mode auto|never|always：默认 auto；仅基准对照时使用 never/always。
+
+例如：
+
+    .venv/Scripts/modal.exe run --profile zhangchenzer models/013-flashvsr-plus-turbo-l40s/app.py --input-path "D:/videos/input.mp4" --decode-every 56 --decoder-parallel-mode auto --cache-offload-mode auto
+\n

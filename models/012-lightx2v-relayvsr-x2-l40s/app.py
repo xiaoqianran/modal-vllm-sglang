@@ -81,7 +81,7 @@ def prepare_weights():
     single_use_containers=True,
     volumes={"/volume": VOLUME},
 )
-def upscale_video(input_key: str, output_key: str):
+def upscale_video(input_key: str, output_key: str, clip_len: int, queue_size: int, encoder_threads: int):
     source = Path("/volume") / input_key.lstrip("/")
     target = Path("/volume") / output_key.lstrip("/")
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -127,11 +127,15 @@ def upscale_video(input_key: str, output_key: str):
         "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
         "PYTORCH_ALLOC_CONF": "expandable_segments:True",
     })
+    config = json.loads((LX_ROOT / "configs/relayvsr/relayvsr_x2.json").read_text(encoding="utf-8"))
+    config.update({"clip_len": clip_len, "queue_size": queue_size, "encoder_threads": encoder_threads})
+    config_path = target.with_suffix(".relay-config.json")
+    config_path.write_text(json.dumps(config), encoding="utf-8")
     command = [
         "bash", "-lc",
         f"source {LX_ROOT}/scripts/base/base.sh && python -m lightx2v.infer "
         f"--model_cls relayvsr_x2 --task sr --model_path {MODEL_ROOT} "
-        f"--config_json {LX_ROOT}/configs/relayvsr/relayvsr_x2.json "
+        f"--config_json {config_path} "
         f"--video_path {source} --sr_ratio 2 --save_result_path {raw_output} --seed 42",
     ]
     started = time.perf_counter()
@@ -162,6 +166,9 @@ def upscale_video(input_key: str, output_key: str):
         "lightx2v_commit": LIGHTX2V_COMMIT,
         "gpu": gpu_info,
         "dtype": "BF16",
+        "clip_len": clip_len,
+        "queue_size": queue_size,
+        "encoder_threads": encoder_threads,
         "scale": "x2",
         "output_resolution": "3840x2160",
         "render_wall_seconds": round(render_seconds, 3),
@@ -178,7 +185,7 @@ def upscale_video(input_key: str, output_key: str):
 
 
 @app.local_entrypoint()
-def main(input_path: str, output_path: str = ""):
+def main(input_path: str, output_path: str = "", clip_len: int = 16, queue_size: int = 16, encoder_threads: int = 16):
     source = Path(input_path).expanduser().resolve()
     if not source.is_file():
         raise FileNotFoundError(source)
@@ -193,14 +200,14 @@ def main(input_path: str, output_path: str = ""):
     assets = prepare_weights.remote()
     prepare_wall = time.perf_counter() - prepare_started
     call_started = time.perf_counter()
-    result = upscale_video.remote(input_key, output_key)
+    result = upscale_video.remote(input_key, output_key, clip_len, queue_size, encoder_threads)
     result["gpu_call_wall_seconds"] = round(time.perf_counter() - call_started, 3)
     result["asset_prepare_wall_seconds"] = round(prepare_wall, 3)
     result["assets"] = assets
     result["run_id"] = run_id
 
     destination = Path(output_path).expanduser() if output_path else (
-        Path(__file__).resolve().parents[2] / "outputs" / "sr-l40s-comparison-20261220" / "relayvsr-x2-4k.mp4"
+        Path(__file__).resolve().parents[2] / "outputs" / "sr-l40s-comparison-20261220" / f"relayvsr-x2-c{clip_len}-q{queue_size}.mp4"
     )
     destination.parent.mkdir(parents=True, exist_ok=True)
     with destination.open("wb") as stream:

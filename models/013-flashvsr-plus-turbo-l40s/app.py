@@ -94,7 +94,7 @@ def prepare_weights():
     single_use_containers=True,
     volumes={"/volume": VOLUME},
 )
-def upscale_video(input_key: str, output_key: str):
+def upscale_video(input_key: str, output_key: str, decode_every: int, decoder_parallel_mode: str, cache_offload_mode: str):
     source = Path("/volume") / input_key.lstrip("/")
     target = Path("/volume") / output_key.lstrip("/")
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -144,7 +144,9 @@ def upscale_video(input_key: str, output_key: str):
         "--output", str(raw_output),
         "--height", "2176",
         "--width", "3840",
-        "--decode-every", "28",
+        "--decode-every", str(decode_every),
+        "--tiny-decoder-mode", decoder_parallel_mode,
+        "--cache-offload-mode", cache_offload_mode,
         "--temporal-compression", "4",
         "--attn-kernel", "triton_block_sparse",
     ]
@@ -178,6 +180,9 @@ def upscale_video(input_key: str, output_key: str):
         "flashvsr_commit": FLASHVSR_COMMIT,
         "gpu": gpu_info,
         "dtype": "BF16",
+        "decode_every": decode_every,
+        "tiny_decoder_parallel_mode": decoder_parallel_mode,
+        "stream_cache_offload_mode": cache_offload_mode,
         "target_before_crop": "3840x2176",
         "output_resolution": "3840x2160",
         "render_wall_seconds": round(render_seconds, 3),
@@ -194,7 +199,7 @@ def upscale_video(input_key: str, output_key: str):
 
 
 @app.local_entrypoint()
-def main(input_path: str, output_path: str = ""):
+def main(input_path: str, output_path: str = "", decode_every: int = 28, decoder_parallel_mode: str = "auto", cache_offload_mode: str = "auto"):
     source = Path(input_path).expanduser().resolve()
     if not source.is_file():
         raise FileNotFoundError(source)
@@ -209,14 +214,14 @@ def main(input_path: str, output_path: str = ""):
     assets = prepare_weights.remote()
     prepare_wall = time.perf_counter() - prepare_started
     call_started = time.perf_counter()
-    result = upscale_video.remote(input_key, output_key)
+    result = upscale_video.remote(input_key, output_key, decode_every, decoder_parallel_mode, cache_offload_mode)
     result["gpu_call_wall_seconds"] = round(time.perf_counter() - call_started, 3)
     result["asset_prepare_wall_seconds"] = round(prepare_wall, 3)
     result["assets"] = assets
     result["run_id"] = run_id
 
     destination = Path(output_path).expanduser() if output_path else (
-        Path(__file__).resolve().parents[2] / "outputs" / "sr-l40s-comparison-20261220" / "flashvsr-plus-turbo-4k.mp4"
+        Path(__file__).resolve().parents[2] / "outputs" / "sr-l40s-comparison-20261220" / f"flashvsr-plus-turbo-d{decode_every}-{decoder_parallel_mode}.mp4"
     )
     destination.parent.mkdir(parents=True, exist_ok=True)
     with destination.open("wb") as stream:

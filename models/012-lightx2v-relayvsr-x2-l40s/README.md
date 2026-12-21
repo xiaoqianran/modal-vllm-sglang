@@ -13,6 +13,17 @@
 
     .venv/Scripts/modal.exe run --profile zhangchenzer models/012-lightx2v-relayvsr-x2-l40s/app.py --input-path "D:/videos/input.mp4"
 
-默认输出到 outputs/sr-l40s-comparison-20261220/。可通过 --output-path 指定其他位置。
+默认输出文件名为 relayvsr-x2-c{clip_len}-q{queue_size}.mp4，位于 outputs/sr-l40s-comparison-20261220/。可通过 --output-path 指定其他位置。
 
 首次运行构建 LightX2V CUDA 镜像；模型权重写入共享 Volume，后续复用。
+
+可复现实验参数：
+
+- --clip-len：默认 16；本次 24/32 未获得速度收益。
+- --queue-size：默认 16；仅控制异步视频编码队列，不直接增加 GPU 批次。
+- --encoder-threads：默认 16。
+
+例如：
+
+    .venv/Scripts/modal.exe run --profile zhangchenzer models/012-lightx2v-relayvsr-x2-l40s/app.py --input-path "D:/videos/input.mp4" --clip-len 16 --queue-size 16 --encoder-threads 16
+\n
