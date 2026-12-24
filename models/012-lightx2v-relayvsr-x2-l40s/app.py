@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -186,6 +187,12 @@ def upscale_video(input_key: str, output_key: str, clip_len: int, queue_size: in
 
 @app.local_entrypoint()
 def main(input_path: str, output_path: str = "", clip_len: int = 16, queue_size: int = 16, encoder_threads: int = 16):
+    # Support modal run <absolute app.py> from outside the repository, too.
+    root = str(Path(__file__).resolve().parents[2])
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from runtime.utils.sr_outputs import collect_sr_outputs
+
     source = Path(input_path).expanduser().resolve()
     if not source.is_file():
         raise FileNotFoundError(source)
@@ -209,16 +216,7 @@ def main(input_path: str, output_path: str = "", clip_len: int = 16, queue_size:
     destination = Path(output_path).expanduser() if output_path else (
         Path(__file__).resolve().parents[2] / "outputs" / "sr-l40s-comparison-20261220" / f"relayvsr-x2-c{clip_len}-q{queue_size}.mp4"
     )
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with destination.open("wb") as stream:
-        for chunk in volume.read_file(output_key):
-            stream.write(chunk)
-    log_path = destination.with_suffix(".lightx2v.log")
-    with log_path.open("wb") as stream:
-        for chunk in volume.read_file(result["log_key"]):
-            stream.write(chunk)
-    metrics_path = destination.with_suffix(".metrics.json")
-    metrics_path.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    metrics_path = collect_sr_outputs(volume, output_key, destination, result, ".lightx2v.log")
     print(json.dumps(result, indent=2, ensure_ascii=False))
     print(f"Output: {destination}")
     print(f"Metrics: {metrics_path}")
