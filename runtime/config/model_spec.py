@@ -48,6 +48,12 @@ def validate(spec):
             or not re.fullmatch(r"[0-9]{3}-[a-z0-9-]+", directory)):
         raise ValueError("Invalid service_directory")
     spec.setdefault("options", {})
+    if spec.get("readiness_path", "/health") not in {"/health", "/readyz"}:
+        raise ValueError("Unsupported engine readiness path")
+    if spec.get("image_protocol") == "bound_image" and (
+            spec["kind"] != "image" or set(operations(spec)) != {"t2i"}
+            or spec.get("enable_image_edits") or spec.get("image_output_directory")):
+        raise ValueError("A bound image checkpoint supports only inline text-to-image results")
     if "metrics_interval" in spec:
         raise ValueError("Use telemetry_interval for telemetry sampling")
     from runtime.config.storage import VOLUME_NAME

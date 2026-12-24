@@ -90,6 +90,22 @@ def prepare_request(payload, spec):
     return stage_frames(canonical)
 
 
+def bound_image_payload(payload, spec):
+    """The engine loads one pinned checkpoint; HF IDs must not select models on the wire."""
+    allowed = {"model", "prompt", "seed", "size", "n", "output_format", "response_format"}
+    if payload.keys() - allowed or payload.get("model", spec["model"]) != spec["model"]:
+        raise ValueError("Unsupported fields or model for this image checkpoint")
+    canonical = parameters(spec, {"size": payload["size"]} if "size" in payload else {})
+    canonical.pop("model")
+    if any(k in payload and (type(payload[k]) is not type(v) or payload[k] != v) for k, v in canonical.items()):
+        raise ValueError("Fixed image parameter cannot be overridden")
+    if not isinstance(payload.get("prompt"), str) or not payload["prompt"].strip():
+        raise ValueError("Nonempty prompt required")
+    if type(payload.get("seed")) is not int or not 0 <= payload["seed"] < 2**32:
+        raise ValueError("uint32 seed required")
+    return {**canonical, "prompt": payload["prompt"], "seed": payload["seed"]}
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -145,6 +161,8 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("Request must be a JSON object")
                     if SPEC.get("frame_transport") == "keyframes":
                         payload = prepare_request(payload, SPEC)
+                    if SPEC.get("image_protocol") == "bound_image":
+                        payload = bound_image_payload(payload, SPEC)
                     if SPEC.get("image_protocol") == "omni_chat":
                         from runtime.serving.inference_api import omni_chat_payload
                         payload = omni_chat_payload(payload)
@@ -274,7 +292,7 @@ def main():
     # In eager snapshot mode, expose the gateway only after engine readiness.
     while True:
         try:
-            with urllib.request.urlopen(upstream + "/health", timeout=2) as r:
+            with urllib.request.urlopen(upstream + spec.get("readiness_path", "/health"), timeout=2) as r:
                 if r.status == 200:
                     break
         except (urllib.error.URLError, TimeoutError):

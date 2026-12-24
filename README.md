@@ -1,5 +1,7 @@
 # modal-vllm-sglang 图片 / 视频模型服务
 
+[010 Tela H3：统一文生图与独立实验入口](models/010-minimax-h3-tela/README.md)
+
 ### 按执行顺序读代码
 
 | 阶段 | 位置 | 运行位置与职责 |

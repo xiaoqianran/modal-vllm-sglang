@@ -222,7 +222,7 @@ class ModelRuntime:
                 health_options = {"interval": 0.5} if spec["service"] == "pika" else {}
                 wait_for_health(
                     self.process,
-                    f"http://127.0.0.1:{spec.get('port', 8000)}/health",
+                    f"http://127.0.0.1:{spec.get('port', 8000)}{spec.get('readiness_path', '/health')}",
                     timeout=startup - 60, **health_options,
                 )
             if callable(client_cache_hook) and cache_env:
@@ -366,7 +366,7 @@ class ModelRuntime:
             else:
                 wait_for_health(
                     self.process,
-                    f"http://127.0.0.1:{spec.get('port', 8000)}/health",
+                    f"http://127.0.0.1:{spec.get('port', 8000)}{spec.get('readiness_path', '/health')}",
                     timeout=startup - 60,
                 )
                 self.gateway = subprocess.Popen([

@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "name": "041-minimax-tela-smoke",
+  "workflow": "minimax-tela-t2i",
+  "render": {"aspect_ratio":"16:9","resolution":"2k"},
+  "items": [{"id":"001","prompt":"A paper boat on a quiet lake at sunrise.","seed":42}]
+}
