@@ -1,10 +1,10 @@
-# RelayVSR Task (SDK-only)
+# Native video super-resolution Tasks (SDK-only)
 
-The existing standalone app and its CLI stay unchanged. The managed service
-`relayvsr.v2v` uses the existing Task scheduler, input CAS, generate_one
-submission ledger, result receipt, and Local/HF delivery. It has a separate
-Modal app name and pins HF revision and LightX2V commit. The legacy
-`/sr-models/relayvsr-x2` cache is not automatically a verified shared-cache
+The existing standalone apps and their CLIs stay unchanged. The managed services
+`relayvsr.v2v`, `seedvr2.v2v`, and `flashvsr.v2v` use the existing Task scheduler, input CAS, generate_one
+submission ledger, result receipt, and Local/HF delivery. Each has a separate Modal app name and pins exact weight revisions plus the
+engine commit or Tela archive checksum. Legacy standalone caches under
+`/sr-models` and `/comfyui/models` are not automatically a verified shared-cache
 manifest.
 
 Example Task (save as tasks/098-relayvsr.json; input path relative to repository):
@@ -25,20 +25,26 @@ video input in a multi-step workflow. No prompt or seed is accepted for
 standalone v2v (the backend keeps its existing fixed seed 42). No Studio UI
 or HTTP route is advertised.
 
+Use `seedvr2-v2v` for Tela SeedVR2 7B Sharp BF16 x2;
+use `flashvsr-v2v` for FlashVSR+ Turbo, restricted to exactly 1920x1080 input
+(the existing CLI renders 3840x2176 and crops to 3840x2160).
+
 Input: MP4 only, <=512 MiB; verified SHA-256 on frozen import, upload and
 worker receipt. FFprobe checks dimensions <=1920x1080 and positive FPS and
 duration before inference. No arbitrary file types, no invented resizing.
 Output: exactly twice input dimensions, FPS within 0.01, duration within
-max(0.1 s, two frames); existing FFmpeg stream-copy audio mapping uses only
-the source audio if present. No promise of full decoder validation or
-all input sizes supported by native engine.
+max(0.1 s, two frames), and the original number of audio tracks. RelayVSR
+and FlashVSR+ stream-copy existing source audio; SeedVR2 relies on Tela
+for audio preservation, and all current end-to-end fixtures are silent.
+Track-count validation prevents silent track loss; it does not certify audio
+content, sync, AAC codec fidelity, full decoding, or all native input sizes.
 
 Both video input and output are consumed as files, not base64 or in-memory
 video blobs. Native CLI completion creates no fake HTTP job ID. If submission
 is uncertain, no resubmission is attempted. Completed, content-verified
 results can be delivered again without running the GPU.
 
-The offline tests exercise actual FFmpeg, planner, SDK ledger, adapter and
-result delivery with a silent MP4 fixture; the learned SR subprocess alone
-is substituted. GPU image build, real LightX2V CUDA execution, deployed
-Modal and HF publication have not been tested.
+The offline tests exercise actual FFmpeg, planner, SDK ledger, adapters and
+result delivery with silent MP4 fixtures; the learned SR subprocess alone
+is substituted. GPU image build, real Tela/LightX2V/FlashVSR CUDA execution,
+deployed Modal and HF publication have not been tested.

@@ -1,0 +1,69 @@
+{
+  "service": "seedvr2",
+  "service_directory": "011-seedvr2-7b-bf16-l40s",
+  "app_name": "011-seedvr2-task",
+  "modal_class": "VideoTransform",
+  "kind": "video",
+  "operation": "v2v",
+  "operations": {
+    "v2v": {
+      "inputs": {
+        "video": "video"
+      }
+    }
+  },
+  "client_module": "models.011-seedvr2-7b-bf16-l40s.model_impl.client",
+  "model": "Comfy-Org/SeedVR2",
+  "revision": "a31b4bb015e3c4c5e0f518cfbe071c808e3929ce",
+  "model_storage": "shared",
+  "cache": {
+    "allow_patterns": [
+      "diffusion_models/seedvr2_7b_sharp_fp16.safetensors",
+      "vae/seedvr2_ema_vae_fp16.safetensors"
+    ],
+    "required_files": [
+      "diffusion_models/seedvr2_7b_sharp_fp16.safetensors",
+      "vae/seedvr2_ema_vae_fp16.safetensors"
+    ]
+  },
+  "gpu": "L40S",
+  "cpu": 8,
+  "memory": 65536,
+  "timeout": 1200,
+  "startup_timeout": 600,
+  "scaledown_window": 10,
+  "max_containers": 1,
+  "max_inputs": 1,
+  "memory_snapshot": "off",
+  "image": "python:3.12-slim-trixie",
+  "apt_packages": [
+    "curl",
+    "ca-certificates",
+    "ffmpeg",
+    "libstdc++6",
+    "libgcc-s1",
+    "libgomp1",
+    "libnuma1",
+    "libatomic1",
+    "libcurl4t64",
+    "libssl3t64",
+    "zlib1g",
+    "libzstd1"
+  ],
+  "build_commands": [
+    "set -eu; mkdir -p /opt/tela; curl -fL --retry 5 -o /tmp/tela.tar.gz https://github.com/sfumato-ai/tela/releases/download/v0.5.25/tela-linux-x86_64-cu134.tar.gz; echo '62d5e86b78e9e5e2c40c1a6c0acdfcefac2e2d70e2834cec06b63f621abf3a59  /tmp/tela.tar.gz' | sha256sum -c -; tar -xzf /tmp/tela.tar.gz -C /opt/tela; bin=$(find /opt/tela -type f -name tela -print -quit); test -n \"$bin\"; chmod +x \"$bin\"; ln -s \"$bin\" /usr/local/bin/tela; rm /tmp/tela.tar.gz"
+  ],
+  "env": {
+    "PATH": "/opt/tela/bin:/usr/local/nvidia/bin:/usr/local/cuda/bin:/usr/local/bin:/usr/bin:/bin",
+    "LD_LIBRARY_PATH": "/opt/tela/lib:/opt/tela/lib64:/usr/local/cuda/lib64:/usr/local/nvidia/lib64",
+    "TELA_OFFLINE": "1"
+  },
+  "command": [
+    "tela",
+    "render",
+    "--upscaler",
+    "{model_path}/diffusion_models/seedvr2_7b_sharp_fp16.safetensors:x2:quant=bf16:vae={model_path}/vae/seedvr2_ema_vae_fp16.safetensors"
+  ],
+  "defaults": {},
+  "options": {}
+}

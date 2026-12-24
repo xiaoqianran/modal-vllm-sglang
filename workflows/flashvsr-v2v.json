@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "id": "flashvsr-v2v",
+  "steps": [
+    {
+      "id": "video",
+      "uses": "flashvsr.v2v",
+      "inputs": {
+        "video": {
+          "ref": "input.video"
+        }
+      }
+    }
+  ],
+  "outputs": {
+    "video": {
+      "ref": "video.video"
+    }
+  }
+}

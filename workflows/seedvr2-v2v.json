@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "id": "seedvr2-v2v",
+  "steps": [
+    {
+      "id": "video",
+      "uses": "seedvr2.v2v",
+      "inputs": {
+        "video": {
+          "ref": "input.video"
+        }
+      }
+    }
+  ],
+  "outputs": {
+    "video": {
+      "ref": "video.video"
+    }
+  }
+}

@@ -363,5 +363,5 @@ HF 图片从 Modal `model-store` 的 `/inference` 子目录经 CPU 归档直接�
 
 第一次尝试的 021 批次绑定旧版推理部署、未执行成功；保留作审计。022 是在新部署已验证后创建的独立任务，避免重放旧云端调用。
 
-- [RelayVSR video-to-video Task](models/012-lightx2v-relayvsr-x2-l40s/TASK.md): typed MP4 input, verified local/HF delivery contract, SDK-only.
+- [RelayVSR / SeedVR2 / FlashVSR+ video-to-video Tasks](models/012-lightx2v-relayvsr-x2-l40s/TASK.md): typed MP4 input, verified local/HF delivery contract, SDK-only.
 - [DiffSynth-Studio adapter design](docs/diffsynth-adapter.md): per-model integration contract (not a deployed service).

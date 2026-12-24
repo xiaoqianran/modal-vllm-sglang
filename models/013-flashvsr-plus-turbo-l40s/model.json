@@ -1,0 +1,126 @@
+{
+  "service": "flashvsr",
+  "service_directory": "013-flashvsr-plus-turbo-l40s",
+  "app_name": "013-flashvsr-task",
+  "modal_class": "VideoTransform",
+  "kind": "video",
+  "operation": "v2v",
+  "operations": {
+    "v2v": {
+      "inputs": {
+        "video": "video"
+      }
+    }
+  },
+  "client_module": "models.013-flashvsr-plus-turbo-l40s.model_impl.client",
+  "model": "ruchangyao/FlashVSR_plus",
+  "revision": "1168fe35adad72cd7d4d51a0289591d6b0186f3e",
+  "model_storage": "shared",
+  "cache": {
+    "allow_patterns": [
+      "turbo/dit.safetensors",
+      "turbo/lq_proj_in.safetensors",
+      "TCDecoder.ckpt"
+    ],
+    "required_files": [
+      "turbo/dit.safetensors",
+      "turbo/lq_proj_in.safetensors",
+      "TCDecoder.ckpt"
+    ]
+  },
+  "gpu": "L40S",
+  "cpu": 12,
+  "memory": 65536,
+  "timeout": 3600,
+  "startup_timeout": 900,
+  "scaledown_window": 10,
+  "max_containers": 1,
+  "max_inputs": 1,
+  "memory_snapshot": "off",
+  "image": "nvidia/cuda:12.8.1-cudnn-devel-ubuntu24.04",
+  "apt_packages": [
+    "python3",
+    "python3-dev",
+    "python3-pip",
+    "python3-venv",
+    "git",
+    "ffmpeg",
+    "build-essential",
+    "ninja-build",
+    "libgl1",
+    "libglib2.0-0",
+    "libsm6",
+    "libxext6",
+    "libxrender1",
+    "libgomp1",
+    "libnuma1",
+    "ca-certificates"
+  ],
+  "build_commands": [
+    "python3 -m venv /opt/venv",
+    "ln -sf /opt/venv/bin/python /usr/local/bin/python",
+    "/opt/venv/bin/python -m pip install --upgrade pip setuptools wheel",
+    "/opt/venv/bin/python -m pip install torch==2.7.1+cu128 torchvision==0.22.1+cu128 --index-url https://download.pytorch.org/whl/cu128",
+    "/opt/venv/bin/python -m pip install 'einops>=0.8' 'imageio>=2.37' 'imageio-ffmpeg>=0.6' 'numpy>=2.0' 'opencv-python-headless>=4.10' 'Pillow>=10.0' 'safetensors>=0.5' 'tqdm>=4.66' 'huggingface_hub>=0.28'",
+    "git clone --depth 1 https://github.com/OpenImagingLab/FlashVSR_Plus.git /opt/FlashVSR_Plus",
+    "cd /opt/FlashVSR_Plus && git fetch --depth 1 origin b515ffc6dba57fdc9ad84c66cadd87d05f27590a && git checkout b515ffc6dba57fdc9ad84c66cadd87d05f27590a",
+    "cd /opt/FlashVSR_Plus && /opt/venv/bin/python -m pip install -e . --no-deps",
+    "CUDA_HOME=/usr/local/cuda MAX_JOBS=4 TORCH_CUDA_ARCH_LIST=8.9 /opt/venv/bin/python -m pip install flash-attn==2.7.4.post1 --no-build-isolation",
+    "/opt/venv/bin/python -m pip install -e /opt/FlashVSR_Plus/operators/flashvsr_attn --no-build-isolation --no-deps",
+    "cd /opt/FlashVSR_Plus && /opt/venv/bin/python -c 'import torch, flash_attn, flashvsr_attn; from inference.run_stream import main'"
+  ],
+  "env": {
+    "PATH": "/opt/venv/bin:/usr/local/cuda/bin:/usr/local/nvidia/bin:/usr/local/bin:/usr/bin:/bin",
+    "VIRTUAL_ENV": "/opt/venv",
+    "MAX_JOBS": "4",
+    "TORCH_CUDA_ARCH_LIST": "8.9",
+    "PYTHONPATH": "/opt/FlashVSR_Plus",
+    "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"
+  },
+  "command": [
+    "/opt/venv/bin/python",
+    "-m",
+    "inference.run_stream",
+    "--mode",
+    "turbo",
+    "--height",
+    "2176",
+    "--width",
+    "3840",
+    "--temporal-compression",
+    "4",
+    "--attn-kernel",
+    "triton_block_sparse"
+  ],
+  "defaults": {
+    "decode_every": 28,
+    "decoder_parallel_mode": "auto",
+    "cache_offload_mode": "auto"
+  },
+  "options": {
+    "decode_every": {
+      "type": "integer",
+      "enum": [
+        28,
+        56,
+        84
+      ]
+    },
+    "decoder_parallel_mode": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "serial",
+        "parallel"
+      ]
+    },
+    "cache_offload_mode": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "never",
+        "always"
+      ]
+    }
+  }
+}
