@@ -32,6 +32,14 @@ class SourceImportContractTests(unittest.TestCase):
         for name, cls in model_runtime._RUNTIME_CLASSES.items():
             self.assertEqual(cls.__name__, name)
             self.assertIs(getattr(importlib.import_module(cls.__module__), name), cls)
+            if name == "VideoTransform":
+                self.assertNotIn(name, snapshot_classes.RUNTIME_CLASSES)
+                self.assertNotIn("serve", dir(cls))
+                from runtime.config.model_spec import validate
+                spec = read_json(ROOT / "models/012-lightx2v-relayvsr-x2-l40s/model.json")
+                with self.assertRaises(ValueError):
+                    validate({**spec, "memory_snapshot": "gpu"})
+                continue
             snapshot = snapshot_classes.RUNTIME_CLASSES[name]
             self.assertEqual(snapshot.__name__, name)
             self.assertIs(getattr(importlib.import_module(snapshot.__module__), name), snapshot)

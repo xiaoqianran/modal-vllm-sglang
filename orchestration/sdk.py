@@ -14,7 +14,7 @@ from runtime.tasks.task_identity import intent_digest
 from runtime.tasks.task_spec import prepare, result_prefix, execution_signature
 from runtime.tasks.job_client import remote_cache_fingerprint, remote_record, check_record, recovery_path
 from runtime.tasks.result_integrity import verify_remote_media
-from runtime.tasks.artifacts import artifact_record, image_reference, IMAGE_FIELDS, image_limit
+from runtime.tasks.artifacts import artifact_record, image_reference, MEDIA_FIELDS, media_limit, input_reference, media_kind
 from runtime.utils.files import read_json
 from runtime.telemetry.recorder import local_recorder
 from runtime.telemetry.schema import utc_now
@@ -70,7 +70,7 @@ class EditOriginalMissing(FileNotFoundError):
 
 
 def resolve_edit_binding(directory, binding, backend, *, managed=False):
-    ref = image_reference({k: binding[k] for k in ("path", "sha256", "size")}, max_bytes=image_limit("image"))
+    ref = image_reference({k: binding[k] for k in ("path", "sha256", "size")}, max_bytes=media_limit("image"))
     try:
         return backend.prepare_edit_original(ref)
     except EditOriginalMissing:
@@ -125,7 +125,7 @@ class Backend:
             return result["artifact"]
 
     def submit(self, spec, item, prefix, fingerprint, *, deployment_version=None):
-        for field in tuple(name + "_artifact" for name in IMAGE_FIELDS):
+        for field in tuple(name + "_artifact" for name in MEDIA_FIELDS):
             ref = item.get(field)
             if ref and ref["path"].startswith(MANAGED_PREFIX) and not getattr(self, "managed_workflow", False):
                 raise ValueError("Managed input requires a durable workflow controller")
@@ -395,10 +395,10 @@ def item_for(directory, job, records, spec, backend):
     inputs = dict(job["inputs"])
     item = {"id": "j" + intent_digest(job["key"])[:32],
             "operation": job["uses"].split(".")[1],
-            "prompt": inputs["prompt"], "seed": inputs["seed"],
+            **{key: inputs[key] for key in ("prompt", "seed") if key in inputs},
             "params": {key: job["params"][key] for key in spec["options"] if key in job["params"]}}
     item["_telemetry"] = {"task_id": f"{directory.parent.name}/{directory.name}", "job_key": job["key"]}
-    for field in IMAGE_FIELDS:
+    for field in MEDIA_FIELDS:
         if field not in inputs:
             continue
         binding = inputs[field]
@@ -407,9 +407,11 @@ def item_for(directory, job, records, spec, backend):
             if upstream["status"] != "completed":
                 return None
             artifact = upstream["artifacts"][binding["output"]]
-            ref = image_reference({key: artifact[key] for key in ("path", "sha256", "size")}, max_bytes=image_limit(field))
+            if binding["output"] != media_kind(field) or artifact.get("type", binding["output"]) != media_kind(field):
+                raise ValueError("Upstream media kind mismatch")
+            ref = input_reference({key: artifact[key] for key in ("path", "sha256", "size")}, field)
         elif binding.get("storage") == "volume":
-            ref = image_reference({key: binding[key] for key in ("path", "sha256", "size")}, max_bytes=image_limit(field))
+            ref = input_reference({key: binding[key] for key in ("path", "sha256", "size")}, field)
             if field == "image" and hasattr(backend, "prepare_edit_original"):
                 ref = resolve_edit_binding(directory, binding, backend)
         else:

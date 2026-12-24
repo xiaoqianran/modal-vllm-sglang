@@ -337,7 +337,7 @@ class ModelRuntime:
             self.process = None
             self.engine_initialization_seconds = 0.0
             self.monitor = None
-            if spec["kind"] != "audio":
+            if spec["kind"] != "audio" and spec["operation"] != "v2v":
                 from runtime.serving.inference_gateway import make_server, serve_gateway
                 self.gateway_server = make_server(spec, ensure_engine=self._ensure_engine)
                 self.gateway_thread = threading.Thread(target=serve_gateway, args=(self.gateway_server,), daemon=True)
@@ -408,6 +408,9 @@ class ModelRuntime:
         with self.engine_lock:
             if self.stopping.is_set():
                 raise RuntimeError("Container is stopping")
+            if self.spec["operation"] == "v2v":
+                import_module(self.spec["client_module"]).check_environment(self.spec)
+                return
             if self.monitor is not None:
                 if self.process.poll() is not None:
                     raise RuntimeError("Engine exited")
@@ -718,7 +721,11 @@ class Audio(ModelRuntime):
     pass
 
 
-_RUNTIME_CLASSES = {cls.__name__: cls for cls in (Model, Moss, Pika, H3, Qwen38Pi, Audio)}
+class VideoTransform(ModelRuntime):
+    pass
+
+
+_RUNTIME_CLASSES = {cls.__name__: cls for cls in (Model, Moss, Pika, H3, Qwen38Pi, Audio, VideoTransform)}
 
 
 def create_app(config_path):

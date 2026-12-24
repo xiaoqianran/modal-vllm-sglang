@@ -1,11 +1,12 @@
 """Immutable, verified workflow input staging in the shared Volume namespace."""
 import hashlib
 import io
+from tempfile import TemporaryFile
 
 from orchestration import state
 from runtime.config.storage import volume_key
-from runtime.tasks.artifacts import image_reference
-from runtime.utils.media import image_format, MAX_EDIT_IMAGE
+from runtime.tasks.artifacts import input_reference, copy_verified_video
+from runtime.utils.media import image_format
 
 # Only new dependency-managed workflows stage to this namespace.
 # Old CAS and direct submissions remain outside its lifecycle.
@@ -27,16 +28,25 @@ def _verify(chunks, ref):
 
 def stage_input(volume, session, directory, artifact, *, managed=False):
     prefix = MANAGED_PREFIX if managed else "workflow-inputs/"
-    ref = image_reference({"path": prefix + artifact["sha256"],
-                           "sha256": artifact["sha256"], "size": artifact["size"]}, max_bytes=MAX_EDIT_IMAGE)
+    is_video = artifact.get("type") == "video"
+    ref = input_reference({"path": prefix + artifact["sha256"],
+                           "sha256": artifact["sha256"], "size": artifact["size"]}, "video" if is_video else "image")
     # Snapshot and validate the very bytes that will be uploaded; avoid a
     # validate-file then reopen race. Even a cache hit checks the local binding.
     path = state.local_path(directory, artifact["path"])
+    if is_video:
+        with TemporaryFile() as frozen, path.open("rb") as stream:
+            copy_verified_video(iter(lambda: stream.read(1024 * 1024), b""), ref, frozen)
+            return _stage(volume, session, ref, frozen)
     with path.open("rb") as stream:
         data = stream.read(ref["size"] + 1)
     if len(data) != ref["size"] or hashlib.sha256(data).hexdigest() != ref["sha256"]:
         raise ValueError("Frozen input image changed")
     image_format(data)
+    return _stage(volume, session, ref, io.BytesIO(data))
+
+
+def _stage(volume, session, ref, data):
     key = volume_key("/" + ref["path"])
     identity = (key, ref["sha256"], ref["size"])
     with session.keyed_lock(identity):
@@ -47,7 +57,7 @@ def stage_input(volume, session, directory, artifact, *, managed=False):
         except FileNotFoundError:
             try:
                 with volume.batch_upload(force=False) as batch:
-                    batch.put_file(io.BytesIO(data), key)
+                    batch.put_file(data, key)
             except Exception as exc:
                 from modal.exception import InvalidError
                 # Volume V2 SDK 1.6.4 may report a write conflict as

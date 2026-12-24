@@ -105,8 +105,16 @@ def validate(spec):
                 or spec.get("target_inputs", 1) != 1
                 or spec.get("enable_image_edits")):
             raise ValueError("Audio requires its own client module and serial SDK-only t2a runtime")
+    elif spec["operation"] == "v2v":
+        if (spec["kind"] != "video" or not directory
+                or client_module != f"models.{directory}.model_impl.client"
+                or spec.get("modal_class") != "VideoTransform"
+                or set(operations(spec)) != {"v2v"} or spec.get("enable_image_edits")
+                or spec.get("memory_snapshot", "off") != "off"
+                or spec.get("max_inputs", 1) != 1 or spec.get("target_inputs", 1) != 1):
+            raise ValueError("v2v requires a serial SDK-only native video transform")
     elif client_module is not None:
-        raise ValueError("Custom client modules are currently supported for audio only")
+        raise ValueError("Custom client modules are currently supported for audio and v2v only")
     if spec["kind"] == "llm" and spec["operation"] != "chat":
         raise ValueError("LLM only supports chat")
     for key in ("model", "revision", "image"):
@@ -172,7 +180,7 @@ def validate(spec):
             raise ValueError("cache_implementation is only for specialized Overlay models")
         if validator_module and not validator_module.startswith(implementation + "."):
             raise ValueError("Cache implementation and validator must belong to the same model")
-    for key in ("model", "prompt", "seed", "first_frame", "last_frame", "image"):
+    for key in ("model", "prompt", "seed", "first_frame", "last_frame", "image", "video"):
         if key in spec["defaults"] or key in spec["options"]:
             raise ValueError(f"{key} belongs to task inputs")
     for key in ("port", "proxy_port"):
@@ -284,7 +292,10 @@ def validate(spec):
         if not IDENTIFIER.fullmatch(name) or not isinstance(config, dict):
             raise ValueError("Invalid operation declaration")
         inputs = config.get("inputs", {"prompt": "string"})
-        if inputs.get("prompt") != "string" or any(k not in {"prompt", "first_frame", "last_frame", "image"} or v not in {"string", "image"} for k, v in inputs.items()):
+        if name == "v2v":
+            if inputs != {"video": "video"} or spec["kind"] != "video" or spec["operation"] != "v2v":
+                raise ValueError("v2v requires exactly one video input")
+        elif inputs.get("prompt") != "string" or any(k not in {"prompt", "first_frame", "last_frame", "image"} or v not in {"string", "image"} for k, v in inputs.items()):
             raise ValueError("Unsupported operation inputs")
         if "image" in inputs and (name != "i2i" or spec["kind"] != "image" or spec.get("enable_image_edits") is not True or inputs["image"] != "image" or set(inputs) != {"prompt", "image"}):
             raise ValueError("Image editing requires an enabled image operation")

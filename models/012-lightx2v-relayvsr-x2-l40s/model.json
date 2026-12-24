@@ -1,0 +1,96 @@
+{
+  "service": "relayvsr",
+  "service_directory": "012-lightx2v-relayvsr-x2-l40s",
+  "app_name": "012-relayvsr-task",
+  "modal_class": "VideoTransform",
+  "kind": "video",
+  "operation": "v2v",
+  "operations": {
+    "v2v": {
+      "inputs": {
+        "video": "video"
+      }
+    }
+  },
+  "client_module": "models.012-lightx2v-relayvsr-x2-l40s.model_impl.client",
+  "model": "lightx2v/RelayVSR_X2",
+  "revision": "bdaba6f33b6ec0b7f8a7d0c32c871e2539d1193b",
+  "model_storage": "shared",
+  "cache": {
+    "allow_patterns": [
+      "wan_x2.safetensors",
+      "flash_x2.safetensors"
+    ],
+    "required_files": [
+      "wan_x2.safetensors",
+      "flash_x2.safetensors"
+    ]
+  },
+  "gpu": "L40S",
+  "cpu": 12,
+  "memory": 65536,
+  "timeout": 3600,
+  "startup_timeout": 900,
+  "scaledown_window": 10,
+  "max_containers": 1,
+  "max_inputs": 1,
+  "memory_snapshot": "off",
+  "image": "lightx2v/lightx2v:26062001-cu130",
+  "apt_packages": [
+    "git",
+    "ffmpeg",
+    "ca-certificates"
+  ],
+  "build_commands": [
+    "git clone --depth 1 https://github.com/ModelTC/LightX2V.git /opt/LightX2V && cd /opt/LightX2V && git fetch --depth 1 origin a013679eae617b47e5db207b253d8f018297e172 && git checkout a013679eae617b47e5db207b253d8f018297e172",
+    "python -m pip install -e /opt/LightX2V --no-deps",
+    "python -m pip install 'huggingface_hub>=0.34,<2' 'av>=17' decord imageio-ffmpeg 'pillow-heif>=1.0'",
+    "python -c 'import torch, lightx2v; from lightx2v.utils.cli import parse_cli_inputs'"
+  ],
+  "env": {
+    "PYTHONPATH": "/opt/LightX2V",
+    "TOKENIZERS_PARALLELISM": "false",
+    "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+    "PYTORCH_ALLOC_CONF": "expandable_segments:True",
+    "DTYPE": "BF16",
+    "SENSITIVE_LAYER_DTYPE": "None",
+    "PROFILING_DEBUG_LEVEL": "2"
+  },
+  "command": [
+    "python",
+    "-m",
+    "lightx2v.infer",
+    "--model_cls",
+    "relayvsr_x2",
+    "--task",
+    "sr",
+    "--model_path",
+    "{model_path}",
+    "--sr_ratio",
+    "2",
+    "--seed",
+    "42"
+  ],
+  "defaults": {
+    "clip_len": 16,
+    "queue_size": 16,
+    "encoder_threads": 16
+  },
+  "options": {
+    "clip_len": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 32
+    },
+    "queue_size": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 32
+    },
+    "encoder_threads": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 32
+    }
+  }
+}

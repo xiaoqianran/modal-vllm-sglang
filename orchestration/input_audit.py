@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 
 from runtime.config.storage import VOLUME_SUB_PATH, volume_key
-from runtime.tasks.artifacts import image_reference, IMAGE_FIELDS, image_limit
+from runtime.tasks.artifacts import MEDIA_FIELDS, input_reference
 from runtime.tasks.task_identity import intent_digest
 from runtime.utils.files import read_json
 
@@ -37,12 +37,12 @@ def audit(volume, volume_name, roots):
                 # A plan covers future as well as active jobs. Its local
                 # frozen input might not have been uploaded yet.
                 for job in plan["jobs"]:
-                    for field in IMAGE_FIELDS:
+                    for field in MEDIA_FIELDS:
                         binding = job["inputs"].get(field)
                         if not isinstance(binding, dict) or "job" in binding:
                             continue
                         if binding.get("storage") == "volume":
-                            ref = image_reference({k: binding[k] for k in ("path", "sha256", "size")}, max_bytes=image_limit(field))
+                            ref = input_reference({k: binding[k] for k in ("path", "sha256", "size")}, field)
                             if (not ref["path"].startswith("workflow-inputs/")
                                     or ref["path"].startswith(("workflow-inputs/managed-v1/", "workflow-inputs/preview-originals/"))):
                                 continue
@@ -50,8 +50,8 @@ def audit(volume, volume_name, roots):
                                 raise ValueError("Noncanonical CAS input path")
                             explicit.add(ref["sha256"])
                         else:
-                            ref = image_reference({"path": "workflow-inputs/" + binding["sha256"],
-                                                   "sha256": binding["sha256"], "size": binding["size"]}, max_bytes=image_limit(field))
+                            ref = input_reference({"path": "workflow-inputs/" + binding["sha256"],
+                                                   "sha256": binding["sha256"], "size": binding["size"]}, field)
                         referenced.setdefault(ref["sha256"], []).append({
                             "plan": str(path), "job": job["key"], "field": field, "size": ref["size"]})
                 plans += 1

@@ -7,8 +7,8 @@ from pathlib import Path
 
 from runtime.tasks.task_identity import intent_digest
 from runtime.utils.files import read_json, sha256_file
-from runtime.utils.media import image_format
-from runtime.tasks.artifacts import image_reference, image_limit
+from runtime.utils.media import image_format, media_suffix
+from runtime.tasks.artifacts import input_reference, media_limit, freeze_video
 from runtime.telemetry.schema import utc_now
 from orchestration import model_capabilities, state
 
@@ -129,7 +129,7 @@ def build_plan(task_path, *, root=ROOT):
         if step["uses"] not in model_capabilities.CAPABILITIES:
             raise ValueError(f"Unknown capability: {step['uses']}")
         cap = model_capabilities.CAPABILITIES[step["uses"]]
-        fields(step["inputs"], cap["required"], {"seed"})
+        fields(step["inputs"], cap["required"], {"seed"} if "prompt" in cap["required"] else set())
         if not isinstance(step.get("params", {}), dict):
             raise ValueError("Step params must be an object")
         step["supplied_params"] = {**step.get("params", {}), **task.get("params", {})}
@@ -215,19 +215,25 @@ def build_plan(task_path, *, root=ROOT):
                     cloud = None
                     if isinstance(value, dict) and "artifact" in value:
                         fields(value, {"artifact"}, {"file"} if field == "image" else ())
-                        cloud = {**image_reference(value["artifact"], max_bytes=image_limit(field)),
-                                 "type": "image", "storage": "volume"}
+                        cloud = {**input_reference(value["artifact"], field),
+                                 "type": expected, "storage": "volume"}
                         if "file" not in value:
                             inputs[field] = cloud
                             continue
                     else:
                         fields(value, {"file"})
                     path = state.local_path(root, value["file"])
-                    if not path.is_file() or not 0 < path.stat().st_size <= image_limit(field):
-                        raise ValueError(f"Invalid input image: {path}")
-                    _, mime = image_format(path.read_bytes())
+                    if not path.is_file() or not 0 < path.stat().st_size <= media_limit(field):
+                        raise ValueError(f"Invalid input {expected}: {path}")
+                    with path.open("rb") as stream:
+                        header = stream.read(32)
+                    if expected == "video":
+                        media_suffix(header, "video")
+                        mime = "video/mp4"
+                    else:
+                        _, mime = image_format(header)
                     digest = sha256_file(path)
-                    value = {"type": "image", "path": f".runner/inputs/{digest}", "sha256": digest,
+                    value = {"type": expected, "path": f".runner/inputs/{digest}", "sha256": digest,
                              "size": path.stat().st_size, "mime": mime}
                     if cloud is not None and (cloud["sha256"], cloud["size"]) != (digest, value["size"]):
                         raise ValueError("Local fallback must match the exact original bytes")
@@ -235,7 +241,7 @@ def build_plan(task_path, *, root=ROOT):
                     if cloud is not None:
                         value = {**cloud, "fallback": value}
                 inputs[field] = copy.deepcopy(value)
-            if "seed" not in inputs:
+            if "prompt" in cap["required"] and "seed" not in inputs:
                 # Stable per identity, independent of item order or batch size.
                 seed_scope = step["uses"].split(".")[1] if len(steps) == 1 else step_id
                 seed_key = f"{task['name']}/{seed_scope}/{item['id']}".encode()
@@ -245,6 +251,8 @@ def build_plan(task_path, *, root=ROOT):
                     if item["seed"] >= 2**32:
                         raise ValueError("seed must be uint32")
                     inputs["seed"] = item["seed"]
+            if "prompt" not in cap["required"] and any(k in item for k in ("prompt", "seed")) and len(steps) == 1:
+                raise ValueError("Video transform does not accept prompt or seed")
             params = model_capabilities.parameters(step["uses"], {**step["supplied_params"], **item.get("params", {})})
             jobs.append({"key": f"{step_id}/{item['id']}", "step": step_id, "item": item["id"],
                          "uses": step["uses"], "params": params, "inputs": inputs,
@@ -427,6 +435,9 @@ def _new_run(plan, *, root=ROOT, output="outputs"):
                 # Persist new imported inputs before exposing the extended plan.
                 for relative, entry in plan["imports"].items():
                     if relative not in old.get("imports", {}):
+                        if entry["artifact"]["type"] == "video":
+                            freeze_video(state.local_path(root, entry["source"]), state.local_path(directory, relative), entry["artifact"])
+                            continue
                         data = state.local_path(root, entry["source"]).read_bytes()
                         if hashlib.sha256(data).hexdigest() != entry["artifact"]["sha256"]:
                             raise ValueError("Imported input changed since planning")
@@ -457,6 +468,9 @@ def _new_run(plan, *, root=ROOT, output="outputs"):
                 for p in directory.iterdir())):
             raise ValueError("Scene contains unrecognized files; refusing to initialize")
         for relative, entry in plan["imports"].items():
+            if entry["artifact"]["type"] == "video":
+                freeze_video(state.local_path(root, entry["source"]), state.local_path(directory, relative), entry["artifact"])
+                continue
             data = state.local_path(root, entry["source"]).read_bytes()
             if hashlib.sha256(data).hexdigest() != entry["artifact"]["sha256"]:
                 raise ValueError("Input changed since planning; plan again")
