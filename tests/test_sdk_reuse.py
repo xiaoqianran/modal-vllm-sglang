@@ -44,7 +44,7 @@ class Volume:
         assert not force
         writes = {}
         def put_file(stream, key):
-            writes[key] = stream.read()
+            writes[key] = Path(stream).read_bytes() if isinstance(stream, (str, Path)) else stream.read()
         yield SimpleNamespace(put_file=put_file)
         with self.lock:
             if set(writes).intersection(self.files):
@@ -436,3 +436,31 @@ def test_preflight_completed_result_verifies_bytes_without_gpu():
     with pytest.raises(ValueError, match="damaged"):
         b.preflight_result(job)
     b.modal.Cls.from_name.assert_not_called()
+
+
+def test_native_video_stages_a_closed_file_path(tmp_path):
+    source = tmp_path / "input.mp4"
+    blob = bytes(4) + b"ftyp" + bytes(56)
+    source.write_bytes(blob)
+    artifact = {"type": "video", "path": source.name, "sha256": hashlib.sha256(blob).hexdigest(),
+                "size": len(blob)}
+    staged_paths = []
+    volume = Volume()
+    batch_upload = volume.batch_upload
+
+    @contextmanager
+    def upload(force=False):
+        with batch_upload(force=force) as batch:
+            def put_file(local, remote):
+                assert isinstance(local, Path) and local.is_file() and local != source
+                # An SDK owns its new handle, not a caller's TemporaryFile.
+                with local.open("rb") as stream:
+                    assert stream.read() == blob
+                staged_paths.append(local)
+                batch.put_file(local, remote)
+            yield SimpleNamespace(put_file=put_file)
+
+    volume.batch_upload = upload
+    ref = stage_input(volume, SDKSession(), tmp_path, artifact)
+    assert volume.files[volume_key("/" + ref["path"])] == blob
+    assert len(staged_paths) == 1 and not staged_paths[0].exists()

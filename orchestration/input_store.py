@@ -1,7 +1,8 @@
 """Immutable, verified workflow input staging in the shared Volume namespace."""
 import hashlib
 import io
-from tempfile import TemporaryFile
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from orchestration import state
 from runtime.config.storage import volume_key
@@ -35,8 +36,13 @@ def stage_input(volume, session, directory, artifact, *, managed=False):
     # validate-file then reopen race. Even a cache hit checks the local binding.
     path = state.local_path(directory, artifact["path"])
     if is_video:
-        with TemporaryFile() as frozen, path.open("rb") as stream:
-            copy_verified_video(iter(lambda: stream.read(1024 * 1024), b""), ref, frozen)
+        # The Volume V2 SDK owns any handle opened from a path. In particular,
+        # a Windows TemporaryFile passed as BinaryIO can fail on close after
+        # SDK upload. Freeze a private, closed file and let the SDK open it.
+        with TemporaryDirectory(prefix="workflow-video-") as directory:
+            frozen = Path(directory) / "input.mp4"
+            with frozen.open("w+b") as target, path.open("rb") as stream:
+                copy_verified_video(iter(lambda: stream.read(1024 * 1024), b""), ref, target)
             return _stage(volume, session, ref, frozen)
     with path.open("rb") as stream:
         data = stream.read(ref["size"] + 1)
