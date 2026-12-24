@@ -52,3 +52,36 @@ The offline tests exercise actual FFmpeg, planner, SDK ledger, adapters and
 result delivery with silent MP4 fixtures; the learned SR subprocess alone
 is substituted. GPU image build, real Tela/LightX2V/FlashVSR CUDA execution,
 deployed Modal and HF publication have not been tested.
+
+## RelayVSR: optional compiler modes
+
+For the RelayVSR workflow only, set task parameters to
+`{"execution_mode":"eager"}` or `{"execution_mode":"cached"}`.
+The omitted mode (or `baseline`) keeps upstream compile + warmup unchanged.
+
+- `eager`: upstream warmup and torch.compile disabled; private compiler
+  paths are nonpersistent.
+- `cached`: upstream warmup disabled, torch.compile enabled on the real
+  input, with private TorchInductor, Triton and CUDA cache paths under
+  `/tmp/relayvsr-compiler-cache/<identity>`. FX graph caching is enabled.
+  A verified compatible seed is restored before inference. A missing or
+  invalid seed falls back to ordinary compilation.
+
+The immutable tar+manifest are staged under
+`/data/compiler-cache/relayvsr/<identity>/` only after successful validated
+inference; the existing result collecting commit publishes them. Restored
+seeds are not republished. The seed is strictly bounded (256 MiB, 50k files),
+hashed, and restored into private local paths, never edited by compilers
+on the shared volume. An exact identity includes the pinned registry
+digest and source commit, runtime versions, driver and GPU memory class,
+CPU ABI, verified weight fingerprint, compile settings, input dimensions,
+FPS, duration, frame count and audio-track count. This conservative
+contract does not promise cache reuse between arbitrary lengths or memory
+classes. Only restore seeds written by this trusted runtime on the
+owner's volume; a checksum is integrity checking, not third-party
+authentication.
+
+See [the L40S validation](../../docs/relayvsr-compiler-cache.md) before
+choosing a mode. Cached is opt-in: actual cross-container compiler hits
+were verified, but the one-second workload did not show end-to-end
+latency improvement versus eager.
