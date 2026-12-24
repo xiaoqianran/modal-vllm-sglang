@@ -27,7 +27,7 @@ class Client:
 
     def generate(self, payload, *, timeout):
         source, target = Path(payload["video_path"]), Path(payload["output_path"])
-        source_info = self.validate_input(payload)
+        source_info = payload.get("_video_info") or self.validate_input(payload)
         paths, _ = verify_cache(self.spec, phase="native_invocation")
         argv = command_argv(self.spec, paths)
         env = {**os.environ, "lightx2v_path": str(ROOT), "model_path": str(paths["model"]),

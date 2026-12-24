@@ -113,6 +113,13 @@ def test_real_sdk_task_and_native_adapter(tmp_path, task, monkeypatch, service, 
         (engine_root / "turbo").mkdir()
         (engine_root / "TCDecoder.ckpt").touch()
     monkeypatch.setattr(module, "verify_cache", lambda *a, **k: ({"model": engine_root}, "cache"))
+    from runtime.serving import video_transform
+    real_cadence = video_transform.frame_cadence
+    cadence_checks = []
+    def cadence(path, fps):
+        cadence_checks.append(path)
+        return real_cadence(path, fps)
+    monkeypatch.setattr(video_transform, "frame_cadence", cadence)
     real_run = subprocess.run
     calls = []
 
@@ -180,6 +187,7 @@ def test_real_sdk_task_and_native_adapter(tmp_path, task, monkeypatch, service, 
     assert backend.submit(spec, item, prefix, "cache") == "fc-native"
     assert backend.submit(spec, item, prefix, "cache") == "fc-native"
     assert len(spawn_attempts) == len(calls) == 1
+    assert len(cadence_checks) == 2  # one source preflight, one output; not twice per source
     metadata = remote / prefix / (item["id"] + ".json")
     row = read_json(metadata)
     assert row["status"] == "completed" and "job_id" not in row
@@ -249,8 +257,26 @@ def test_audio_track_loss_is_rejected_without_generating_audio(tmp_path):
     from runtime.serving.video_transform import validate_output
     target = tmp_path / "result.mp4"
     target.write_bytes(bytes(4) + b"ftyp" + bytes(56))
-    source_info = (64, 48, Fraction(12), 0.5, 1)
+    source_info = (64, 48, Fraction(12), 0.5, 1, 6)
     # Synthetic metadata only; no audio is created.
     with patch("runtime.serving.video_transform.probe", return_value=(128, 96, Fraction(12), 0.5, 0)):
         with pytest.raises(ValueError, match="audio tracks"):
             validate_output(target, source_info)
+
+
+def test_native_vfr_is_rejected_and_cfr_b_frames_are_allowed(tmp_path):
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("FFmpeg required for silent MP4 fixture")
+    from runtime.serving.video_transform import validate_input
+    cfr = tmp_path / "cfr.mp4"
+    vfr = tmp_path / "vfr.mp4"
+    common = ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i"]
+    subprocess.run(common + ["testsrc2=size=64x48:rate=25", "-frames:v", "8", "-an",
+                            "-c:v", "libx264", "-bf", "2", str(cfr)], check=True)
+    assert validate_input({"video_path": str(cfr)})[-1] == 8
+    subprocess.run(common + ["testsrc2=size=64x48:rate=100", "-frames:v", "4", "-an",
+                            "-vf", "setpts='if(eq(N,0),0,if(eq(N,1),1,if(eq(N,2),2,12)))'",
+                            "-fps_mode", "passthrough", "-video_track_timescale", "1000",
+                            "-c:v", "libx264", str(vfr)], check=True)
+    with pytest.raises(ValueError, match="constant frame rate"):
+        validate_input({"video_path": str(vfr)})

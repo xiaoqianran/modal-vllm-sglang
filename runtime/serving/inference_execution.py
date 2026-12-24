@@ -147,7 +147,7 @@ def execute(spec, items, prefix, volume, cache_fingerprint="unverified", recorde
                 payload["output_path"] = str(output_stage / "output.mp4")
                 validate_input = getattr(client, "validate_input", None)
                 if callable(validate_input):
-                    validate_input(payload)
+                    payload["_video_info"] = validate_input(payload)
             source = None
             if action != "resume" and "image_artifact" in payload:
                 from runtime.tasks.artifacts import read_image

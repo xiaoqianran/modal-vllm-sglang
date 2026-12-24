@@ -29,14 +29,18 @@ Use `seedvr2-v2v` for Tela SeedVR2 7B Sharp BF16 x2;
 use `flashvsr-v2v` for FlashVSR+ Turbo, restricted to exactly 1920x1080 input
 (the existing CLI renders 3840x2176 and crops to 3840x2160).
 
-Input: MP4 only, <=512 MiB; verified SHA-256 on frozen import, upload and
+Input: CFR MP4 only, <=512 MiB, <=100,000 video frames with a declared frame count; verified SHA-256 on frozen import, upload and
 worker receipt. FFprobe checks dimensions <=1920x1080 and positive FPS and
-duration before inference. No arbitrary file types, no invented resizing.
+duration before inference. Bounded packet PTS demux checks the CFR cadence
+(tolerance one stream timebase tick); output frame count must match input.
+VFR, unknown packet timestamps/counts or over-limit files are rejected.
+No arbitrary file types, no invented resizing.
 Output: exactly twice input dimensions, FPS within 0.01, duration within
 max(0.1 s, two frames), and the original number of audio tracks. RelayVSR
 and FlashVSR+ stream-copy existing source audio; SeedVR2 relies on Tela
 for audio preservation, and all current end-to-end fixtures are silent.
-Track-count validation prevents silent track loss; it does not certify audio
+Frame cadence (relative to the first PTS) and audio track-count validation
+prevent silent frame/track loss; they do not certify audio
 content, sync, AAC codec fidelity, full decoding, or all native input sizes.
 
 Both video input and output are consumed as files, not base64 or in-memory

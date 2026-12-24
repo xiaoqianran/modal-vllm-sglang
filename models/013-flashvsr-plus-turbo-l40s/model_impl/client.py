@@ -40,7 +40,7 @@ class Client:
     def generate(self, payload, *, timeout):
         source = Path(payload["video_path"])
         target = Path(payload["output_path"])
-        source_info = self.validate_input(payload)
+        source_info = payload.get("_video_info") or self.validate_input(payload)
         paths, _ = verify_cache(self.spec, phase="native_invocation")
         checkpoint_view(paths["model"])
         with TemporaryDirectory(prefix="flashvsr-") as directory:
