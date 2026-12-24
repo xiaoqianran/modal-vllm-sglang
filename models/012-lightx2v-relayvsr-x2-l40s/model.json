@@ -35,7 +35,7 @@
   "max_containers": 1,
   "max_inputs": 1,
   "memory_snapshot": "off",
-  "image": "lightx2v/lightx2v:26062001-cu130",
+  "image": "lightx2v/lightx2v@sha256:33b8493236e1fc62773aeaf074722e3d3f0e52c72cb3c70e400f576686747a04",
   "apt_packages": [
     "git",
     "ffmpeg",
@@ -91,6 +91,14 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 32
+    },
+    "execution_mode": {
+      "type": "string",
+      "enum": [
+        "baseline",
+        "eager",
+        "cached"
+      ]
     }
   }
 }
