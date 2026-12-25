@@ -1,6 +1,6 @@
 # Tela SeedVR2 7B Sharp BF16 - L40S
 
-Isolated Modal app for x2 video upscaling. Uses Tela v0.5.25, the Comfy-Org/SeedVR2 Sharp 7B FP16 checkpoint, Tela explicit BF16 mode, and the shared FP16 EMA VAE.
+Isolated Modal app for x2 video upscaling. Uses Tela v0.5.26, the Comfy-Org/SeedVR2 Sharp 7B FP16 checkpoint, Tela explicit BF16 mode, and the shared FP16 EMA VAE.
 
 - GPU: NVIDIA L40S (Ada, sm_89)
 - Model: seedvr2_7b_sharp_fp16.safetensors
