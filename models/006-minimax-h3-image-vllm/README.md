@@ -9,10 +9,7 @@ The formal SDK image path verifies input references before acquiring the engine 
 ### Elastic scaling diagnosis
 
 The configured cap is two containers with one GPU each, two inputs per
-container, a target of one input and one extra buffer container under active
-load. The minimum remains zero, so no GPU is kept permanently warm.
-Buffering is an autoscaler request, not a guarantee of GPU availability;
-it may incur idle GPU time while the service is active.
+container, a target of one input and zero buffer containers. The minimum is zero.
 
 Run `python run.py check-scaling minimax-omni` to compare the deployed
 function's actual autoscaler and input-concurrency settings with model.json,
