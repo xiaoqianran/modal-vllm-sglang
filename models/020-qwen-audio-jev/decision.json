@@ -1,0 +1,81 @@
+{
+  "service": "qwen-audio-jev",
+  "service_directory": "020-qwen-audio-jev",
+  "kind": "decision",
+  "operation": "decide",
+  "model": "FunAudioLLM/Qwen-Audio-3.1-Jev",
+  "revision": "b75807fcec42050ab711902df7d75e9ecf4c0f95",
+  "image": "debian_slim",
+  "python_version": "3.12",
+  "gpu": "RTX-PRO-6000",
+  "cpu": 8,
+  "memory": 49152,
+  "timeout": 1800,
+  "startup_timeout": 1800,
+  "scaledown_window": 60,
+  "max_containers": 1,
+  "memory_snapshot": "off",
+  "app_name": "020-qwen-audio-jev",
+  "modal_class": "Decision",
+  "cache_directory": "/data/models/qwen-audio-jev",
+  "apt_packages": [
+    "git",
+    "ffmpeg",
+    "libsndfile1",
+    "ca-certificates",
+    "libglib2.0-0",
+    "libgl1"
+  ],
+  "uv_packages": [
+    "vllm==0.19.1",
+    "torch==2.10.0",
+    "torchaudio==2.10.0",
+    "transformers==5.5.4",
+    "openai-whisper==20250625",
+    "funasr @ git+https://github.com/modelscope/FunASR.git@9d3e62bc052fbcb4121caf80394806eef35622ca",
+    "qwen-audio-jev @ https://github.com/QwenAudio/Qwen-Audio-Jev/releases/download/sdk-v0.6.3/qwen_audio_jev-0.6.3-py3-none-any.whl#sha256=839c404829542ee097e87a7313012ef831de8d5d3e7bba7940837c4edf1e5f23"
+  ],
+  "uv_only_binary": [
+    "torch",
+    "torchaudio",
+    "vllm"
+  ],
+  "build_commands": [
+    "python -c 'from qwen_audio_jev import JevVLLMModel; import importlib.metadata as m; assert m.version(\"qwen-audio-jev\") == \"0.6.3\"; assert m.version(\"vllm\") == \"0.19.1\"; assert m.distribution(\"funasr\").locate_file(\"funasr/auto/auto_model_vllm.py\").is_file()'"
+  ],
+  "cache": {
+    "mode": "hf",
+    "required_files": [
+      "config.json",
+      "model.safetensors.index.json",
+      "HF_EXPORT_COMPLETE.json",
+      "mel_filters.npz",
+      "tokenizer.json",
+      "tokenizer_config.json",
+      "vocab.json",
+      "merges.txt",
+      "part-00001.safetensors",
+      "part-00002.safetensors",
+      "part-00003.safetensors",
+      "part-00004.safetensors",
+      "part-00005.safetensors",
+      "part-00006.safetensors",
+      "part-00007.safetensors",
+      "part-00008.safetensors",
+      "part-00009.safetensors",
+      "part-00010.safetensors",
+      "part-00011.safetensors",
+      "part-00012.safetensors",
+      "part-00013.safetensors",
+      "part-00014.safetensors",
+      "part-00015.safetensors",
+      "part-00016.safetensors",
+      "part-00017.safetensors",
+      "part-00018.safetensors",
+      "part-00019.safetensors",
+      "part-00020.safetensors",
+      "part-00021.safetensors",
+      "part-00022.safetensors"
+    ]
+  }
+}

@@ -37,7 +37,9 @@ def operation_spec(spec, operation=None):
 
 
 def validate(spec):
-    required = {"service", "operation", "kind", "model", "revision", "image", "command"}
+    required = {"service", "operation", "kind", "model", "revision", "image"}
+    if not isinstance(spec, dict) or spec.get("kind") != "decision":
+        required.add("command")
     if not isinstance(spec, dict) or required - spec.keys():
         raise ValueError(f"Model spec needs {sorted(required)}")
     json.dumps(spec, allow_nan=False)
@@ -87,8 +89,8 @@ def validate(spec):
     for key in ("service", "operation"):
         if not isinstance(spec[key], str) or not IDENTIFIER.fullmatch(spec[key]):
             raise ValueError(f"Invalid model {key}")
-    if spec["kind"] not in {"image", "video", "audio", "llm"}:
-        raise ValueError("kind must be image, video, audio or llm")
+    if spec["kind"] not in {"image", "video", "audio", "llm", "decision"}:
+        raise ValueError("kind must be image, video, audio, llm or decision")
     client_module = spec.get("client_module")
     if spec["kind"] == "audio":
         if (not isinstance(client_module, str) or not directory
@@ -113,7 +115,11 @@ def validate(spec):
         if (not directory.is_absolute() or ".." in directory.parts or "\\" in str(directory)
                 or not directory.is_relative_to("/data") or str(directory) == "/data"):
             raise ValueError("cache_directory must be inside /data")
-    if not isinstance(spec["command"], list) or not spec["command"] or not all(isinstance(x, str) for x in spec["command"]):
+    if spec["kind"] == "decision":
+        if (spec["operation"] != "decide" or "command" in spec or spec.get("operations")
+                or spec.get("memory_snapshot", "off") != "off"):
+            raise ValueError("Decision requires native SDK-only decide without a CLI server")
+    elif not isinstance(spec["command"], list) or not spec["command"] or not all(isinstance(x, str) for x in spec["command"]):
         raise ValueError("command must be a nonempty argv list")
     if spec.get("pika_prefetch_mib"):
         argv = spec["command"]
@@ -274,6 +280,8 @@ def validate(spec):
                 or spec["operation"] != "t2i"):
             raise ValueError("snapshot_warmup requires a text-to-image params object")
         parameters(spec, warmup["params"])
+    if spec["kind"] == "decision":
+        return spec
     for name, config in operations(spec).items():
         if not IDENTIFIER.fullmatch(name) or not isinstance(config, dict):
             raise ValueError("Invalid operation declaration")
@@ -320,7 +328,7 @@ def discover(root=ROOT):
     result = {}
     for path in sorted(Path(root).glob("models/*/model.json")):
         spec = validate(read_json(path))
-        if spec["kind"] == "llm":
+        if spec["kind"] in {"llm", "decision"}:
             continue
         for operation in operations(spec):
             key = f"{spec['service']}.{operation}"

@@ -1,5 +1,7 @@
 # modal-vllm-sglang 图片 / 视频模型服务
 
+独立音频决策：[Qwen-Audio-3.1-Jev（选择、二元判断、评分）](models/020-qwen-audio-jev/README.md)。使用私有 SDK，不进入分镜队列。
+
 ### 按执行顺序读代码
 
 | 阶段 | 位置 | 运行位置与职责 |
