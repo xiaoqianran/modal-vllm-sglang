@@ -89,6 +89,52 @@ class DownloadCliTests(TestCase):
                 self.assertEqual(config.sub_path, "/inference")
                 self.assertEqual(config.max_workers, 8)
 
+    def assert_real_download_registration(self, spec, expected_secret):
+        # Exercise the pinned dependency itself, not a mocked create_downloader.
+        # Never enter app.run or allocate a Modal resource.
+        app = App()
+        volume = SimpleNamespace(with_mount_options=Mock(return_value=object()))
+        secret = object()
+        with (
+            patch("modal.App", return_value=app),
+            patch("modal.Volume.from_name", return_value=volume),
+            patch("modal.Secret.from_name", return_value=secret) as lookup,
+            patch("modal_benchmark.hf.modal._download_image", return_value=object()),
+            patch("modal_benchmark.hf.modal.Downloader.download",
+                  return_value={"status": "FAILED"}) as download,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "not verified"):
+                run(validate(spec), workers=2)
+        download.assert_called_once()
+        self.assertEqual(app.runs, 0)
+        self.assertEqual(len(app.registered), 2)
+        if expected_secret is None:
+            lookup.assert_not_called()
+            for function in app.registered:
+                self.assertEqual(function["secrets"], [])
+                self.assertEqual(function["env"]["HF_HUB_DISABLE_IMPLICIT_TOKEN"], "1")
+                self.assertEqual(function["env"]["HF_TOKEN"], "")
+        else:
+            lookup.assert_called_once_with(expected_secret, required_keys=["HF_TOKEN"])
+            for function in app.registered:
+                self.assertEqual(function["secrets"], [secret])
+                self.assertNotIn("HF_HUB_DISABLE_IMPLICIT_TOKEN", function["env"])
+                self.assertNotIn("HF_TOKEN", function["env"])
+
+    def test_missing_hf_secret_is_anonymous_in_real_downloader(self):
+        spec = validate(read_json(ROOT / "models/020-qwen-audio-jev/decision.json"))
+        self.assertNotIn("hf_secret_name", spec)
+        self.assert_real_download_registration(spec, None)
+
+    def test_null_hf_secret_is_anonymous_in_real_downloader(self):
+        spec = self.spec("models/001-moss-image")
+        self.assert_real_download_registration({**spec, "hf_secret_name": None}, None)
+
+    def test_explicit_hf_secret_is_the_only_authentication_in_real_downloader(self):
+        spec = self.spec("models/001-moss-image")
+        self.assert_real_download_registration({**spec, "hf_secret_name": "gated-hf-test"},
+                                               "gated-hf-test")
+
     def test_free_plan_has_no_legacy_directory(self):
         for name, kind in (("models/001-moss-image", "hf"),
                            ("models/005-minimax-h3-image-sglang", "hf"),

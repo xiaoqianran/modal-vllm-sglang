@@ -110,3 +110,5 @@ Pika GPU 推理默认使用 Modal 原生镜像、固定 SHA-256 的官方 SGLang
 `model-store` 是唯一推理模型 Volume V2。所有推理/物化/维护容器将卷内 `/inference` 使用 Modal `sub_path` 精确挂载为 `/data`。模型缓存位于 `/data/models`，原始 Volume SDK 路径需要补 `/inference` 前缀。当前 modal-benchmark 1.5.1 已支持 `sub_path="/inference"`，Coordinator 和 Writer 均只将 Volume 内该子树挂载为 `/data`；业务方不再负责前缀转换；上传与推理禁止写入 ComfyUI 专用子树。
 
 公开模型默认匿名下载，不挂载 Secret。需要授权的模型在 model.json 显式设置 `"hf_secret_name": "huggingface-secret"`；匿名限流不会自动切换到认证。
+
+注意：旧 PyPI 发布包即使也显示为 1.5.1，也可能没有 Git 固定修订版中的匿名下载修复，导致 `secret_name must be a non-empty name`。此时应在当前项目目录执行 `uv sync --reinstall-package modal-benchmark` 以恢复 pyproject.toml 中声明的 Git 依赖；不要为公开模型添加 Secret 来绕过。
