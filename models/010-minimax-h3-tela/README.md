@@ -1,0 +1,65 @@
+# MiniMax H3 — Tela v0.5.26
+
+The existing `modal run models/010-minimax-h3-tela/app.py --kind video|image --prompt ...` path remains a warm HTTP server with its previous settings (except the pinned Tela release update). Optional capabilities below use one-shot native `tela render` on RTX PRO 6000 Blackwell; they share the same model-store Volume and explicit CPU preparation. They are CLI/SDK capabilities, not added Studio/API routes.
+
+## Examples
+
+Run from the repository root in an authenticated Modal profile with the existing version-2 `model-store` Volume. Each advanced invocation allocates its own bounded GPU worker once; nothing is deployed persistently.
+
+```powershell
+$h3 = "models/010-minimax-h3-tela/app.py"
+
+# Plain H3 video, unchanged warm-server default
+modal run $h3 --kind video --prompt "A paper boat drifts across a quiet pond."
+
+# Continuation: keep 39 source frames, generate to 124 frames total
+modal run $h3 --operation extend --source input.mp4 --extend-frames 39 --frames 124 --prompt "The boat drifts toward a patch of sunlight."
+
+# Dub: retain original encoded video and generate new audio
+modal run $h3 --operation dub --source input.mp4 --prompt "Soft water ripples and distant birds."
+
+# Storyboard: warm native renderer concatenates shots
+modal run $h3 --operation shots --shots storyboard.json
+
+# Masked still editing (white pixels edit, black preserve)
+modal run $h3 --kind image --operation inpaint --source image.png --mask mask.png --denoise 0.65 --prompt "Replace the flower with a paper sculpture."
+
+# Video FaceFix: mask region crop/detail/feather; source audio presence preserved
+modal run $h3 --operation facefix --source input.mp4 --mask face-mask.mp4 --prompt "Natural skin and sharp eyes."
+
+# Decoder-free pi-H3 1.5 (2 or 4 steps, no Video VAE)
+modal run $h3 --operation pi-h3 --steps 4 --frames 73 --prompt "Clouds drift above mountains."
+
+# Native Ostris 2D VAE still
+modal run $h3 --kind image --image-vae ostris --size 3552x4736 --prompt "A botanical illustration."
+
+# Small encoder, explicit Plato projection (2b, 4b or 8b)
+modal run $h3 --plato 2b --kind image --prompt "A wooden toy on a desk."
+
+# Independent acceleration experiments; the defaults do not change.
+modal run $h3 --step-cache liteca --steps 25 --prompt "Snow falls on a garden."
+modal run $h3 --step-cache tea --steps 25 --prompt "Snow falls on a garden."
+modal run $h3 --kind image --spectral speed --steps 28 --prompt "A sunlit stone courtyard."
+modal run $h3 --dit nvfp4 --attention fp4 --spark --prompt "A balloon above a forest."
+```
+
+Example `storyboard.json`:
+
+```json
+[
+  {"prompt": "Wide view of a quiet railway platform.", "frames": 39},
+  {"prompt": "The same platform, wind moves the autumn leaves.", "frames": 73, "chain": true}
+]
+```
+
+- Storyboards accept prompt, prompt_neg, frames **or** seconds, seed, cfg, chain/continue. Native shot continuity is used; arbitrary remote file paths/refmods in storyboard JSON are not accepted.
+- Up to 64 shots with a 1024-frame budget, single generation up to 362 valid H3 frames (`5+17k`), input video up to 45 seconds, total input/output up to 512 MiB each. Explicit dimensions must be positive multiples of 32 (stills <=17 MP, video <=4.2 MP); continuation inherits source geometry, and dub requires inherited geometry. Explicit size may be used for masked edit detail.
+- Advanced media transfers use unique version-2 Volume paths under `inference/minimax-h3-tela-advanced/<run_id>`. Inputs are SHA-256 verified in the worker; outputs have format/size checks, FFprobe stream validation, and a SHA-256 receipt. Local collection is streamed and atomic. Inputs and receipts remain in the existing Volume for recovery; no giant RPC media payload. For dub, the app requires audio output and matching FFmpeg stream-copy video packet SHA-256 (rejects any unexpected bitstream change).
+- The preparation step pins new asset downloads to HF revisions. Existing named standard weights in the shared model store/cache are reused as in the legacy path; Plato projection files are independently SHA-256 checked and donor encoder shard completeness is checked. The donor is not the original 32B encoder: quality can change. Optional assets are downloaded only when requested.
+- LiteCa is exposed only for unmasked deterministic Euler generation with >=10 steps; it is mutually exclusive with Spectral Tracing. Other step-cache combinations that can silently disable upstream are not exposed through edit/continuation/DWD tasks. Video edits/continuation/storyboards use verified distilled INT8 checkpoint/LoRA schedules. NVFP4/NVFP4A8 opts into the actual NVFP4 weights and is Blackwell-only in this adapter. Attention precision selects Tela's supported `--quant attn=fp8|int8|fp4` kernels (SageAttention-style implementation in Tela, not a separate Python SageAttention package or unsupported `--sageattention` flag).
+
+## Verification boundary
+
+Pin: Tela source [v0.5.26 (653beed)](https://github.com/sfumato-ai/tela/tree/653beed99c32d467e848fbab55383c0b1ef86e99); [official CLI docs](https://github.com/sfumato-ai/tela/blob/653beed99c32d467e848fbab55383c0b1ef86e99/docs/cli.md). [Release archive](https://github.com/sfumato-ai/tela/releases/tag/v0.5.26) verified against GitHub API asset digest `72379e49013b21d967f68a9345c20fce5f6837e4ef264fb8cfe7caaa52f07195`.
+
+CPU tests validate CLI construction, actual asset selections, incompatible options, input SHA, and atomic output collection. This change does **not** establish that the media tasks render successfully or faster on Modal GPUs; GPU runtime/cold-start speed and quality still need targeted measurements. No deployment or GPU allocation is required by the tests.

@@ -1,0 +1,163 @@
+import hashlib
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("test_h3_tela_expansion", ROOT / "models/010-minimax-h3-tela/app.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+
+def opts(**overrides):
+    return dict(kind="video", operation="generate", prompt="original synthetic scene", size="", seed=7,
+                frames=124, shots=[], extend_frames=39, denoise=0.65, feather=12, plato="off",
+                step_cache="off", spectral="off", spark=False, dit="auto", attention="auto", steps=0,
+                image_vae="minimax") | overrides
+
+
+def cmd(options, **overrides):
+    _, files = mod.advanced_assets(options)
+    paths = {k: Path("/models") / item[3] / item[2] for k, item in files.items()}
+    paths["encoder"] = Path("/models/encoder")
+    return mod.advanced_command(options, paths, Path("/run/result.mp4"), Path("/run/prompt.txt"),
+                                Path("/run/source.mp4"), Path("/run/mask.png"), Path("/run/shots.json"),
+                                **overrides)
+
+
+def value(command, flag):
+    return command[command.index(flag) + 1]
+
+
+def test_release_and_legacy_assets():
+    assert mod.TAG == "v0.5.26"
+    assert mod.SHA256 == "72379e49013b21d967f68a9345c20fce5f6837e4ef264fb8cfe7caaa52f07195"
+    assert mod.assets("video")[1][0].endswith("minimax_h3_fl2va_bf16.safetensors")
+    assert mod.assets("image")[1][0].endswith("minimax_h3_image_pruned_int8_convrot.safetensors")
+
+
+def test_extended_video_uses_fl2va_turbo_and_inherits_size():
+    command = cmd(opts(operation="extend"))
+    assert "fl2va_pruned_int8" in value(command, "--checkpoint")
+    assert value(command, "--extend").endswith(":39")
+    assert value(command, "--knots") == mod.EXTEND_SPEC
+    assert "--size" not in command
+    assert "--video-vae-decode" in command
+    assert any("fl2v_turbo_8step" in x and x.endswith(":1.0:fold") for x in command)
+
+
+def test_dub_uses_ref2va_and_source_inherited_geometry():
+    command = cmd(opts(operation="dub"))
+    assert "ref2va_pruned_int8" in value(command, "--checkpoint")
+    assert value(command, "--dub").endswith("source.mp4")
+    assert "--frames" not in command and "--size" not in command and "--audio" not in command
+
+
+def test_storyboard_uses_file_and_no_conflicting_prompt():
+    command = cmd(opts(operation="shots", shots=[{"prompt": "first", "frames": 39}, {"prompt": "second", "seconds": 2}]))
+    assert value(command, "--shots").endswith("shots.json")
+    assert "--prompt" not in command
+    assert value(command, "--frames") == "124"
+    assert value(command, "--audio") == "generate"
+    with pytest.raises(ValueError):
+        mod.validate_shots([{"prompt": "a", "ref": "/etc/passwd"}])
+
+
+@pytest.mark.parametrize("op", ["inpaint", "facefix"])
+def test_image_edit_has_video_encoder_and_optional_ostris(op):
+    command = cmd(opts(kind="image", operation=op, image_vae="ostris"))
+    assert "image_pruned_int8" in value(command, "--checkpoint")
+    assert "ostris_h3_image_vae_fp16" in value(command, "--image-vae")
+    assert "--video-vae" in command
+    assert value(command, "--frames") == "1"
+    assert value(command, "--audio") == "none"
+    assert value(command, "--mask").endswith(":feather=12")
+    assert ("--facefix" in command) == (op == "facefix")
+
+
+def test_video_edit_preserves_existing_audio_or_no_track():
+    yes = cmd(opts(operation="facefix"), source_has_audio=True)
+    no = cmd(opts(operation="facefix"), source_has_audio=False)
+    assert value(yes, "--audio").endswith("source.mp4")
+    assert value(no, "--audio") == "none"
+
+
+@pytest.mark.parametrize("steps", [2, 4])
+def test_pi_h3_uses_correct_adapter_no_video_vae(steps):
+    command = cmd(opts(operation="pi-h3", steps=steps))
+    assert f"pi_h3_1_5_{steps}step_dwd_adapter" in value(command, "--dwd-adapter")
+    assert value(command, "--sampler") == "piflow"
+    assert value(command, "--steps") == str(steps)
+    assert value(command, "--cfg") == "1.0"
+    assert "--video-vae" not in command and "--video-vae-decode" not in command
+
+
+@pytest.mark.parametrize("size", ["2b", "4b", "8b"])
+def test_plato_pinned_data_asset(size):
+    options = opts(plato=size)
+    _, files = mod.advanced_assets(options)
+    assert files["plato_key"][0] == "sfumato-ai/tela-showcase"
+    assert files["plato_key"][4] == "dataset"
+    assert len(files["plato_key"][5]) == 64
+    assert f"qwen3vl_{size}_to_h3_32b_ridge" in value(cmd(options), "--plato-key")
+
+
+def test_acceleration_is_explicit_and_nvfp4_uses_real_checkpoint():
+    command = cmd(opts(dit="nvfp4", attention="fp4", spark=True, step_cache="liteca"))
+    assert "fl2va-nvfp4.safetensors" in value(command, "--checkpoint")
+    assert "dit=nvfp4" in command and "attn=fp4" in command
+    assert value(command, "--spark") == "on"
+    assert value(command, "--step-cache") == "liteca"
+    assert value(cmd(opts(spectral="speed")), "--spectral") == "speed"
+    assert value(cmd(opts(step_cache="tea")), "--step-cache") == "tea"
+
+
+@pytest.mark.parametrize("invalid", [
+    dict(kind="image", step_cache="liteca"),
+    dict(step_cache="liteca", spectral="on"),
+    dict(operation="dub", spectral="on"),
+    dict(operation="dub", size="864x480"),
+    dict(operation="extend", extend_frames=40),
+    dict(operation="extend", extend_frames=124),
+    dict(operation="facefix", dit="nvfp4"),
+    dict(operation="pi-h3", steps=3),
+    dict(size="48x64"),
+    dict(kind="image", operation="dub"),
+    dict(kind="image", dit="bf16"),
+    dict(kind="video", image_vae="ostris"),
+])
+def test_incompatible_options_rejected_before_remote(invalid):
+    with pytest.raises(ValueError):
+        mod.validate_advanced(opts(**invalid))
+
+
+def test_media_stage_receipt_checks_ext_hash_and_size(tmp_path):
+    path = tmp_path / "source.mp4"
+    path.write_bytes(b"original")
+    _, receipt = mod.media_receipt(path, mod.VIDEO_SUFFIXES)
+    mod.validate_media(opts(operation="dub"), receipt, {})
+    assert mod.verify_input(tmp_path, "source", receipt) == path
+    path.write_bytes(b"changed!")
+    with pytest.raises(ValueError):
+        mod.verify_input(tmp_path, "source", receipt)
+    with pytest.raises(ValueError):
+        mod.validate_media(opts(operation="dub"), dict(receipt, suffix=".exe"), {})
+    with pytest.raises(ValueError):
+        mod.run_key("../escape")
+
+
+def test_volume_download_is_atomic_and_hash_checked(tmp_path):
+    data = bytes.fromhex("000000186674797069736f6d") + b"test fixture"
+    class Volume:
+        def read_file(self, key):
+            assert key == "run/result.mp4"
+            return iter([data[:6], data[6:]])
+    output = tmp_path / "output.mp4"
+    receipt = {"output_key": "run/result.mp4", "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
+    mod.download_verified(Volume(), receipt, output, "video")
+    assert output.read_bytes() == data
+    with pytest.raises(RuntimeError):
+        mod.download_verified(Volume(), dict(receipt, sha256="0"*64), output, "video")
+    assert output.read_bytes() == data and list(tmp_path.iterdir()) == [output]

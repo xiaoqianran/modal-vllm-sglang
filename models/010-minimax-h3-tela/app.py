@@ -1,11 +1,11 @@
-import base64, json, os, subprocess, time, urllib.request, urllib.error, uuid
+import base64, hashlib, json, math, os, re, subprocess, tempfile, time, urllib.request, urllib.error, uuid
 from pathlib import Path
 import modal
 
 VOLUME = modal.Volume.from_name("model-store", create_if_missing=False, version=2)
-TAG = "v0.5.25"
-ASSET = "https://github.com/sfumato-ai/tela/releases/download/v0.5.25/tela-linux-x86_64-cu134.tar.gz"
-SHA256 = "62d5e86b78e9e5e2c40c1a6c0acdfcefac2e2d70e2834cec06b63f621abf3a59"
+TAG = "v0.5.26"
+ASSET = "https://github.com/sfumato-ai/tela/releases/download/v0.5.26/tela-linux-x86_64-cu134.tar.gz"
+SHA256 = "72379e49013b21d967f68a9345c20fce5f6837e4ef264fb8cfe7caaa52f07195"
 IMAGE = (
     modal.Image.from_registry("python:3.12-slim-trixie")
     .apt_install("curl", "ca-certificates", "ffmpeg", "libstdc++6", "libgcc-s1", "libgomp1", "libnuma1", "libatomic1", "libcurl4t64", "libssl3t64", "zlib1g", "libzstd1")
@@ -200,8 +200,498 @@ class H3:
                     sample_count=len(samples))
 
 
+
+# Exact files and revisions verified against the upstream v0.5.26 source and HF API.
+BASE_REV = "7361244d1a5a44bb6d1b3e72b9b2fe3d7bba968e"
+STILL_REV = "bacff39403ac8e4a4cb6e34d5a130455b3da3bf2"
+NVFP4_REPO = "sfumato-ai/MiniMax-H3-NVFP4"
+NVFP4_REV = "35c176c2770d47b11598f28b639203665d6769e4"
+PLATO_REPO = "sfumato-ai/tela-showcase"
+PLATO_REV = "31f4e97ca83e9b800a7abc89badd358f4a84aa16"
+PLATO = {
+    "2b": ("89644892e4d85e24eaac8bacfd4f463576704203",
+           "1e54784aa33dff3dfbef02a1722ada1e32a488aa6ddfdf8bfacaaeb792c7b85f"),
+    "4b": ("ebb281ec70b05090aa6165b016eac8ec08e71b17",
+           "b32b9d8dfc277b7cfa3f98b25f382e1a90b9146f0f944540dac54dfc267bd4aa"),
+    "8b": ("0c351dd01ed87e9c1b53cbc748cba10e6187ff3b",
+           "a6f785d9ea219da6afff681029672d595da376ff27d046b00ae96dc811f60cc3"),
+}
+P_SPEC = "1.0,0.972973,0.923077,0.8,0.571429,0.333333,0.0"
+EXTEND_SPEC = "1.0,0.976744,0.947368,0.909091,0.857143,0.782609,0.666667,0.461538,0.0"
+MAX_MEDIA_BYTES = 512 * 1024 * 1024
+RUN_ROOT = "inference/minimax-h3-tela-advanced"
+VIDEO_SUFFIXES = {".mp4", ".mov", ".webm", ".mkv"}
+IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
+OPERATIONS = {"generate", "extend", "dub", "shots", "inpaint", "facefix", "pi-h3"}
+
+
+def read_shots(path):
+    if Path(path).stat().st_size > 1024 * 1024:
+        raise ValueError("Storyboard JSON exceeds 1 MiB")
+    return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+
+
+def validate_shots(value):
+    if isinstance(value, dict) and set(value) == {"shots"}:
+        value = value["shots"]
+    if not isinstance(value, list) or not 1 <= len(value) <= 64:
+        raise ValueError("Storyboard needs 1..64 shots")
+    allowed = {"prompt", "prompt_neg", "frames", "seconds", "seed", "cfg", "chain", "continue"}
+    total = 0
+    for shot in value:
+        if not isinstance(shot, dict) or set(shot) - allowed:
+            raise ValueError("Shot only accepts prompt/prompt_neg/frames/seconds/seed/cfg/chain (no remote paths)")
+        if not isinstance(shot.get("prompt"), str) or not shot["prompt"].strip():
+            raise ValueError("Each shot needs a prompt")
+        if "prompt_neg" in shot and not isinstance(shot["prompt_neg"], str):
+            raise ValueError("prompt_neg must be text")
+        if "seed" in shot and type(shot["seed"]) is not int:
+            raise ValueError("seed must be an integer")
+        if "cfg" in shot and (type(shot["cfg"]) not in (int, float) or not math.isfinite(shot["cfg"]) or not 1 <= shot["cfg"] <= 5):
+            raise ValueError("cfg must be 1..5")
+        if any(type(shot[k]) is not bool for k in ("chain", "continue") if k in shot):
+            raise ValueError("chain/continue must be booleans")
+        if "frames" in shot and "seconds" in shot:
+            raise ValueError("Use frames or seconds per shot, not both")
+        if "seconds" in shot:
+            seconds = shot["seconds"]
+            if type(seconds) not in (int, float) or not math.isfinite(seconds) or not 0 < seconds <= 15:
+                raise ValueError("Shot seconds must be in (0,15]")
+            total += math.ceil(seconds * 24) + 17
+        else:
+            frames = shot.get("frames", 124)
+            if type(frames) is not int or not 5 <= frames <= 362 or (frames - 5) % 17:
+                raise ValueError("Shot frames must be 5+17k, up to 362")
+            total += frames
+    if total > 1024:
+        raise ValueError("Storyboard exceeds the bounded 1024-frame budget")
+    return value
+
+
+def validate_advanced(spec):
+    """Validate before CPU preparation or a paid worker; repeat inside RPC."""
+    kind, operation = spec["kind"], spec["operation"]
+    assets(kind)
+    if operation not in OPERATIONS:
+        raise ValueError(f"Unknown operation: {operation}")
+    if operation in {"extend", "dub", "shots", "pi-h3"} and kind != "video":
+        raise ValueError(f"{operation} requires kind=video")
+    if operation == "shots":
+        validate_shots(spec["shots"])
+    elif not spec["prompt"].strip():
+        raise ValueError("Prompt is required")
+    if spec["size"]:
+        m = re.fullmatch(r"(\d+)x(\d+)", spec["size"])
+        if not m or not all(32 <= int(n) <= 8192 and int(n) % 32 == 0 for n in m.groups()) or math.prod(map(int, m.groups())) > (17_000_000 if kind == "image" else 4_200_000):
+            raise ValueError("size must be WxH in multiples of 32, up to 8192 per side, 17 MP still or 4.2 MP video")
+        if operation == "dub":
+            raise ValueError("Dub preserves source geometry; omit --size")
+    if kind == "video" and operation in {"generate", "extend", "pi-h3"}:
+        frames = spec["frames"]
+        if type(frames) is not int or not 5 <= frames <= 362 or (frames - 5) % 17:
+            raise ValueError("Video frames must be 5+17k, up to 362")
+    if operation == "extend":
+        n = spec["extend_frames"]
+        if n <= 0 or ((n - 5) % 17 and (n - 39) % 51) or n >= spec["frames"]:
+            raise ValueError("Extend lock must follow 5+17k or 39+51k and be shorter than output")
+    if spec["plato"] not in {"off", *PLATO} or spec["step_cache"] not in {"off", "tea", "liteca"}:
+        raise ValueError("Invalid Plato encoder or step cache")
+    if spec["spectral"] not in {"off", "on", "speed"} or spec["dit"] not in {"auto", "int8", "bf16", "nvfp4", "nvfp4a8"}:
+        raise ValueError("Invalid spectral or DiT precision")
+    if spec["attention"] not in {"auto", "fp8", "int8", "fp4"}:
+        raise ValueError("Invalid attention precision")
+    if spec["image_vae"] not in {"minimax", "ostris"} or (kind != "image" and spec["image_vae"] != "minimax"):
+        raise ValueError("Ostris VAE is a single-frame image option")
+    if not 0 <= spec["steps"] <= 50:
+        raise ValueError("steps must be 0 (upstream default) or 1..50")
+    if operation != "generate":
+        if spec["spectral"] != "off" or spec["step_cache"] != "off":
+            raise ValueError("Spectral/step-cache are exposed only for plain generation; masks/continuation/DWD can disable them upstream")
+        if spec["dit"] not in {"auto", "int8"}:
+            raise ValueError("Advanced video tasks use the verified INT8 base and adapters")
+        if operation != "pi-h3" and spec["steps"]:
+            raise ValueError("This task uses its verified distilled schedule; don't override steps")
+    if spec["step_cache"] != "off" and spec["spectral"] != "off":
+        raise ValueError("Step cache and spectral tracing are mutually exclusive in Tela")
+    if spec["step_cache"] == "liteca" and (spec["steps"] or (6 if kind == "image" else 25)) < 10:
+        raise ValueError("LiteCa requires at least 10 deterministic Euler steps")
+    if operation == "pi-h3" and spec["steps"] not in {0, 2, 4}:
+        raise ValueError("pi-H3 1.5 DWD supports verified 2/4-step adapters only")
+    if not 0 <= spec["denoise"] <= 1 or not 0 <= spec["feather"] <= 256:
+        raise ValueError("denoise must be 0..1; feather 0..256 pixels")
+    # The worker is exclusively RTX PRO 6000 Blackwell; no misleading FP4-on-Ada fallback.
+    if spec["dit"] == "bf16" and kind == "image":
+        raise ValueError("H3-Image BF16 checkpoint is not provided by this adapter")
+
+
+def advanced_assets(spec):
+    """Role -> (repo, revision, filename, destination-prefix, repo-type, optional SHA)."""
+    validate_advanced(spec)
+    kind, op = spec["kind"], spec["operation"]
+    only_still = kind == "image"
+    model = "image" if only_still else ("ref2va" if op in {"dub", "shots", "inpaint", "facefix"} else "fl2va")
+    dit = spec["dit"]
+    dit = ("int8" if only_still or op != "generate" else "bf16") if dit == "auto" else dit
+    if dit in {"nvfp4", "nvfp4a8"}:
+        ckpt = (NVFP4_REPO, NVFP4_REV, f"dit/minimax-h3-{model}-nvfp4.safetensors", "", "model", "")
+    else:
+        name = f"minimax_h3_{model}_{'bf16' if dit == 'bf16' else 'pruned_int8_convrot'}.safetensors"
+        ckpt = (STILL if only_still else BASE, STILL_REV if only_still else BASE_REV,
+                "diffusion_models/" + name, "", "model", "")
+    def base(name):
+        return (BASE, BASE_REV, name, "", "model", "")
+    files = {"checkpoint": ckpt}
+    if (not only_still and op != "pi-h3") or op in {"inpaint", "facefix"}:
+        files["video_vae"] = base("vae/minimax_h3_video_vae_fp16.safetensors")
+    if not only_still:
+        files["audio_vae"] = base("vae/minimax_h3_audio_vae_fp32.safetensors")
+    if only_still:
+        if spec["image_vae"] == "ostris":
+            files["image_vae"] = ("ostris/ostris_h3_image_vae", "98d01c458011fb20f48c27a81ec260729daf4a3f",
+                                  "ostris_h3_image_vae_fp16.safetensors", "vae", "model", "")
+        else:
+            files["image_vae"] = (STILL, STILL_REV, "vae/minimax_h3_image_vae_fp16.safetensors", "", "model", "")
+    if op == "extend":
+        files["lora"] = base("loras/minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors")
+    elif not only_still and op in {"dub", "shots", "inpaint", "facefix"}:
+        files["lora"] = base("loras/pika_h3_flex_ref2va_v1_bf16.safetensors")
+    elif op == "pi-h3":
+        steps = spec["steps"] or 4
+        files["dwd"] = ("Lakonik/pi-H3", "dc5e89e06d898f014f705e6b1108fa5b25f3b396",
+                        f"pi_h3_1_5_{steps}step_dwd_adapter_int8_convrot.safetensors", "loras", "model", "")
+    if spec["plato"] != "off":
+        size = spec["plato"]
+        files["plato_key"] = (PLATO_REPO, PLATO_REV, f"plato-keys/keys/qwen3vl_{size}_to_h3_32b_ridge.safetensors",
+                              "", "dataset", PLATO[size][1])
+    return dit, files
+
+
+def asset_path(item, *, download=False):
+    repo, rev, name, prefix, repo_type, digest = item
+    path = MODELS / prefix / name
+    found = path if path.is_file() else cached(repo, str(Path(prefix) / name)) if not digest and not prefix else None
+    if found is None:
+        if not download:
+            raise FileNotFoundError(f"Missing asset {repo}/{name}; run CPU preparation first")
+        from huggingface_hub import hf_hub_download
+        found = Path(hf_hub_download(repo, filename=name, local_dir=str(MODELS / prefix),
+                                     revision=rev, repo_type=repo_type))
+    if digest:
+        with found.open("rb") as f:
+            if hashlib.file_digest(f, "sha256").hexdigest() != digest:
+                raise ValueError(f"Plato Key SHA-256 mismatch: {found}")
+    if found.stat().st_size <= 0:
+        raise ValueError(f"Empty asset: {found}")
+    return found
+
+
+def advanced_encoder(spec, *, download=False):
+    size = spec["plato"]
+    if size != "off":
+        rev = PLATO[size][0]
+        donor = MODELS / "text_encoders" / f"Qwen3-VL-{size.upper()}-Instruct-{rev[:12]}"
+        if download:
+            from huggingface_hub import snapshot_download
+            snapshot_download(repo_id=f"Qwen/Qwen3-VL-{size.upper()}-Instruct", revision=rev,
+                              local_dir=str(donor), allow_patterns=["*.safetensors", "*.json"])
+        if not (donor / "config.json").is_file() or not (
+            (donor / "model.safetensors").is_file() or (donor / "model.safetensors.index.json").is_file()
+        ):
+            raise FileNotFoundError(f"Missing donor encoder at {donor}")
+        index = donor / "model.safetensors.index.json"
+        if index.is_file():
+            shards = set(json.loads(index.read_text(encoding="utf-8"))["weight_map"].values())
+            if not shards or not all((donor / name).is_file() for name in shards):
+                raise FileNotFoundError(f"Incomplete donor encoder shard set: {donor}")
+        return donor
+    encoder = MODELS / "text_encoders/qwen3vl_32b_minimax_h3_bf16.safetensors"
+    alternate = Path("/volume/inference/models/002-pika-h3-flex/sglang/materialized_models/Pika-Labs__Pika-H3-Flex-f4ad197ea25b1ad1/FL2VA/text_encoder")
+    if encoder.is_file():
+        return encoder
+    if (alternate / "model.safetensors.index.json").is_file():
+        return alternate
+    return asset_path((BASE, BASE_REV, "text_encoders/qwen3vl_32b_minimax_h3_bf16.safetensors", "", "model", ""), download=download)
+
+
+@app.function(image=PREP_IMAGE, volumes={"/volume": VOLUME}, timeout=7200, startup_timeout=600, retries=0)
+def prepare_advanced(spec: dict):
+    _, files = advanced_assets(spec)
+    resolved = {k: str(asset_path(v, download=True)) for k, v in files.items()}
+    resolved["encoder"] = str(advanced_encoder(spec, download=True))
+    VOLUME.commit()
+    return resolved
+
+
+def advanced_command(spec, paths, output, prompt_file, source=None, mask=None, storyboard=None, source_has_audio=False):
+    dit, _ = advanced_assets(spec)
+    kind, op = spec["kind"], spec["operation"]
+    image = kind == "image"
+    cmd = ["tela", "render", "--checkpoint", str(paths["checkpoint"]), "--text-encoder", str(paths["encoder"]),
+           "--quant", f"dit={dit}", "--quant", "text=bf16", "--preview", "off", "--lora", "none",
+           "--spark", "on" if spec["spark"] else "off", "--seed", str(spec["seed"])]
+    for key, flag in (("image_vae", "image-vae"), ("video_vae", "video-vae"), ("audio_vae", "audio-vae"),
+                      ("plato_key", "plato-key"), ("dwd", "dwd-adapter")):
+        if key in paths:
+            cmd += ["--" + flag, str(paths[key])]
+    if "video_vae" in paths:
+        cmd += ["--video-vae-decode", str(paths["video_vae"]), "--quant", "vae-video-dec=fp16", "--quant", "vae-video-enc=fp16"]
+    if "lora" in paths:
+        cmd += ["--lora", str(paths["lora"]) + ":1.0:fold"]
+    if spec["attention"] != "auto":
+        cmd += ["--quant", "attn=" + spec["attention"]]
+    if spec["step_cache"] != "off":
+        cmd += ["--step-cache", spec["step_cache"]]
+    if spec["spectral"] != "off":
+        cmd += ["--spectral", spec["spectral"]]
+    if op == "pi-h3":
+        cmd += ["--sampler", "piflow", "--steps", str(spec["steps"] or 4), "--shift", "12/3", "--cfg", "1.0"]
+    elif op == "extend":
+        cmd += ["--sampler", "euler", "--shift", "6/3", "--cfg", "1.0", "--knots", EXTEND_SPEC]
+    elif "lora" in paths:
+        cmd += ["--sampler", "lcm", "--cfg", "1.0", "--knots", P_SPEC]
+    elif image:
+        cmd += ["--sampler", "euler", "--cfg", "1.0"]
+        if spec["steps"]:
+            cmd += ["--steps", str(spec["steps"])]
+    else:
+        cmd += ["--sampler", "euler", "--steps", str(spec["steps"] or 25), "--shift", "6/3",
+                "--cfg", "4.5", "--prompt-neg", "blurry, distorted, low quality"]
+    if image:
+        cmd += ["--frames", "1", "--audio", "none"]
+    elif op not in {"dub", "inpaint", "facefix", "shots"}:
+        cmd += ["--frames", str(spec["frames"]), "--audio", "generate"]
+    if spec["size"]:
+        cmd += ["--size", spec["size"]]
+    elif op in {"generate", "pi-h3", "shots"}:
+        cmd += ["--size", "2048x1152" if image else "864x480"]
+    if op == "shots":
+        cmd += ["--shots", "@" + str(storyboard), "--frames", "124", "--audio", "generate"]
+    else:
+        cmd += ["--prompt", "@" + str(prompt_file)]
+    if op == "extend":
+        cmd += ["--extend", f"{source}:{spec['extend_frames']}"]
+    elif op == "dub":
+        cmd += ["--dub", str(source)]
+    elif op in {"inpaint", "facefix"}:
+        cmd += ["--canvas", str(source), "--mask", f"{mask}:feather={spec['feather']}",
+                "--denoise", str(spec["denoise"])]
+        if op == "facefix":
+            cmd += ["--facefix", "on"]
+        # Tela auto resolves canvas audio; explicit preservation avoids silent edits.
+        if not image:
+            cmd += ["--audio", str(source) if source_has_audio else "none"]
+    return cmd + ["-o", str(output)]
+
+
+
+def file_sha(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def media_receipt(value, extensions):
+    path = Path(value).expanduser().resolve()
+    suffix, size = path.suffix.lower(), path.stat().st_size
+    if not path.is_file() or suffix not in extensions or not 0 < size <= MAX_MEDIA_BYTES:
+        raise ValueError(f"Expected a nonempty supported media file <=512 MiB: {path}")
+    return path, {"suffix": suffix, "bytes": size, "sha256": file_sha(path)}
+
+
+def validate_media(spec, source, mask):
+    kind, op = spec["kind"], spec["operation"]
+    need_source = op in {"extend", "dub", "inpaint", "facefix"}
+    need_mask = op in {"inpaint", "facefix"}
+    if bool(source) != need_source or bool(mask) != need_mask:
+        raise ValueError(f"{op}: source={need_source}, mask={need_mask}")
+    source_extensions = IMAGE_SUFFIXES if kind == "image" else VIDEO_SUFFIXES
+    mask_extensions = IMAGE_SUFFIXES | (VIDEO_SUFFIXES if kind == "video" else set())
+    total = 0
+    for item, extensions in ((source, source_extensions), (mask, mask_extensions)):
+        if not item:
+            continue
+        if (not isinstance(item, dict) or set(item) != {"suffix", "bytes", "sha256"}
+                or item["suffix"] not in extensions or type(item["bytes"]) is not int
+                or not 0 < item["bytes"] <= MAX_MEDIA_BYTES
+                or not re.fullmatch(r"[0-9a-f]{64}", item["sha256"])):
+            raise ValueError("Invalid media receipt")
+        total += item["bytes"]
+    if total > MAX_MEDIA_BYTES:
+        raise ValueError("Combined input media exceed 512 MiB")
+
+
+def run_key(run_id):
+    if not re.fullmatch(r"[0-9a-f]{32}", run_id):
+        raise ValueError("Invalid H3 run ID")
+    return f"{RUN_ROOT}/{run_id}"
+
+
+def verify_input(directory, name, receipt):
+    if not receipt:
+        return None
+    path = directory / (name + receipt["suffix"])
+    if path.stat().st_size != receipt["bytes"] or file_sha(path) != receipt["sha256"]:
+        raise ValueError(f"Staged {name} differs from local upload")
+    return path
+
+
+def check_media_geometry(path, kind):
+    """Check actual video/image streams; bound source duration and decode size."""
+    result = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
+                             "stream=codec_type,width,height:format=duration", "-of", "json", str(path)],
+                            capture_output=True, text=True, check=True, timeout=30)
+    info = json.loads(result.stdout)
+    video = next((x for x in info.get("streams", []) if x.get("codec_type") == "video"), None)
+    if not video or video["width"] <= 0 or video["height"] <= 0:
+        raise ValueError(f"No readable image/video stream in {path.name}")
+    if video["width"] * video["height"] > (17_000_000 if kind == "image" else 4_200_000):
+        raise ValueError("Source resolution exceeds image/video budget")
+    if kind == "video" and path.suffix in VIDEO_SUFFIXES:
+        duration = float(info.get("format", {}).get("duration", "nan"))
+        if not math.isfinite(duration) or not 0 < duration <= 45:
+            raise ValueError("Source video must have a bounded duration <=45 s")
+    return any(x.get("codec_type") == "audio" for x in info.get("streams", []))
+
+
+def video_packet_hash(path):
+    """FFmpeg hash muxer hashes encoded packets with stream copy, not decoded pixels."""
+    return subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:v:0",
+                           "-c", "copy", "-f", "hash", "-hash", "sha256", "-"],
+                          capture_output=True, text=True, check=True, timeout=120).stdout.strip()
+
+
+def output_receipt(path, kind):
+    size = path.stat().st_size
+    if not 0 < size <= MAX_MEDIA_BYTES:
+        raise RuntimeError(f"H3 output is empty or exceeds 512 MiB: {size}")
+    with path.open("rb") as f:
+        header = f.read(12)
+    if kind == "image" and not header.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise RuntimeError("Invalid PNG output")
+    if kind == "video" and header[4:8] != b"ftyp":
+        raise RuntimeError("Invalid MP4 output")
+    return {"bytes": size, "sha256": file_sha(path)}
+
+
+@app.function(image=IMAGE, gpu="RTX-PRO-6000", memory=49152, cpu=4,
+              volumes={"/volume": VOLUME}, timeout=3600, startup_timeout=600,
+              scaledown_window=10, max_containers=1, min_containers=0,
+              buffer_containers=0, single_use_containers=True, retries=0)
+def render_advanced(spec: dict, run_id: str, source: dict, mask: dict):
+    validate_advanced(spec)
+    validate_media(spec, source, mask)
+    key = run_key(run_id)
+    run_directory = Path("/volume") / key
+    run_directory.mkdir(parents=True, exist_ok=True)
+    src = verify_input(run_directory, "source", source)
+    msk = verify_input(run_directory, "mask", mask)
+    source_has_audio = check_media_geometry(src, spec["kind"]) if src else False
+    if msk:
+        check_media_geometry(msk, spec["kind"])
+    _, files = advanced_assets(spec)
+    paths = {k: asset_path(item) for k, item in files.items()}
+    paths["encoder"] = advanced_encoder(spec)
+    suffix = ".png" if spec["kind"] == "image" else ".mp4"
+    output = run_directory / ("result" + suffix)
+    temporary = run_directory / ("result.part" + suffix)
+    if output.exists() or temporary.exists():
+        raise FileExistsError("H3 run ID already has an output; choose a fresh run")
+    with tempfile.TemporaryDirectory(prefix="tela-h3-") as d:
+        directory = Path(d)
+        prompt_file = directory / "prompt.txt"
+        prompt_file.write_text(spec["prompt"], encoding="utf-8")
+        storyboard = directory / "storyboard.json"
+        if spec["operation"] == "shots":
+            storyboard.write_text(json.dumps(validate_shots(spec["shots"]), ensure_ascii=False), encoding="utf-8")
+        command = advanced_command(spec, paths, temporary, prompt_file, src, msk, storyboard, source_has_audio)
+        hub = CACHE if any(CACHE.glob("models--*")) else CACHE / "hub"
+        env = dict(os.environ, TELA_MODELS=str(MODELS), COMFYUI_MODELS=str(MODELS),
+                   HF_HUB_CACHE=str(hub), HF_HOME=str(CACHE), TELA_OFFLINE="1", HF_HUB_OFFLINE="1")
+        start = time.perf_counter()
+        subprocess.run(command, env=env, check=True, timeout=3300)
+        receipt = output_receipt(temporary, spec["kind"])
+        output_has_audio = check_media_geometry(temporary, spec["kind"])
+        if spec["operation"] == "dub":
+            if not output_has_audio or video_packet_hash(src) != video_packet_hash(temporary):
+                raise RuntimeError("Dubbing did not preserve the encoded video or did not produce audio")
+        elif spec["operation"] in {"inpaint", "facefix"} and spec["kind"] == "video":
+            if output_has_audio != source_has_audio:
+                raise RuntimeError("Video edit unexpectedly changed audio track presence")
+        temporary.replace(output)
+        result = dict(receipt, seconds=time.perf_counter() - start, run_id=run_id,
+                      output_key=f"{key}/{output.name}", operation=spec["operation"], version=TAG)
+        (run_directory / "receipt.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+        VOLUME.commit()
+        return result
+
+
+def download_verified(volume, receipt, output, kind):
+    with tempfile.NamedTemporaryFile(dir=output.parent, prefix=output.name + ".", suffix=".part", delete=False) as stream:
+        temporary = Path(stream.name)
+    try:
+        with temporary.open("wb") as stream:
+            for chunk in volume.read_file(receipt["output_key"]):
+                stream.write(chunk)
+        actual = output_receipt(temporary, kind)
+        if actual != {k: receipt[k] for k in ("sha256", "bytes")}:
+            raise RuntimeError("H3 output failed SHA-256/size verification")
+        temporary.replace(output)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def run_advanced_local(spec, source_path, mask_path):
+    validate_advanced(spec)
+    extensions = IMAGE_SUFFIXES if spec["kind"] == "image" else VIDEO_SUFFIXES
+    source_file, source = media_receipt(source_path, extensions) if source_path else (None, {})
+    mask_file, mask = media_receipt(mask_path, IMAGE_SUFFIXES | VIDEO_SUFFIXES) if mask_path else (None, {})
+    validate_media(spec, source, mask)
+    run_id = uuid.uuid4().hex
+    key = run_key(run_id)
+    print(f"H3 advanced run ID: {run_id}", flush=True)
+    prepare_advanced.remote(spec)
+    if source or mask:
+        with VOLUME.batch_upload() as batch:
+            if source:
+                batch.put_file(str(source_file), f"{key}/source{source['suffix']}")
+            if mask:
+                batch.put_file(str(mask_file), f"{key}/mask{mask['suffix']}")
+    result = render_advanced.remote(spec, run_id, source, mask)
+    directory = Path(__file__).resolve().parents[2] / "outputs" / "minimax-h3-tela" / spec["operation"]
+    directory.mkdir(parents=True, exist_ok=True)
+    output = directory / (run_id + (".png" if spec["kind"] == "image" else ".mp4"))
+    expected = f"{key}/result{output.suffix}"
+    if result.get("run_id") != run_id or result.get("output_key") != expected:
+        raise RuntimeError("H3 receipt does not match submitted run")
+    download_verified(VOLUME, result, output, spec["kind"])
+    output.with_suffix(".metrics.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+    print(json.dumps(dict(result, output=str(output))), flush=True)
+
+
 @app.local_entrypoint()
-def main(prompt: str, kind: str = "video", size: str = "", seed: int = 1101, frames: int = 124, benchmark: bool = False, count: int = 2):
+def main(prompt: str = "", kind: str = "video", size: str = "", seed: int = 1101,
+         frames: int = 124, benchmark: bool = False, count: int = 2, operation: str = "generate",
+         source: str = "", mask: str = "", shots: str = "", extend_frames: int = 39,
+         denoise: float = 0.65, feather: int = 12, plato: str = "off", step_cache: str = "off",
+         spectral: str = "off", spark: bool = False, dit: str = "auto", attention: str = "auto",
+         steps: int = 0, image_vae: str = "minimax"):
+    if operation not in {"inpaint", "facefix"} and (denoise != 0.65 or feather != 12):
+        raise ValueError("--denoise and --feather are edit-only")
+    if operation != "extend" and extend_frames != 39:
+        raise ValueError("--extend-frames requires --operation extend")
+    advanced = (operation != "generate" or source or mask or shots or plato != "off" or step_cache != "off"
+                or spectral != "off" or spark or dit != "auto" or attention != "auto" or steps or image_vae != "minimax")
+    if advanced:
+        if benchmark:
+            raise ValueError("benchmark is for the original warm-server path, not standalone advanced render")
+        if shots and operation != "shots":
+            raise ValueError("--shots requires --operation shots")
+        if operation == "shots" and not shots:
+            raise ValueError("--operation shots requires --shots path.json")
+        spec = dict(kind=kind, operation=operation, prompt=prompt, size=size, seed=seed, frames=frames,
+                    shots=read_shots(shots) if shots else [], extend_frames=extend_frames, denoise=denoise,
+                    feather=feather, plato=plato, step_cache=step_cache, spectral=spectral, spark=spark,
+                    dit=dit, attention=attention, steps=steps, image_vae=image_vae)
+        return run_advanced_local(spec, source, mask)
     assets(kind)
     if not prompt.strip():
         raise ValueError("Prompt is required")

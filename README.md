@@ -281,6 +281,10 @@ uv run python run.py resume outputs/006-moss-pika-demo/001-main
 同模型持续排队通常能复用热容器；空闲后按模型配置缩容，后续请求可能恢复已有快照，也可能在新 Worker 类型上重新捕获。
 详见 [工作流说明](docs/workflow-runner.md)。 版本专属探针、跨平台源码身份及大文件恢复的设计与实测见 [运行时可靠性设计](docs/runtime-reliability-design.md)。
 
+### Tela native models
+
+[Tela 原生模型目录、版本及验收](docs/tela-native-models.md)：独立原生入口先离线验证，不会自动注册为生产 Task/Studio 服务。
+
 ## 5. 新增模型
 
 使用 [接入指南](docs/add-model.md)。生成器创建模型配置、部署/下载入口、单模型 workflow 与
