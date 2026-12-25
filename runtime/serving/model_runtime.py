@@ -315,7 +315,7 @@ class ModelRuntime:
             from runtime.serving.preview_batch import SerializedCommitVolume
             from runtime.serving.preview_delivery import DeliveryWake
             from runtime.delivery.v3 import notify
-            self.volume = SerializedCommitVolume(self.volume)
+            self.volume = SerializedCommitVolume(self.volume, can_coalesce=self._has_concurrent_outputs)
             self.delivery_wake = DeliveryWake(lambda events: [
                 notify(event["id"], event["app"]) for event in events])
         if spec["kind"] in {"image", "video"}:
@@ -473,6 +473,10 @@ class ModelRuntime:
             "resources": self.resources.snapshot(),
         }
 
+    def _has_concurrent_outputs(self):
+        with self.output_condition:
+            return len(self.active_outputs) > 1
+
     @contextmanager
     def _claim_output(self, prefix, item_id):
         """Hold the local output identity until its durable publication finishes.
@@ -526,7 +530,6 @@ class ModelRuntime:
 
     def _execute_one(self, item, prefix, telemetry, requested):
         spec = self.spec
-        image_pipeline = spec["kind"] == "image"
         timings = {}
         metadata = Path("/data").joinpath(*prefix.split("/"), item["id"] + ".json")
         started = time.perf_counter()
@@ -556,13 +559,9 @@ class ModelRuntime:
             # The output identity is still held by generate_one.
             if isinstance(record, Future):
                 before = time.perf_counter()
-                if image_pipeline:
-                    with telemetry.span("save", operation="await_publication"):
-                        record = record.result()
-                else:
-                    # Video telemetry is sealed before the completed commit.
-                    # Receipt latency remains in the structured completion log.
-                    record = record.result()
+                # Telemetry is sealed before the completed receipt. Keep the
+                # full publication latency in the structured completion log.
+                record = record.result()
                 timings["publication_wait_seconds"] = time.perf_counter() - before
                 if "batch_commit_seconds" in record:
                     timings["publication_commit_seconds"] = record["batch_commit_seconds"]

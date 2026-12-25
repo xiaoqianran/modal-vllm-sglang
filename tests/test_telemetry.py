@@ -318,12 +318,19 @@ class TelemetryTests(unittest.TestCase):
         recorder = Recorder(self.writer(cloud=True), task_id="006-demo/001-main")
         volume = Mock()
         volume.commit.side_effect = [None, None, None, OSError("telemetry commit failed")]
-        with patch("runtime.serving.inference_execution.Path", wraps=Path) as paths, \
+        from unittest.mock import DEFAULT
+        # Force the optional manifest onto the separate retry path; the
+        # normal image path now shares the completed receipt's commit.
+        with patch.object(recorder.writer, "publish",
+                          wraps=recorder.writer.publish,
+                          side_effect=[TimeoutError("stage failed"), DEFAULT]), \
+                patch("runtime.serving.inference_execution.Path", wraps=Path) as paths, \
                 patch("runtime.serving.inference_api.ImageGenerationClient") as images:
             paths.side_effect = lambda value: self.root / "cloud" if value == "/data" else Path(value)
             images.return_value.generate.return_value = (PNG, ".png")
             result = next(execute(SPEC, [{"id": "001", "prompt": "boat", "seed": 1}],
                                   "model-results/test", volume, recorder=recorder))
         self.assertEqual(result["status"], "completed")
+        self.assertEqual(volume.commit.call_count, 4)
         self.assertEqual(result["telemetry_error"], "OSError")
         self.assertTrue((self.root / "cloud/model-results/test/001.png").is_file())

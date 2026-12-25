@@ -141,7 +141,7 @@ class SerializedCommitVolume:
     executes the physical commit on behalf of the pending group; all other
     callers wait for that exact receipt. No extra service or worker thread.
     """
-    def __init__(self, volume, *, coalesce_seconds=None):
+    def __init__(self, volume, *, coalesce_seconds=None, can_coalesce=None):
         from threading import Condition
         if coalesce_seconds is not None and coalesce_seconds < 0:
             raise ValueError("Invalid commit coalescing interval")
@@ -150,11 +150,16 @@ class SerializedCommitVolume:
         self.pending = []
         self.active = False
         self.coalesce_seconds = coalesce_seconds
+        self.can_coalesce = can_coalesce
         self.last_commit_seconds = 0.0
 
     def _coalesce_window(self):
         if self.coalesce_seconds is not None:
             return self.coalesce_seconds
+        # A lone generation cannot reach its next barrier before this one
+        # returns. Never delay it in anticipation of an unrelated arrival.
+        if self.can_coalesce is not None and not self.can_coalesce():
+            return 0.0
         # Production logs show that the media writer frequently registers
         # 35-50 ms after the next submitting checkpoint. At a multi-second
         # physical commit cost, a bounded window avoids an extra full RPC.

@@ -68,6 +68,7 @@ def execute(spec, items, prefix, volume, cache_fingerprint="unverified", recorde
     if not prepared or len({x[0]["id"].lower() for x in prepared}) != len(prepared):
         raise ValueError("Nonempty batch with unique IDs required")
     kind = spec["kind"]
+    media_first = kind in {"image", "video"}
     if kind not in {"image", "video", "audio"}:
         raise ValueError(f"Unsupported inference kind: {kind}")
     suffixes = AUDIO_SUFFIXES if kind == "audio" else MEDIA_SUFFIXES
@@ -160,7 +161,7 @@ def execute(spec, items, prefix, volume, cache_fingerprint="unverified", recorde
                 # A previous publication can fail while this checkpoint is
                 # waiting for the shared commit lock. Do not send another POST
                 # after observing that failure.
-                if spec["kind"] == "video" and result_writer is not None:
+                if result_writer is not None:
                     try:
                         result_writer.check()
                     except RuntimeError:
@@ -241,7 +242,7 @@ def execute(spec, items, prefix, volume, cache_fingerprint="unverified", recorde
                     # The media barrier has succeeded. Stage the optional
                     # telemetry manifest before the completed barrier so both
                     # are persisted by the same physical commit.
-                    if spec["kind"] == "video":
+                    if media_first:
                         stage_telemetry(telemetry, row)
                     row["status"] = "completed"
                     atomic_json(metadata, row)
@@ -265,20 +266,19 @@ def execute(spec, items, prefix, volume, cache_fingerprint="unverified", recorde
         with telemetry.span("save", bytes=len(data)) as fields:
             fields["commit_ms"] = commit_ms
             atomic_json(metadata, record)
-            if spec["kind"] != "video":
+            if not media_first:
                 commit_checkpoint("collecting")
             from runtime.utils.files import atomic_write
             if not target.exists():
                 atomic_write(target, data)
-            if spec["kind"] == "video":
-                # Large-video fallback has the same media-before-receipt
-                # durability boundary as the bounded background writer.
+            if media_first:
+                # Match the bounded writer: persist media before completion.
                 commit_checkpoint("collecting")
             else:
                 record["status"] = "completed"
                 atomic_json(metadata, record)
                 commit_checkpoint("completed")
-        if spec["kind"] == "video":
+        if media_first:
             stage_telemetry(telemetry, record)
             record["status"] = "completed"
             atomic_json(metadata, record)

@@ -551,3 +551,87 @@ def test_optional_telemetry_failure_does_not_prevent_video_completion(tmp_path, 
         assert runtime.volume.volume.commit.call_count == 4
     finally:
         writer.close()
+
+
+@pytest.mark.parametrize("oversized", [False, True])
+@pytest.mark.parametrize("failure", [False, True])
+def test_image_telemetry_shares_completed_commit(tmp_path, oversized, failure):
+    from runtime.telemetry.storage import Writer
+    from runtime.serving.preview_batch import MAX_ORIGINAL
+
+    runtime = make_runtime(tmp_path)
+    writer = Writer(tmp_path / "telemetry", relative="telemetry")
+    runtime.telemetry = Recorder(writer, task_id="task", job_key="job")
+    path = metadata(tmp_path, "first")
+    observed = []
+
+    def commit():
+        row = files.read_json(path)
+        observed.append(row["status"])
+        if row["status"] != "submitting":
+            assert path.with_suffix(".png").read_bytes() == PNG
+        if row["status"] == "completed" and not failure:
+            manifest = files.read_json(tmp_path / row["telemetry"]["manifest_path"])
+            assert manifest["final"] and manifest["complete"] and manifest["paths"]
+
+    runtime.volume.volume.commit.side_effect = commit
+    try:
+        with patch("runtime.serving.inference_execution.Path", side_effect=mounted(tmp_path)), \
+             patch("runtime.serving.model_runtime.Path", side_effect=mounted(tmp_path)), \
+             patch("modal.current_input_id", return_value="in-test"), \
+             patch("runtime.serving.preview_batch.MAX_ORIGINAL", 1 if oversized else MAX_ORIGINAL), \
+             patch.object(ImageGenerationClient, "generate", return_value=(PNG, ".png")), \
+             patch.object(writer, "publish", wraps=writer.publish) as publish, \
+             patch.object(writer, "publish_async") as fallback:
+            if failure:
+                publish.side_effect = OSError("unavailable")
+            row = run(runtime, item("first"))
+            assert row["status"] == "completed"
+            assert observed == ["submitting", "collecting", "completed"]
+            assert fallback.call_count == int(failure)
+            if failure:
+                assert row["telemetry_error"] == "OSError"
+    finally:
+        runtime.result_writer.close()
+        writer.close()
+
+
+def test_commit_window_only_waits_for_another_active_output(tmp_path):
+    runtime = make_runtime(tmp_path)
+    try:
+        volume = SerializedCommitVolume(Mock(), can_coalesce=runtime._has_concurrent_outputs)
+        volume.last_commit_seconds = 2
+        with runtime._claim_output(PREFIX, "first"):
+            assert volume._coalesce_window() == 0
+            with runtime._claim_output(PREFIX, "second"):
+                assert volume._coalesce_window() == .100
+            assert volume._coalesce_window() == 0
+    finally:
+        runtime.result_writer.close()
+
+
+def test_image_writer_failure_during_submit_barrier_blocks_post(tmp_path):
+    runtime = make_runtime(tmp_path)
+    path = metadata(tmp_path, "first")
+    states = []
+
+    def commit():
+        states.append(files.read_json(path)["status"])
+        if states[-1] == "submitting":
+            with runtime.result_writer.cv:
+                runtime.result_writer.error = OSError("previous publication failed")
+
+    runtime.volume.volume.commit.side_effect = commit
+    try:
+        with patch("runtime.serving.inference_execution.Path", side_effect=mounted(tmp_path)), \
+             patch("runtime.serving.model_runtime.Path", side_effect=mounted(tmp_path)), \
+             patch("modal.current_input_id", return_value="in-test"), \
+             patch.object(ImageGenerationClient, "generate") as generate:
+            with pytest.raises(RuntimeError, match="Preview writer failed"):
+                run(runtime, item("first"))
+            generate.assert_not_called()
+            assert states == ["submitting", "pending"]
+            assert not runtime.active_outputs
+    finally:
+        with pytest.raises(RuntimeError, match="Preview writer failed"):
+            runtime.result_writer.close()
