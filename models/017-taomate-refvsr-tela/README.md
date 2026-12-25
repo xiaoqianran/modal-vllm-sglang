@@ -14,3 +14,7 @@ Reference-guided H3 latent lift and refinement, **not** the generic pixel-only S
 
 
 - Every CLI invocation runs CPU preparation; hash receipts allow unchanged assets to reuse cache without rehashing. Inputs are capped at 512 MiB (reference 32 MiB for TaoMate). Default result names carry a run ID; explicit results and sidecars must not already exist. The remote result metrics receipt commits with the validated MP4 on the Volume.
+
+## 2026-12-25 GPU smoke
+
+Short synthetic-video L40S inference passed; see [measured evidence and limitations](../../docs/tela-native-models.md).

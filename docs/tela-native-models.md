@@ -40,3 +40,39 @@
 4. 仅在真实烟测后将稳定能力接入统一 Task/Studio。TaoMate、Viggle、视频续写与配音使用明确的源媒体、参考图等输入，不能伪装成普通 t2i 或 v2v。
 
 上游基准用于选择实验方向，不能代替本仓库端到端质量或速度结果。当前不承诺本轮未验证的显存、生成速度或质量。
+
+## 本轮真实验收：018 SeedVR2 3B INT8
+
+2026-12-25，源代码 commit `6ce3604`；实际 Modal L40S（46068 MiB，driver 620.70.10），Tela v0.5.26。使用 FFmpeg 生成的合成色块/测试图案和静音 AAC 轨，非用户真实视频。输入 SHA-256 `4d6f92d87f82894c23cc666d88eaf428ae680d9bc8575e26a6c35bda3be0ce2a`。
+
+| 指标 | 实测 |
+| --- | --- |
+| 输入 → 输出 | 320×192 → 640×384，22 → 22帧，24 → 24fps，1 → 1音轨 |
+| CPU 首次准备 | 34.080s，下载 3,959,584,518 B（固定 HF LFS SHA 已校验） |
+| GPU SDK 调用 | 9.087s |
+| Tela 渲染 wall（含加载等） | 5.448s |
+| Tela 内部 | load 1.61s，encode 0.94s，DiT 0.19s，VAE 1.63s，total 4.42s |
+| 显存 | nvidia-smi 采样峰值 4043 MiB（11 次采样）；Tela 自报 4.05GiB |
+| 输出 | 333610 B，SHA-256 `ce3fc068cdcf3cf6a370073ef7696855fd75af79b82b067bae3e0e04c00f62f0` |
+
+本地 readback SHA 与云端回执相同；独立 FFprobe 确认 H.264 22 帧和 AAC 音轨。原生渲染、首次 CPU 下载与完整 SDK 调用是不同口径，不应加作纯模型推理时间。首次创建 App 因 Windows GBK 输出编码失败，已明确停止且未分配容器；修正 `PYTHONUTF8=1`、`PYTHONIOENCODING=utf-8` 后成功。成功 App 已停止，owned 和 account-wide 容器列表均为空，输出/日志/回执保留于共享卷；未新建临时 Volume。
+
+此结果证明短片路径真实可用，不证明长时 1080p/4K 速度、质量、音画同步或其他新增模型成功。
+
+## 本轮真实验收：017 TaoMate-RefVSR
+
+2026-12-25，源代码 `6ce3604`；同型 L40S（46068 MiB）。FFmpeg 生成 22 帧测试图案和静音 AAC，放大的首帧作为参考图，明确提示词；源 SHA-256 `43b88958d4007c31fbf4d95b49ec2cec43e3ecf07e6dbc0c01a905711d0b2aad`，参考图 SHA-256 `0a0c4336c7dedb5e43e5981c88b24f7bdb5b03f734cc78c0be7eb6c34652de28`。
+
+| 指标 | 实测 |
+| --- | --- |
+| 输入 → 输出 | 864×480 → 1728×960，22 → 22帧，24 → 24fps，1 → 1音轨 |
+| CPU 首次准备 | 109.422s；4 份 H3 共享权重校验后复用；下载两份 TaoMate 权重共 3,863,198,944 B |
+| GPU SDK 调用 | 31.389s |
+| Tela 渲染 wall（含加载等） | 27.820s |
+| Tela 内部 | encode 11.25s，DiT 3.64s，VAE 1.53s，total 25.48s；引擎 ready 7.8s |
+| 显存 | nvidia-smi 采样峰值 24459 MiB（53 次采样）；Tela 自报 23.89GiB |
+| 输出 | 544302 B，SHA-256 `6dd7fd2318111ed856994cfb4324067fc19a88907bfb776f573d2bcfd4e4cdea` |
+
+实际 Tela 日志确认自动识别 TaoMate 潜空间上采样器（denoise=0.5、steps=2），内部将 864×480 补至 896×512、潜空间升至 1792×1024 后裁回 1728×960。实际应用已停止，owned / account-wide 容器列表均为空，源、参考、输出、日志、回执保留在同一共享卷。独立本地 SHA 和 FFprobe 验收通过。
+
+这不是与 018 同条件速度对照（输入尺寸、算法和任务不同）；不能据此比较真实画质。016 gated 权重未下载、019 与 010 高级功能尚未做 GPU 推理。离线合并验收：105 passed、46 subtests passed；本轮两条实际 GPU 烟测已完成。
