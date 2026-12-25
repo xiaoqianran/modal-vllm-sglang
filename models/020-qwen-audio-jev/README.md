@@ -34,3 +34,16 @@ uv run python models/020-qwen-audio-jev/client.py request.json --execute --outpu
 3. 从 `results[0].answers.scene` 读示例答案。模型给出的概率是对所列候选的比较，建议保留 `other`；不要把最高分当作对真实声源的独立证明。
 
 **验证边界：** 本地可检验请求、客户端、下载计划、Modal 注册和官方 SDK 的输入输出协议；这些不是 GPU 推理验收。不据此承诺云端镜像可用、峰值显存或延迟。正式使用前用一段已知录音做首次冷启动和第二次热请求对照。
+
+
+## 冷启动实验选项（默认关闭）
+
+部署配置可额外声明以下两个可选字段，不需要修改模型文件或精度。GPU 型号、BF16 reference、2048 上下文及双请求能力保持原样。
+
+- `"decision_load": {"safetensors_load_strategy":"auto"}`（默认）沿用 vLLM 0.19.1 的加载策略。
+- `"decision_load": {"safetensors_load_strategy":"eager"}`：逐分片读入 CPU 内存，适合优先验证网络存储读取效率。
+- `"decision_load": {"safetensors_load_strategy":"prefetch"}`：8 线程后台预读 page cache，要求配置至少 80 GiB 主机内存（`"memory":81920`），不是保证能装满缓存；需结合 cgroup 内存实际测量。
+- `"decision_load": {"threads":2}`：启用 vLLM 多线程加载（2–4 线程）。不要与上面的策略混用；多分片并行可能增大主机内存占用。
+- `"decision_profile":true`：仅记录私有 JSON 阶段耗时（输入校验、临时文件与协议准备、引擎调用、输出校验、卷提交），不记录音频、问题、文件路径或凭据。SDK 保持懒加载，首个引擎调用包含真实初始化，不等同于纯推理。vLLM 自身日志分开报告权重加载及引擎 profile。
+
+上述加载选项是 [vLLM 0.19.1](https://docs.vllm.ai/en/v0.19.1/cli/bench/latency/#loadconfig) 的公开参数，但本仓库尚未做对应 A/B 真机对照，不承诺加速。请在同一 GPU、相同 checkpoint、相同样本和资源配置下比较。不要直接启用 FP8/AWQ、TP 或 CPU offload：当前 FunASR Jev 实现明确限制单卡非量化，通用 vLLM 参数不代表该模型支持。

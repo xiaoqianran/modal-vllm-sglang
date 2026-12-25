@@ -36,6 +36,28 @@ def operation_spec(spec, operation=None):
     return result
 
 
+def decision_load_options(spec):
+    """Allow only vLLM 0.19.1's opt-in, lossless weight-loading controls."""
+    config = spec.get("decision_load", {})
+    if not isinstance(config, dict) or config.keys() - {"safetensors_load_strategy", "threads"}:
+        raise ValueError("decision_load must contain only safetensors_load_strategy or threads")
+    if len(config) > 1:
+        raise ValueError("Choose either safetensors_load_strategy or threads, not both")
+    if "safetensors_load_strategy" in config:
+        strategy = config["safetensors_load_strategy"]
+        if strategy not in ("auto", "eager", "prefetch"):
+            raise ValueError("Invalid decision safetensors_load_strategy")
+        if strategy == "prefetch" and (type(spec.get("memory")) is not int or spec["memory"] < 81920):
+            raise ValueError("Decision prefetch requires at least 80 GiB host RAM")
+        return {} if strategy == "auto" else {"safetensors_load_strategy": strategy}
+    if "threads" in config:
+        threads = config["threads"]
+        if type(threads) is not int or not 2 <= threads <= 4:
+            raise ValueError("Decision loading threads must be 2..4")
+        return {"model_loader_extra_config": {"enable_multithread_load": True, "num_threads": threads}}
+    return {}
+
+
 def validate(spec):
     required = {"service", "operation", "kind", "model", "revision", "image"}
     if not isinstance(spec, dict) or spec.get("kind") != "decision":
@@ -116,9 +138,14 @@ def validate(spec):
                 or not directory.is_relative_to("/data") or str(directory) == "/data"):
             raise ValueError("cache_directory must be inside /data")
     if spec["kind"] == "decision":
+        decision_load_options(spec)
+        if type(spec.get("decision_profile", False)) is not bool:
+            raise ValueError("decision_profile must be a boolean")
         if (spec["operation"] != "decide" or "command" in spec or spec.get("operations")
                 or spec.get("memory_snapshot", "off") != "off"):
             raise ValueError("Decision requires native SDK-only decide without a CLI server")
+    elif "decision_load" in spec or "decision_profile" in spec:
+        raise ValueError("decision_load and decision_profile are for decision services only")
     elif not isinstance(spec["command"], list) or not spec["command"] or not all(isinstance(x, str) for x in spec["command"]):
         raise ValueError("command must be a nonempty argv list")
     if spec.get("pika_prefetch_mib"):

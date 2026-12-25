@@ -10,7 +10,7 @@ import wave
 
 import modal
 
-from runtime.config.model_spec import validate
+from runtime.config.model_spec import validate, decision_load_options
 from runtime.config.model_cache import verify_cache, cache_directory
 from runtime.serving.modal_setup import model_mounts, model_volume
 from runtime.serving.model_runtime import build_image
@@ -118,10 +118,12 @@ def decode_item(item):
     return request, decoded
 
 
-def run_decisions(engine, items, *, normalize, bundle, validate_response):
+def run_decisions(engine, items, *, normalize, bundle, validate_response, timings=None):
     if not isinstance(items, list) or not 1 <= len(items) <= MAX_BATCH:
         raise ValueError("Expected one or two decision requests")
+    started = time.monotonic()
     decoded = [decode_item(item) for item in items]
+    validated = time.monotonic()
     with TemporaryDirectory(prefix="jev-") as directory:
         root = Path(directory)
         requests = []
@@ -132,7 +134,9 @@ def run_decisions(engine, items, *, normalize, bundle, validate_response):
                 path.write_bytes(content)
                 paths.append(str(path))
             requests.append(normalize(dict(request, audio=paths)))
+        prepared = time.monotonic()
         responses = engine.infer_batch(requests)
+        inferred = time.monotonic()
         if not isinstance(responses, list) or len(responses) != len(requests):
             raise RuntimeError("Decision response cardinality mismatch")
         results = []
@@ -142,38 +146,65 @@ def run_decisions(engine, items, *, normalize, bundle, validate_response):
             checked = validate_response(envelope, response)
             # Enforce JSON transport; never leak tensors or request paths.
             results.append({"model": checked["model"], "answers": checked["answers"]})
+        if timings is not None:
+            timings.update(validate_input_seconds=round(validated-started, 6),
+                           prepare_input_seconds=round(prepared-validated, 6),
+                           engine_call_seconds=round(inferred-prepared, 6),
+                           validate_output_seconds=round(time.monotonic()-inferred, 6))
         return results
+
+
+def create_engine(spec, checkpoint, cache):
+    from qwen_audio_jev import JevVLLMModel
+
+    return JevVLLMModel(
+        checkpoint=str(checkpoint), variant=EXPECTED_MODEL, seq_length=2048,
+        gpu_memory_utilization=0.88, max_num_seqs=2,
+        jev_precision="reference", backbone_cache_dir=str(cache),
+        **decision_load_options(spec),
+    )
 
 
 class Decision:
     @modal.enter()
     def start(self):
-        from qwen_audio_jev import JevVLLMModel
-
+        start = time.monotonic()
         spec = validate(read_json(Path("/opt/decision.json")))
         if spec["kind"] != "decision":
             raise ValueError("Expected decision configuration")
         paths, self.cache_fingerprint = verify_cache(spec, phase="engine_start")
+        checked = time.monotonic()
         cache = Path(cache_directory(spec)) / "engine-cache" / spec["revision"]
         cache.mkdir(parents=True, exist_ok=True)
-        self.engine = JevVLLMModel(
-            checkpoint=str(paths["model"]), variant=EXPECTED_MODEL, seq_length=2048,
-            gpu_memory_utilization=0.88, max_num_seqs=2,
-            jev_precision="reference", backbone_cache_dir=str(cache),
-        )
+        self.engine = create_engine(spec, paths["model"], cache)
         self.volume = model_volume()
         self.cache_committed = False
+        self.profile = spec.get("decision_profile", False)
+        self.calls = 0
+        if self.profile:
+            print(json.dumps({"event": "jev_prepare", "engine_lazy": True,
+                              "cache_and_spec_seconds": round(checked-start, 6),
+                              "sdk_setup_seconds": round(time.monotonic()-checked, 6),
+                              "load_options": decision_load_options(spec)}), flush=True)
 
     @modal.method()
     def decide(self, items: list) -> dict:
         from qwen_audio_jev.protocol import normalize_request, bundle_for, validate_response
 
         start = time.monotonic()
+        self.calls += 1
+        timings = {} if self.profile else None
         results = run_decisions(self.engine, items, normalize=normalize_request,
-                                bundle=bundle_for, validate_response=validate_response)
+                                bundle=bundle_for, validate_response=validate_response,
+                                timings=timings)
+        before_commit = time.monotonic()
         if not self.cache_committed:
             self.volume.commit()
             self.cache_committed = True
+        if timings is not None:
+            print(json.dumps({"event": "jev_decide_timing", "call": self.calls, "count": len(results),
+                              **timings, "commit_seconds": round(time.monotonic()-before_commit, 6),
+                              "seconds": round(time.monotonic()-start, 6)}), flush=True)
         return {"results": results, "model": EXPECTED_MODEL,
                 "cache_fingerprint": self.cache_fingerprint,
                 "seconds": round(time.monotonic() - start, 3)}

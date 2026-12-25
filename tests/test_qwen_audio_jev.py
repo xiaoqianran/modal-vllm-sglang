@@ -10,8 +10,8 @@ import wave
 
 import pytest
 
-from runtime.config.model_spec import discover, validate
-from runtime.serving.audio_decision import EXPECTED_MODEL, decode_item, run_decisions
+from runtime.config.model_spec import discover, validate, decision_load_options
+from runtime.serving.audio_decision import EXPECTED_MODEL, create_engine, decode_item, run_decisions
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVICE = ROOT / "models/020-qwen-audio-jev"
@@ -90,6 +90,61 @@ def test_private_registration():
     assert entry["app"].name == spec["app_name"] and hasattr(entry["Decision"](), "decide")
 
 
+@pytest.mark.parametrize("load,ram,expected", [
+    ({}, 49152, {}),
+    ({"safetensors_load_strategy": "auto"}, 49152, {}),
+    ({"safetensors_load_strategy": "eager"}, 49152, {"safetensors_load_strategy": "eager"}),
+    ({"safetensors_load_strategy": "prefetch"}, 81920, {"safetensors_load_strategy": "prefetch"}),
+    ({"threads": 2}, 49152, {"model_loader_extra_config": {"enable_multithread_load": True, "num_threads": 2}}),
+])
+def test_lossless_load_options(load, ram, expected):
+    spec = validate(json.loads((SERVICE / "decision.json").read_text()))
+    assert decision_load_options(spec) == {}
+    assert decision_load_options(validate(dict(spec, memory=ram, decision_load=load))) == expected
+
+
+@pytest.mark.parametrize("patch", [
+    {"decision_load": None}, {"decision_load": {"quantization": "fp8"}},
+    {"decision_load": {"safetensors_load_strategy": "unknown"}},
+    {"decision_load": {"safetensors_load_strategy": "eager", "threads": 2}},
+    {"decision_load": {"threads": True}}, {"decision_load": {"threads": 8}},
+    {"decision_load": {"safetensors_load_strategy": "prefetch"}},
+    {"decision_load": {"safetensors_load_strategy": "prefetch"}, "memory": "81920"},
+    {"decision_profile": 1},
+])
+def test_reject_unapproved_load_options(patch):
+    spec = json.loads((SERVICE / "decision.json").read_text())
+    with pytest.raises(ValueError):
+        validate(dict(spec, **patch))
+
+
+def test_real_sdk_passes_only_approved_load_options(tmp_path, monkeypatch):
+    from types import ModuleType
+    sdk = pytest.importorskip("qwen_audio_jev")
+    from qwen_audio_jev import vllm_runner
+    spec = validate(json.loads((SERVICE / "decision.json").read_text()))
+    spec["decision_load"] = {"threads": 3}
+    engine = create_engine(spec, tmp_path, tmp_path / "cache")
+    assert isinstance(engine, sdk.JevVLLMModel)
+    assert engine._engine is None
+    received = {}
+    def fake_engine(**kwargs):
+        received.update(kwargs)
+        return object()
+    module = ModuleType("funasr.auto.auto_model_vllm")
+    module.AutoModelVLLM = fake_engine
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    monkeypatch.setattr(vllm_runner, "inspect_hf_checkpoint",
+                        lambda *args, **kwargs: {"variant": EXPECTED_MODEL, "path": str(tmp_path)})
+    engine._load_engine(streaming=False)
+    assert received["jev_precision"] == "reference"
+    assert received["max_model_len"] == 2048
+    assert received["gpu_memory_utilization"] == 0.88
+    assert received["max_num_seqs"] == 2
+    assert received["model_loader_extra_config"] == {"enable_multithread_load": True, "num_threads": 3}
+    assert "quantization" not in received
+
+
 @pytest.mark.parametrize("task", ["choice", "noul", "score"])
 def test_official_sdk_with_fixture_backend(task, tmp_path):
     sdk = pytest.importorskip("qwen_audio_jev")
@@ -118,8 +173,13 @@ def test_official_sdk_with_fixture_backend(task, tmp_path):
     engine = sdk.JevVLLMModel(checkpoint=str(tmp_path), variant=EXPECTED_MODEL)
     engine._checkpoint_info = {"variant": EXPECTED_MODEL}
     engine._engine = Fixture()  # Only the FunASR/GPU layer is replaced.
+    timings = {}
     out = run_decisions(engine, [request, request], normalize=protocol.normalize_request,
-                        bundle=protocol.bundle_for, validate_response=protocol.validate_response)
+                        bundle=protocol.bundle_for, validate_response=protocol.validate_response,
+                        timings=timings)
+    assert set(timings) == {"validate_input_seconds", "prepare_input_seconds", "engine_call_seconds",
+                            "validate_output_seconds"}
+    assert all(isinstance(value, float) and value >= 0 for value in timings.values())
     assert len(out) == 2 and out[0]["model"] == EXPECTED_MODEL
     answer = out[0]["answers"]["q1"]
     assert answer[{"choice": "choice", "noul": "noul", "score": "mapped_score"}[task]] == {
