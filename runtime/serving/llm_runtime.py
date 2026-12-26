@@ -2,6 +2,7 @@
 import json
 import os
 import subprocess
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -61,11 +62,14 @@ class Model:
         argv = command_argv(spec, paths)
         headers = None
         if api_key_secret:
-            argv.extend(["--middleware", "runtime.serving.llm_auth.BearerAuth"])
-            headers = {"Authorization": "Bearer " + os.environ["LLM_API_KEY"]}
+            key = os.environ.get("LLM_API_KEY")
+            if not key:
+                raise RuntimeError("LLM_API_KEY must be set in the Modal Secret")
+            argv = auth_command(argv, key, self)
+            headers = {"Authorization": "Bearer " + key}
         engine_started = time.monotonic()
-        self.process = subprocess.Popen(argv)
         try:
+            self.process = subprocess.Popen(argv)
             wait_for_health(
                 self.process,
                 f"http://127.0.0.1:{spec['port']}/health",
@@ -73,7 +77,7 @@ class Model:
                 headers=headers,
             )
         except BaseException:
-            stop_process(self.process)
+            self._cleanup()
             raise
         ready = time.monotonic()
         print(json.dumps({
@@ -99,9 +103,37 @@ class Model:
 
     @modal.exit()
     def stop(self):
+        self._cleanup()
+
+    def _cleanup(self):
         process = getattr(self, "process", None)
-        if process is not None:
-            stop_process(process)
+        try:
+            if process is not None:
+                stop_process(process)
+        finally:
+            key_file = getattr(self, "_api_key_file", None)
+            if key_file is not None:
+                Path(key_file).unlink(missing_ok=True)
+
+
+def auth_command(argv, key, owner):
+    """Use native key file for Basalt, middleware for other LLM engines."""
+    argv = list(argv)
+    if Path(argv[0]).name == "basalt":
+        if "\n" in key or "\r" in key:
+            raise ValueError("Basalt API key must be a single line")
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", delete=False) as f:
+            owner._api_key_file = f.name
+            f.write(key + "\n")
+        argv.extend(["--api-key-file", owner._api_key_file, "--image-remote-only"])
+    else:
+        argv.extend(["--middleware", "runtime.serving.llm_auth.BearerAuth"])
+    return argv
+
+
+def requires_proxy_auth_for_spec(spec):
+    """Public Modal routing is permitted only when application auth is configured."""
+    return not spec.get("api_key_secret")
 
 
 def create_llm_app(config_path):
@@ -114,10 +146,11 @@ def create_llm_app(config_path):
     volume_name = os.environ.get("MODEL_VOLUME_NAME", "model-store")
     app = modal.App(spec["app_name"])
     api_key_secret = spec.get("api_key_secret")
+    proxy_auth = requires_proxy_auth_for_spec(spec)
     runtime_env = {"MODEL_VOLUME_NAME": volume_name,
                    "MODEL_RUNTIME_WEB_PORT": str(spec["port"]),
                    "MODEL_RUNTIME_WEB_TIMEOUT": str(spec["startup_timeout"]),
-                   "MODEL_RUNTIME_PROXY_AUTH": "0" if api_key_secret else "1"}
+                   "MODEL_RUNTIME_PROXY_AUTH": "1" if proxy_auth else "0"}
     image = build_image(spec, offline=True).add_local_file(
         str(config_path), "/opt/model.json", copy=False
     )
@@ -130,7 +163,7 @@ def create_llm_app(config_path):
         port=spec["port"],
         label=spec["endpoint_label"],
         startup_timeout=spec["startup_timeout"],
-        requires_proxy_auth=not api_key_secret,
+        requires_proxy_auth=proxy_auth,
     )(serve)
     try:
         model_handle = app.cls(
