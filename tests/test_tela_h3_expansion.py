@@ -344,3 +344,98 @@ def test_singularity_prepare_only_uses_cpu_region_and_no_gpu(monkeypatch):
         mod.run_advanced_local(singularity_opts(), "fixture.png", "", prepare_only=True)
     with pytest.raises(ValueError, match="requires Singularity"):
         mod.run_advanced_local(opts(), "", "", prepare_only=True)
+
+
+def test_singularity_v3_full_bf16_pinned_and_same_native_schedule():
+    options = singularity_opts(dit="bf16")
+    dit, files = mod.advanced_assets(options)
+    assert dit == "bf16"
+    assert files["checkpoint"] == ("DataifyResearch/Minimax-h3_Singularity_V3",
+                                   "6a071b1cab44c5ace5b611644673683005d42653",
+                                   "Minimax-h3_Singularity_ref2va_v3_bf16.safetensors", "", "model",
+                                   "e518adb99f77b51317bc97a39c96f521b270d873712c0c060bc7e423a03466fa")
+    paths = {k: Path("/models") / item[2] for k, item in files.items()}
+    paths["encoder"] = Path("/models/encoder")
+    command = mod.advanced_command(options, paths, "/run/result.mp4", "/run/prompt.txt", Path("/run/ref.png"))
+    assert set(files) == {"checkpoint", "video_vae", "audio_vae"}
+    assert value(command, "--ref") == str(Path("/run/ref.png")) + ":match"
+    for flag, expected in (("--steps", "50"), ("--shift", "12/3"), ("--cfg", "1.0"),
+                           ("--frames", "124"), ("--size", "864x480"), ("--seed", "42"),
+                           ("--sampler", "euler"), ("--lora", "none"), ("--spark", "off"),
+                           ("--step-cache", "off"), ("--spectral", "off")):
+        assert value(command, flag) == expected
+    assert "dit=bf16" in command and "dit=int8" not in command
+    assert "text=bf16" in command and "attn-dense=f16" in command
+    receipt = mod.singularity_checkpoint_receipt("bf16")
+    assert receipt == {"dit": "bf16", "checkpoint_filename": files["checkpoint"][2],
+                       "checkpoint_bytes": 66280502560, "checkpoint_sha256": files["checkpoint"][5]}
+    assert mod.singularity_checkpoint_receipt("auto")["dit"] == "int8"
+
+
+def test_singularity_bf16_uses_sibling_cache_without_invalidating_int8(tmp_path, monkeypatch):
+    int8_root = tmp_path / "model"
+    int8_root.mkdir()
+    (int8_root / mod.SINGULARITY_FILE).write_bytes(b"int8 fixture")
+    monkeypatch.setattr(mod, "SINGULARITY_ROOT", int8_root)
+    _, files = mod.advanced_assets(singularity_opts(dit="bf16"))
+    bf16_root = tmp_path / "bf16"
+    bf16_root.mkdir()
+    path = bf16_root / files["checkpoint"][2]
+    path.write_bytes(b"bf16 fixture")
+    assert list(int8_root.iterdir()) == [int8_root / mod.SINGULARITY_FILE]
+    with pytest.raises(ValueError, match="byte count mismatch"):
+        mod.asset_path(files["checkpoint"])
+    monkeypatch.setattr(mod, "SINGULARITY_BF16_BYTES", len(b"bf16 fixture"))
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        mod.asset_path(files["checkpoint"])
+    item = (*files["checkpoint"][:-1], hashlib.sha256(b"bf16 fixture").hexdigest())
+    assert mod.asset_path(item) == path
+
+
+def test_singularity_cpu_bf16_preflight_requires_full_unpruned_header(tmp_path):
+    import json
+    path = tmp_path / "synthetic-bf16-header.safetensors"
+    prefix = "model.diffusion_model."
+    header = {
+        prefix + "audio_patch_proj.weight": {"dtype": "F32", "shape": [5376, 32]},
+        prefix + "time_embedder.proj_in.weight": {"dtype": "F32", "shape": [5376, 256]},
+        prefix + "time_embedder.proj_out.weight": {"dtype": "F32", "shape": [2688, 5376]},
+        prefix + "final_layer.adaln_proj.linear.weight": {"dtype": "BF16", "shape": [10752, 2688]},
+        prefix + "token_refiner.blocks.0.attn.qkv_proj.weight": {"dtype": "BF16", "shape": [21504, 5376]},
+    }
+    for i in range(50):
+        header[prefix + f"blocks.{i}.adaln_proj.linear.weight"] = {"dtype": "BF16", "shape": [96768, 2688]}
+        header[prefix + f"blocks.{i}.attn.qkv_proj.weight"] = {"dtype": "BF16", "shape": [21504, 5376]}
+    for i in range(420):
+        header[f"synthetic_bf16.{i}"] = {"dtype": "BF16", "shape": [1]}
+    for i in range(10):
+        header[f"synthetic_f32.{i}"] = {"dtype": "F32", "shape": [1]}
+    def write():
+        raw = json.dumps(header).encode()
+        path.write_bytes(len(raw).to_bytes(8, "little") + raw)
+    write()
+    assert mod.check_singularity_bf16_layout(path) == {"BF16": 522, "F32": 13}
+    key = prefix + "blocks.49.adaln_proj.linear.weight"
+    header[key]["shape"] = [96768, 8]  # pruned variant must not pass as full
+    write()
+    with pytest.raises(ValueError, match="tensor layout"):
+        mod.check_singularity_bf16_layout(path)
+    header[key]["dtype"] = "I8"
+    write()
+    with pytest.raises(ValueError, match="layout"):
+        mod.check_singularity_bf16_layout(path)
+
+
+def test_singularity_prepare_bf16_records_actual_artifact(monkeypatch):
+    from types import SimpleNamespace
+    calls = []
+    def options(**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(remote=lambda spec: {"checkpoint": "/volume/shared/bf16"})
+    monkeypatch.setattr(mod, "prepare_advanced", SimpleNamespace(with_options=options))
+    monkeypatch.setattr(mod, "render_advanced", None)
+    result = mod.run_advanced_local(singularity_opts(dit="bf16"), "", "", prepare_only=True)
+    assert result["dit"] == "bf16" and result["gpu_called"] is False
+    assert result["checkpoint_sha256"] == mod.SINGULARITY_BF16_SHA256
+    assert result["checkpoint_bytes"] == mod.SINGULARITY_BF16_BYTES
+    assert calls == [{"region": "ap-southeast", "retries": 0, "volumes": {"/volume": mod.VOLUME}}]

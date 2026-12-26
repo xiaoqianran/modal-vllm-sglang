@@ -231,6 +231,9 @@ SINGULARITY_REV = "6a071b1cab44c5ace5b611644673683005d42653"
 SINGULARITY_SHA256 = "ad57a3e799d568194193c5035a0f947140b2630f0ed9125465d0b95338527c48"
 SINGULARITY_FILE = "Minimax-h3_Singularity_ref2va_v3_int8.safetensors"
 SINGULARITY_BYTES = 34004507622
+SINGULARITY_BF16_FILE = "Minimax-h3_Singularity_ref2va_v3_bf16.safetensors"
+SINGULARITY_BF16_SHA256 = "e518adb99f77b51317bc97a39c96f521b270d873712c0c060bc7e423a03466fa"
+SINGULARITY_BF16_BYTES = 66280502560
 SINGULARITY_ROOT = Path("/volume/inference/shared-hf") / SINGULARITY_REPO / SINGULARITY_REV / "model"
 SINGULARITY_REGION = "ap-southeast"
 SINGULARITY_GPU_TIMEOUT = 1200
@@ -320,8 +323,9 @@ def validate_advanced(spec):
     if operation != "generate":
         if spec["spectral"] != "off" or spec["step_cache"] != "off":
             raise ValueError("Spectral/step-cache are exposed only for plain generation; masks/continuation/DWD can disable them upstream")
-        if spec["dit"] not in {"auto", "int8"}:
-            raise ValueError("Advanced video tasks use the verified INT8 base and adapters")
+        allowed_dit = {"auto", "int8", "bf16"} if operation == SINGULARITY_OP else {"auto", "int8"}
+        if spec["dit"] not in allowed_dit:
+            raise ValueError("Unsupported DiT precision for advanced video task")
         if operation not in {"pi-h3", "anyflow2", SINGULARITY_OP} and spec["steps"]:
             raise ValueError("This task uses its verified distilled schedule; don't override steps")
     if spec["step_cache"] != "off" and spec["spectral"] != "off":
@@ -345,6 +349,21 @@ def validate_advanced(spec):
         raise ValueError("H3-Image BF16 checkpoint is not provided by this adapter")
 
 
+def singularity_artifact(dit):
+    """Select one immutable full checkpoint; auto continues to mean INT8."""
+    if dit in {"auto", "int8"}:
+        return SINGULARITY_FILE, SINGULARITY_BYTES, SINGULARITY_SHA256
+    if dit == "bf16":
+        return SINGULARITY_BF16_FILE, SINGULARITY_BF16_BYTES, SINGULARITY_BF16_SHA256
+    raise ValueError("Singularity V3 supports full INT8 or full BF16")
+
+
+def singularity_checkpoint_receipt(dit):
+    filename, size, digest = singularity_artifact(dit)
+    return dict(dit="int8" if dit == "auto" else dit, checkpoint_filename=filename,
+                checkpoint_bytes=size, checkpoint_sha256=digest)
+
+
 def advanced_assets(spec):
     """Role -> (repo, revision, filename, destination-prefix, repo-type, optional SHA)."""
     validate_advanced(spec)
@@ -354,7 +373,8 @@ def advanced_assets(spec):
     dit = spec["dit"]
     dit = ("int8" if only_still or op != "generate" else "bf16") if dit == "auto" else dit
     if op == SINGULARITY_OP:
-        ckpt = (SINGULARITY_REPO, SINGULARITY_REV, SINGULARITY_FILE, "", "model", SINGULARITY_SHA256)
+        filename, _, digest = singularity_artifact(dit)
+        ckpt = (SINGULARITY_REPO, SINGULARITY_REV, filename, "", "model", digest)
     elif dit in {"nvfp4", "nvfp4a8"}:
         ckpt = (NVFP4_REPO, NVFP4_REV, f"dit/minimax-h3-{model}-nvfp4.safetensors", "", "model", "")
     else:
@@ -394,7 +414,12 @@ def advanced_assets(spec):
 
 def asset_path(item, *, download=False):
     repo, rev, name, prefix, repo_type, digest = item
-    root = SINGULARITY_ROOT if repo == SINGULARITY_REPO else ANYFLOW_ROOT if repo == ANYFLOW_REPO else MODELS
+    if repo == SINGULARITY_REPO:
+        # Keep the INT8 shared manifest inventory stable: adding the larger BF16
+        # file to its verified model directory would invalidate other readers.
+        root = SINGULARITY_ROOT.parent / "bf16" if name == SINGULARITY_BF16_FILE else SINGULARITY_ROOT
+    else:
+        root = ANYFLOW_ROOT if repo == ANYFLOW_REPO else MODELS
     path = root / prefix / name
     found = path if path.is_file() else cached(repo, str(Path(prefix) / name)) if not digest and not prefix else None
     if found is None:
@@ -403,8 +428,10 @@ def asset_path(item, *, download=False):
         from huggingface_hub import hf_hub_download
         found = Path(hf_hub_download(repo, filename=name, local_dir=str(root / prefix),
                                      revision=rev, repo_type=repo_type))
-    if repo == SINGULARITY_REPO and found.stat().st_size != SINGULARITY_BYTES:
-        raise ValueError(f"Singularity asset byte count mismatch: {found}")
+    if repo == SINGULARITY_REPO:
+        sizes = {SINGULARITY_FILE: SINGULARITY_BYTES, SINGULARITY_BF16_FILE: SINGULARITY_BF16_BYTES}
+        if name not in sizes or found.stat().st_size != sizes[name]:
+            raise ValueError(f"Singularity asset byte count mismatch: {found}")
     if digest:
         with found.open("rb") as f:
             if hashlib.file_digest(f, "sha256").hexdigest() != digest:
@@ -414,13 +441,46 @@ def asset_path(item, *, download=False):
     return found
 
 
+def read_singularity_header(stream):
+    length = int.from_bytes(stream.read(8), "little")
+    if not 2 <= length <= 16 * 1024 * 1024:
+        raise ValueError("Invalid Singularity safetensors header")
+    return length, json.loads(stream.read(length))
+
+
+def check_singularity_bf16_layout(path):
+    """Gate the exact unpruned BF16/F32 header without reading tensor data."""
+    from collections import Counter
+    with path.open("rb") as stream:
+        _, header = read_singularity_header(stream)
+    tensors = {key: val for key, val in header.items() if key != "__metadata__"}
+    counts = Counter(t["dtype"] for t in tensors.values())
+    if counts != {"BF16": 522, "F32": 13}:
+        raise ValueError("Expected full Singularity BF16 layout (522 BF16 and 13 F32 tensors)")
+    prefix = "model.diffusion_model."
+    required = {
+        "audio_patch_proj.weight": ("F32", [5376, 32]),
+        "time_embedder.proj_in.weight": ("F32", [5376, 256]),
+        "time_embedder.proj_out.weight": ("F32", [2688, 5376]),
+        "final_layer.adaln_proj.linear.weight": ("BF16", [10752, 2688]),
+        "token_refiner.blocks.0.attn.qkv_proj.weight": ("BF16", [21504, 5376]),
+    }
+    for i in range(50):
+        required[f"blocks.{i}.adaln_proj.linear.weight"] = ("BF16", [96768, 2688])
+        required[f"blocks.{i}.attn.qkv_proj.weight"] = ("BF16", [21504, 5376])
+    for key, (dtype, shape) in required.items():
+        tensor = tensors.get(prefix + key, {})
+        if tensor.get("dtype") != dtype or tensor.get("shape") != shape:
+            raise ValueError(f"Unexpected full Singularity BF16 tensor layout: {key}")
+    if any(key.endswith(("adaln_t_table", ".comfy_quant", ".weight_scale")) for key in tensors):
+        raise ValueError("Unexpected pruned or quantized tensor in full Singularity BF16 artifact")
+    return dict(counts)
+
+
 def check_singularity_quant_layout(path):
     """Read only metadata from the verified file; gate the pinned Tela ConvRot loader."""
     with path.open("rb") as stream:
-        length = int.from_bytes(stream.read(8), "little")
-        if not 2 <= length <= 16 * 1024 * 1024:
-            raise ValueError("Invalid Singularity safetensors header")
-        header = json.loads(stream.read(length))
+        length, header = read_singularity_header(stream)
         matrices = [k[:-7] for k, t in header.items() if k.endswith(".weight") and t.get("dtype") == "I8"]
         if len(matrices) != 250:
             raise ValueError("Expected 250 full Singularity INT8 matrices")
@@ -475,11 +535,16 @@ def advanced_encoder(spec, *, download=False):
 
 @app.function(image=PREP_IMAGE, volumes={"/volume": VOLUME}, timeout=7200, startup_timeout=600, retries=0)
 def prepare_advanced(spec: dict):
-    _, files = advanced_assets(spec)
+    dit, files = advanced_assets(spec)
     resolved = {k: str(asset_path(v, download=True)) for k, v in files.items()}
     if spec["operation"] == SINGULARITY_OP:
-        count = check_singularity_quant_layout(Path(resolved["checkpoint"]))
-        print(f"Singularity CPU quant-layout preflight: {count} INT8 matrices accepted", flush=True)
+        checkpoint = Path(resolved["checkpoint"])
+        if dit == "bf16":
+            counts = check_singularity_bf16_layout(checkpoint)
+            print(f"Singularity CPU layout preflight: {counts} unpruned tensors accepted", flush=True)
+        else:
+            count = check_singularity_quant_layout(checkpoint)
+            print(f"Singularity CPU quant-layout preflight: {count} INT8 matrices accepted", flush=True)
     resolved["encoder"] = str(advanced_encoder(spec, download=True))
     VOLUME.commit()
     return resolved
@@ -731,7 +796,7 @@ def _render_advanced_worker(spec, run_id, source, mask, worker_started, key, run
     if msk:
         check_media_geometry(msk, spec["kind"])
     asset_started = time.perf_counter()
-    _, files = advanced_assets(spec)
+    dit, files = advanced_assets(spec)
     paths = {k: asset_path(item) for k, item in files.items()}
     paths["encoder"] = advanced_encoder(spec)
     asset_verify_seconds = time.perf_counter() - asset_started
@@ -756,7 +821,7 @@ def _render_advanced_worker(spec, run_id, source, mask, worker_started, key, run
         if spec["operation"] == SINGULARITY_OP:
             log_path = run_directory / "tela.log"
             benchmark = run_singularity_command(command, env, log_path)
-            benchmark.update(singularity_video_metrics(temporary), checkpoint_sha256=SINGULARITY_SHA256,
+            benchmark.update(singularity_video_metrics(temporary), **singularity_checkpoint_receipt(dit),
                              reference_sha256=source["sha256"], seed=42, steps=50, cfg=1.0, shift="12/3",
                              asset_verify_seconds=asset_verify_seconds, modal_region=os.getenv("MODAL_REGION"),
                              sampler="euler", requested_frames=124, requested_size="864x480",
@@ -807,7 +872,7 @@ def run_advanced_local(spec, source_path, mask_path, *, prepare_only=False):
         paths = prepare_advanced.with_options(region=SINGULARITY_REGION, retries=0,
                                               volumes={"/volume": VOLUME}).remote(spec)
         result = dict(status="prepared", region=SINGULARITY_REGION, prepare_seconds=time.perf_counter() - started,
-                      checkpoint_sha256=SINGULARITY_SHA256, gpu_called=False, assets=paths)
+                      gpu_called=False, assets=paths, **singularity_checkpoint_receipt(spec["dit"]))
         print(json.dumps(result), flush=True)
         return result
     extensions = IMAGE_SUFFIXES if spec["kind"] == "image" or spec["operation"] == SINGULARITY_OP else VIDEO_SUFFIXES
