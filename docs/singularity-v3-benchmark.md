@@ -101,3 +101,52 @@ native directory view passed a real CPU-only installed-engine registry/format
 preflight, recognizing 250 INT8 markers; no second GPU generation was requested.
 The user chose Tela only for further tests. vLLM-Omni remains not tested for V3
 serialized INT8. No permanent benchmark deployment remains active.
+
+## BF16 warm-server repeat: 2026-12-27
+
+Same exact V3 BF16 artifact, reference, 50 Euler steps, seed 42, 864×480×124 frames,
+CFG1, shifts 12/3, original BF16 text encoder, FP16 dense attention, FP16 video
+VAE and no LoRA, sparse attention or step cache. Tela v0.5.26 on one RTX PRO 6000.
+The CPU verified the checkpoint once before GPU; the warm worker rechecked its
+pinned manifest identity, byte count and mtime. Modal RAM request was 48 GiB,
+4 CPU cores, no explicit RAM cap. The native service retained the encoder and
+VAEs in host-pinned memory across two sequential identical requests.
+
+| Observed stage | Original one-shot BF16 | Serve request 1 | Serve request 2 |
+| --- | ---: | ---: | ---: |
+| Native conditioning encode, s | 17.32 | 1.746 | 0.0053 |
+| Native DiT, s | 132.74 | 133.035 | 133.679 |
+| Native video decode, s | 2.04 | 2.248 | 2.157 |
+| Native render total, s | 156.14 | 137.07 | 135.88 |
+| HTTP request wall seconds | N/A | 138.43 | 136.94 |
+| Sampled GPU peak, MiB | 44,127 | 44,247 | 44,247 |
+
+Server readiness took 69.11 s (including preload), CPU preparation 64.86 s,
+GPU worker elapsed before commit 347.32 s for both requests, remote wall
+375.66 s. Asset mount verification on GPU 1.41 s. Do not compare startup-inclusive
+cold time to hot request time as if they were identical boundaries. CPU cgroup
+current memory after request 2 was 72,090,501,120 bytes (~67.14 GiB), and
+Tela's host-resident auxiliaries measured 69,056,142,848 bytes (~64.31 GiB).
+The observed cgroup limit was 1 TiB, not a guaranteed allocation or a physical
+host-RAM measurement; CPU peak counter was unavailable. No auxiliary eviction,
+spill or DiT heap park. Both DiT graphs remained enabled (50/50 blocks resident).
+Prompt/reference encoding cache hit only on repeated identical request.
+
+Both warm MP4 files were exactly 1,310,582 bytes and had identical SHA-256
+`f5b8157abac06265093605671e6b9adfdd848c30b8a118812578ecdb5f329b3b`.
+Independent FFmpeg decoding confirmed identical yuv420p frame stream SHA-256
+`d3c283f7c98412e3fe15787809a95a63082eb6000e45a98f8882d1156ab7bf53`
+and f32le PCM SHA-256
+`8851fc2fa6c93d509cc146c529175ed9d5ebe68f8fd4732c9e4bbbf3f1a4d505`.
+Identical seed, 124 frames, stereo 32kHz, 330,666 scalar audio samples.
+
+**Boundary:** the earlier one-shot BF16 output was NOT bitwise equal to either
+server output: decoded frame PSNR 17.164438 dB / SSIM 0.547118, audio RMSE
+0.00709638 and cosine 0.423087. These are similarity metrics, not a perceptual
+quality score. The logs show host-pinned versus mmap encoder, and overlapped
+conditioning in serve mode; these are differing execution paths, not proof of
+the exact cause of divergent trajectories. Do not claim lossless equivalence
+between CLI and serve. The exact repeat proves cache reuse within serve for this
+fixture. Additional controlled tests are needed before any production
+equivalence claim. The ephemeral GPU app stopped with zero tasks after the two
+renders; no persistent service or extra GPU run was started.
