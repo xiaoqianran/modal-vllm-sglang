@@ -27,3 +27,5 @@
 
     .venv/Scripts/modal.exe run --profile zhangchenzer models/012-lightx2v-relayvsr-x2-l40s/app.py --input-path "D:/videos/input.mp4" --clip-len 16 --queue-size 16 --encoder-threads 16
 \n
+
+本地输出默认不覆盖现有视频、日志或指标；请使用新文件名，或显式传 `--overwrite` 替换已有结果。输入原件始终受保护。

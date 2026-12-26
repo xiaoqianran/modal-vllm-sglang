@@ -163,11 +163,11 @@ def upscale_video(input_key: str, output_key: str, scale: int = 2):
 
 
 @app.local_entrypoint()
-def main(input_path: str, output_path: str = "", scale: int = 2):
+def main(input_path: str, output_path: str = "", scale: int = 2, overwrite: bool = False):
     root = str(Path(__file__).resolve().parents[2])
     if root not in sys.path:
         sys.path.insert(0, root)
-    from runtime.utils.sr_outputs import collect_sr_outputs
+    from runtime.utils.sr_outputs import collect_sr_outputs, sr_destinations
 
     source = Path(input_path).expanduser().resolve()
     if not source.is_file():
@@ -177,6 +177,10 @@ def main(input_path: str, output_path: str = "", scale: int = 2):
     if scale != 2:
         raise ValueError("Only x2 is enabled in this L40S BF16 integration.")
 
+    destination = Path(output_path).expanduser() if output_path else (
+        Path(__file__).resolve().parents[2] / "outputs" / "seedvr2-7b-bf16-l40s" / f"{source.stem}_x2.mp4"
+    )
+    sr_destinations(destination, ".tela.log", source=source, overwrite=overwrite)
     run_id = uuid.uuid4().hex[:12]
     input_key = f"inference/seedvr2-7b-bf16-l40s/{run_id}/input{source.suffix.lower()}"
     output_key = f"inference/seedvr2-7b-bf16-l40s/{run_id}/output.mp4"
@@ -199,10 +203,7 @@ def main(input_path: str, output_path: str = "", scale: int = 2):
         "assets": assets,
     })
 
-    destination = Path(output_path).expanduser() if output_path else (
-        Path(__file__).resolve().parents[2] / "outputs" / "seedvr2-7b-bf16-l40s" / f"{source.stem}_x2.mp4"
-    )
-    metrics_path = collect_sr_outputs(volume, output_key, destination, result, ".tela.log")
+    metrics_path = collect_sr_outputs(volume, output_key, destination, result, ".tela.log", source=source, overwrite=overwrite)
     print(json.dumps(result, indent=2, ensure_ascii=False))
     print(f"Output: {destination}")
     print(f"Metrics: {metrics_path}")

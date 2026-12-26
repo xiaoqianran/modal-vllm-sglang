@@ -26,7 +26,6 @@ def test_standalone_entrypoint_delivers_complete_files(tmp_path, folder, suffix)
 
     source, target = tmp_path / "input.mp4", tmp_path / "result.mp4"
     source.write_bytes(b"input fixture")
-    target.write_bytes(b"previous run")
     uploads, reads = [], []
     receipt = {}
 
@@ -84,5 +83,45 @@ def test_failed_transfer_preserves_all_previous_files(tmp_path, failure):
                 raise OSError("log stopped")
 
     with pytest.raises((ValueError, OSError)):
-        collect_sr_outputs(SimpleNamespace(read_file=read), KEY, target, result, suffix)
+        collect_sr_outputs(SimpleNamespace(read_file=read), KEY, target, result, suffix, overwrite=True)
     assert {p: p.read_bytes() for p in tmp_path.iterdir()} == previous
+
+
+@pytest.mark.parametrize(("folder", "suffix"), [
+    ("011-seedvr2-7b-bf16-l40s", ".tela.log"),
+    ("012-lightx2v-relayvsr-x2-l40s", ".lightx2v.log"),
+    ("013-flashvsr-plus-turbo-l40s", ".flashvsr.log"),
+])
+def test_output_collisions_fail_before_any_cloud_call(tmp_path, folder, suffix):
+    import modal
+    source, target = tmp_path / "original.mp4", tmp_path / "output.mp4"
+    source.write_bytes(b"original")
+    main = runpy.run_path(str(ROOT / "models" / folder / "app.py"))["main"]
+    with patch.object(modal.Volume, "from_name") as lookup:
+        for overwrite in (False, True):
+            with pytest.raises(ValueError, match="Input cannot be an output"):
+                main(str(source), str(source), overwrite=overwrite)
+        for occupied in (target, target.with_suffix(suffix), target.with_suffix(".metrics.json")):
+            occupied.write_bytes(b"existing")
+            with pytest.raises(FileExistsError):
+                main(str(source), str(target))
+            assert occupied.read_bytes() == b"existing"
+            occupied.unlink()
+        lookup.assert_not_called()
+    assert source.read_bytes() == b"original"
+
+
+def test_output_created_during_transfer_is_never_overwritten(tmp_path):
+    target, suffix = tmp_path / "result.mp4", ".tela.log"
+    log_key = str(PurePosixPath(KEY).with_suffix(suffix))
+    def read(key):
+        if key == KEY:
+            yield VIDEO
+        else:
+            target.write_bytes(b"another finished run")
+            yield LOG
+    with pytest.raises(FileExistsError):
+        collect_sr_outputs(SimpleNamespace(read_file=read), KEY, target,
+                           dict(output_key=KEY, log_key=log_key, output_bytes=len(VIDEO)), suffix)
+    assert target.read_bytes() == b"another finished run"
+    assert set(tmp_path.iterdir()) == {target}

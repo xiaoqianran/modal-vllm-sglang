@@ -29,3 +29,5 @@
 
     .venv/Scripts/modal.exe run --profile zhangchenzer models/013-flashvsr-plus-turbo-l40s/app.py --input-path "D:/videos/input.mp4" --decode-every 56 --decoder-parallel-mode auto --cache-offload-mode auto
 \n
+
+本地输出默认不覆盖现有视频、日志或指标；请使用新文件名，或显式传 `--overwrite` 替换已有结果。输入原件始终受保护。

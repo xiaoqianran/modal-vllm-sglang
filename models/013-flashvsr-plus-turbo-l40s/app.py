@@ -200,16 +200,20 @@ def upscale_video(input_key: str, output_key: str, decode_every: int, decoder_pa
 
 
 @app.local_entrypoint()
-def main(input_path: str, output_path: str = "", decode_every: int = 28, decoder_parallel_mode: str = "auto", cache_offload_mode: str = "auto"):
+def main(input_path: str, output_path: str = "", decode_every: int = 28, decoder_parallel_mode: str = "auto", cache_offload_mode: str = "auto", overwrite: bool = False):
     # Support modal run <absolute app.py> from outside the repository, too.
     root = str(Path(__file__).resolve().parents[2])
     if root not in sys.path:
         sys.path.insert(0, root)
-    from runtime.utils.sr_outputs import collect_sr_outputs
+    from runtime.utils.sr_outputs import collect_sr_outputs, sr_destinations
 
     source = Path(input_path).expanduser().resolve()
     if not source.is_file():
         raise FileNotFoundError(source)
+    destination = Path(output_path).expanduser() if output_path else (
+        Path(__file__).resolve().parents[2] / "outputs" / "sr-l40s-comparison-20261220" / f"flashvsr-plus-turbo-d{decode_every}-{decoder_parallel_mode}.mp4"
+    )
+    sr_destinations(destination, ".flashvsr.log", source=source, overwrite=overwrite)
     run_id = uuid.uuid4().hex[:12]
     input_key = f"inference/sr-l40s-comparison/{run_id}/input.mp4"
     output_key = f"inference/sr-l40s-comparison/{run_id}/flashvsr-plus-turbo-4k.mp4"
@@ -227,10 +231,7 @@ def main(input_path: str, output_path: str = "", decode_every: int = 28, decoder
     result["assets"] = assets
     result["run_id"] = run_id
 
-    destination = Path(output_path).expanduser() if output_path else (
-        Path(__file__).resolve().parents[2] / "outputs" / "sr-l40s-comparison-20261220" / f"flashvsr-plus-turbo-d{decode_every}-{decoder_parallel_mode}.mp4"
-    )
-    metrics_path = collect_sr_outputs(volume, output_key, destination, result, ".flashvsr.log")
+    metrics_path = collect_sr_outputs(volume, output_key, destination, result, ".flashvsr.log", source=source, overwrite=overwrite)
     print(json.dumps(result, indent=2, ensure_ascii=False))
     print(f"Output: {destination}")
     print(f"Metrics: {metrics_path}")

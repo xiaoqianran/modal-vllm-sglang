@@ -24,3 +24,5 @@ Optional output path:
 ~~~
 
 First invocation downloads the 7B Sharp checkpoint (~16.5 GB) and shared VAE (~501 MB) to the model-store Volume. Subsequent runs reuse them. This integration is isolated and does not modify existing model defaults.
+
+本地输出默认不覆盖现有视频、日志或指标；请使用新文件名，或显式传 `--overwrite` 替换已有结果。输入原件始终受保护。
