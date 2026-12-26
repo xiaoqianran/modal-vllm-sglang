@@ -481,6 +481,17 @@ def test_warm_server_and_http_request_preserve_baseline():
                     "steps": 50, "cfg": 1.0, "sampler": "euler", "shift": "12/3"}
 
 
+def test_warm_http_normalizes_prompt_like_cli_file():
+    opts = warm_opts(prompt="\ufefffirst\r\nsecond\rthird\t \r\n")
+    _, files = mod.advanced_assets(opts)
+    paths = {k: Path("/models") / item[2] for k, item in files.items()}
+    paths["encoder"] = Path("/models/encoder")
+    _, body = mod.singularity_warm_request(opts, paths, Path("/run/ref.png"), Path("/run/server"))
+    assert body["prompt"] == "first\nsecond\nthird"
+    with pytest.raises(ValueError, match="NUL"):
+        mod.normalize_tela_prompt_file_text("invalid\0prompt")
+
+
 def test_warm_preflight_checks_expected_variant_and_file_mtime(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "SINGULARITY_ROOT", tmp_path / "model")
     bf16 = tmp_path / "bf16"

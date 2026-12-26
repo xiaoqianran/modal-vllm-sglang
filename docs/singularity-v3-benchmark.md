@@ -150,3 +150,20 @@ between CLI and serve. The exact repeat proves cache reuse within serve for this
 fixture. Additional controlled tests are needed before any production
 equivalence claim. The ephemeral GPU app stopped with zero tasks after the two
 renders; no persistent service or extra GPU run was started.
+
+### Confirmed input normalization mismatch
+
+A post-run PC2 audit compared the prior CLI video's embedded prompt with the actual
+Windows fixture file: raw file 574 UTF-8 bytes, five CRLF line endings; CLI
+embedded prompt 569 characters with LF. Applying the pinned Tela
+`normalize_prompt_file_bytes` semantics produced exactly the embedded original
+prompt (SHA-256
+`970be677ce9d258a940b95ba70f7d7a838b9838ec73ede89d093c8c2b1280b7d`).
+The warm HTTP path had passed the raw string as-is instead. This is a confirmed
+input mismatch, so the CLI-versus-serve similarity scores above are not a
+controlled precision/parity comparison. Normalize only the warm HTTP prompt to
+the CLI file interpretation, including BOM/newline/trailing-whitespace handling,
+and record its effective SHA in future receipts. The two warm results remain
+valid evidence of identical-prompt cache reproducibility. A further true GPU
+replay with the corrected prompt would be needed to isolate remaining runtime
+differences; no additional GPU run was started.

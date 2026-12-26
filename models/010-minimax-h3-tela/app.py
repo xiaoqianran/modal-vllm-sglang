@@ -747,6 +747,14 @@ def run_singularity_command(command, env, log_path):
                 gpu_sample_count=len(samples), gpu_sample_interval_seconds=0.5)
 
 
+def normalize_tela_prompt_file_text(text):
+    """Match Tela CLI @file normalization before the raw HTTP prompt is sent."""
+    if "\0" in text:
+        raise ValueError("Prompt must not contain NUL")
+    text.encode("utf-8")
+    return text.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n").rstrip(" \t\r\n")
+
+
 def singularity_warm_request(spec, paths, source, work_dir):
     """Keep CLI model options; put only request-specific fields into the native HTTP job."""
     validate_advanced(spec)
@@ -761,7 +769,7 @@ def singularity_warm_request(spec, paths, source, work_dir):
             command.extend(cli[index:index + 2])
     command += ["--listen", "127.0.0.1:8765", "--allow-local-paths", "--preload-codecs", "on",
                 "--work-dir", str(work_dir), "--max-queue", "2"]
-    body = dict(prompt=spec["prompt"], refs=[str(source) + ":match"], size="864x480",
+    body = dict(prompt=normalize_tela_prompt_file_text(spec["prompt"]), refs=[str(source) + ":match"], size="864x480",
                 frames=124, seed=42, audio="generate", preview=False, steps=50, cfg=1.0,
                 sampler="euler", shift="12/3")
     return command, body
@@ -915,7 +923,9 @@ def run_singularity_warm(spec, paths, src, source, run_id, key, run_directory,
         monitor.join(timeout=6)
     result = dict(status="completed", run_id=run_id, operation=SINGULARITY_OP, version=TAG,
                   warm_benchmark=True, **singularity_checkpoint_receipt("bf16"),
-                  reference_sha256=source["sha256"], seed=42, steps=50, cfg=1.0, shift="12/3",
+                  reference_sha256=source["sha256"],
+                  effective_prompt_sha256=hashlib.sha256(normalize_tela_prompt_file_text(spec["prompt"]).encode("utf-8")).hexdigest(),
+                  seed=42, steps=50, cfg=1.0, shift="12/3",
                   sampler="euler", requested_frames=124, requested_size="864x480",
                   loader_note="Tela synthesizes rank-8 AdaLN for unpruned H3 checkpoints",
                   asset_verify_seconds=asset_verify_seconds,
