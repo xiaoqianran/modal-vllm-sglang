@@ -64,7 +64,7 @@
   "defaults": {
     "duration": 30,
     "lyrics": "",
-    "abc": false
+    "abc": true
   },
   "options": {
     "duration": {

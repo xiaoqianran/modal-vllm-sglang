@@ -355,3 +355,17 @@ def test_backend_benchmark_cli_offline(tmp_path):
                             encoding="utf-8")
     assert json.loads(result.stdout)["app_name"] == "009-ace-music-v1-flash-nanovllm-eval"
     assert list(tmp_path.iterdir()) == []
+
+
+def test_piano_score_reads_final_abc_across_pages_without_regeneration():
+    assert read_json(SPEC_PATH)["defaults"]["abc"] is True
+    api = ace.AceMusicClient(23765)
+    api._read = Mock(side_effect=[
+        json.dumps({"events": [{"event": "metadata", "metadata": {"bpm": 67}},
+                               {"event": "abc", "text": "draft"}] + [{"event": "audio"}] * 254}),
+        json.dumps({"events": [{"event": "abc_final", "text": " final "}]})
+    ])
+    key = "a" * 32
+    assert api.score_details(key) == {"score": "final", "plan": {"bpm": 67}}
+    assert [call.args[0] for call in api._read.call_args_list] == [
+        f"/api/sessions/{key}/events?since={offset}" for offset in (0, 256)]

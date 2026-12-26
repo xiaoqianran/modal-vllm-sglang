@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 from tempfile import mkdtemp
 from urllib.error import URLError
-from urllib.request import ProxyHandler, build_opener, Request
+from urllib.request import ProxyHandler, Request, build_opener
 
 from runtime.utils.media import audio_format
 
@@ -69,7 +69,28 @@ class AceMusicClient:
     def validate_payload(self, payload):
         return self._request_body(payload)
 
+    def score_details(self, session):
+        """Mirror ACE v0.3.2 CLI details: the score lives in paged events."""
+        result = {"score": "", "plan": {}}
+        deadline = time.monotonic() + 30
+        for offset in range(0, 65536, 256):
+            raw = self._read(f"/api/sessions/{session}/events?since={offset}",
+                             deadline=deadline, limit=8 * 1024 * 1024)
+            events = json.loads(raw)["events"]
+            for event in events:
+                if event.get("event") in {"abc", "abc_final"}:
+                    result["score"] = event["text"].strip()
+                elif event.get("event") == "metadata":
+                    result["plan"] = event["metadata"]
+            if len(events) < 256:
+                return result
+        raise ValueError("Too many ACE events")
+
     def generate(self, payload, *, timeout):
+        audio, _ = self.generate_session(payload, timeout=timeout)
+        return audio, ".flac"
+
+    def generate_session(self, payload, *, timeout):
         deadline = time.monotonic() + timeout
         body = self._request_body(payload)
         # Submit once. An ambiguous POST must never be automatically repeated.
@@ -84,7 +105,7 @@ class AceMusicClient:
                 audio = self._read(path + "/flac", deadline=deadline, limit=MAX_AUDIO)
                 if audio_format(audio)[0] != ".flac":
                     raise ValueError("ACE Music did not return FLAC")
-                return audio, ".flac"
+                return audio, job
             if status not in {"created", "queued", "running"}:
                 raise RuntimeError(f"ACE Music generation stopped: {status}")
             remaining = deadline - time.monotonic()
