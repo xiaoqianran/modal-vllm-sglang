@@ -34,6 +34,10 @@ def cache_implementation(spec):
     return import_module(name)
 
 
+def source_key(source):
+    return (source["repo_id"], source["revision"], source["include"])
+
+
 def plan(spec: dict, workers: int | str | None = None) -> dict:
     """Build a free, local download plan; never contact HF or Modal."""
     if workers is None:
@@ -60,9 +64,11 @@ def plan(spec: dict, workers: int | str | None = None) -> dict:
         # differently ordered coordinator manifests under the same identity.
         for source in sources:
             source["include"] = ",".join(sorted(set(source["include"].split(","))))
-        sources.sort(key=lambda source: (source["repo_id"], source["revision"], source["include"]))
-        identity = hashlib.sha256(json.dumps(sources, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        canonical = sorted(sources, key=source_key)
+        identity = hashlib.sha256(json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         base = f"{VOLUME_MOUNT}/shared-hf/snapshots/{identity}"
+        # Keep the primary model first in user-visible plans (including archived variants).
+        sources = [sources[0], *sorted(sources[1:], key=source_key)]
     return {"service": spec["service"], "strategy": strategy,
             "volume": runtime_volume_name(),
             "base": base,
@@ -90,7 +96,7 @@ def run(spec: dict, *, workers: int | str | None = None) -> dict:
     # publisher image. Otherwise Modal may eagerly build the large image
     # while the lightweight download workers are still idle.
     result = downloader.download(
-        task["sources"],
+        sorted(task["sources"], key=source_key) if shared_storage(spec) else task["sources"],
         base=task["base"],
         workers=workers,
     )
