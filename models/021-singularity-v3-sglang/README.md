@@ -88,3 +88,36 @@ and sampled GPU peak are recorded. Do not infer missing per-stage timings.
 ```bash
 python -m unittest discover -s tests -p test_singularity_v3_sglang_candidate.py -v
 ```
+
+### Native local-cache layout regression (2026-12-27)
+
+The first GPU candidate stopped at model registry validation before loading
+the transformer. The official HF root contains a modular model index, whose
+component entries are triples. The pinned SGLang local registry's generic
+filesystem validator instead expects two-element native component declarations
+or root-level transformer/vae. A model path with only the actual `Ref2VA/`
+partition fails before SGLang applies the semantic hybrid variant.
+
+The candidate now constructs an ephemeral directory with the exact native
+Ref2VA model index at both root and `Ref2VA/`, symlinks the existing prepared
+non-DiT component directories, and copies only transformer config metadata.
+SGLang resolves the native model explicitly and still selects its `hybrid`
+variant plus the exact full INT8 override. The shared cache is not changed.
+
+The exact pinned upstream validator reproduced the original failure on
+official metadata with fixture directories, and succeeded after this local
+view was applied at both root and actual hybrid-selected Ref2VA. A seventh
+regression test verifies metadata isolation and symlinks. This is not GPU
+acceptance.
+
+Optional, only after cache prep, run the cached CPU probe using the same
+engine image (zero GPU, no weight redownload, max 180 seconds):
+
+```bash
+SINGULARITY_REGION=ap-southeast uv run modal run models/021-singularity-v3-sglang/preflight.py --execute
+```
+
+It reads the installed wheel's exact filesystem validator and hybrid mapper,
+validates the actual verified cache's local view, and attempts direct native
+registry and quantization-marker inspection. CPU-incompatible imports or
+failed probes are recorded as not verified; they are not successful inference.

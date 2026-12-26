@@ -3,6 +3,7 @@ from hashlib import sha256
 import json
 import subprocess
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import time
 
 from runtime.config.model_cache import command_argv
@@ -65,6 +66,51 @@ def verify_checkpoint(path):
     return digest
 
 
+def native_model_view(source, destination):
+    """Local root for SGLang registry and hybrid variant selection.
+
+    The official repository's root index uses Diffusers modular triples, which
+    the pinned SGLang local registry rejects before resolving --model-variant.
+    Use the exact native Ref2VA index at both root and partition; symlink only
+    the real prepared support components, copy metadata, never the weights.
+    """
+    source, destination = Path(source).resolve(), Path(destination)
+    partition = source / "Ref2VA"
+    native_index = partition / "model_index.json"
+    index = read_json(native_index)
+    components = {"text_encoder", "tokenizer", "video_vae", "audio_vae", "transformer", "processor"}
+    declared = {name for name, value in index.items()
+                if not name.startswith("_") and isinstance(value, list)
+                and len(value) == 2 and all(isinstance(item, str) for item in value)}
+    if (index.get("_class_name") != "MiniMaxH3Pipeline"
+            or index.get("_minimax_h3", {}).get("partition") != "ref2va"
+            or declared != components):
+        raise ValueError("Unexpected native MiniMax H3 Ref2VA model index")
+    for name in components:
+        path = partition / name
+        if not path.is_dir() or not path.resolve().is_relative_to(partition.resolve()):
+            raise ValueError(f"Missing or escaping native component: {name}")
+    dit_config = partition / "transformer" / "config.json"
+    if not dit_config.is_file():
+        raise ValueError("Missing native transformer config")
+    destination.mkdir(exist_ok=False)
+    local_partition = destination / "Ref2VA"
+    local_partition.mkdir()
+    for directory in (destination, local_partition):
+        atomic_write(directory / "model_index.json", native_index.read_bytes())
+    for name in sorted(components):
+        local = local_partition / name
+        if name == "transformer":
+            # Keep the base config local as SGLang may infer quantized metadata.
+            # The explicitly selected full-INT8 transformer file stays shared.
+            local.mkdir()
+            atomic_write(local / "config.json", dit_config.read_bytes())
+        else:
+            local.symlink_to((partition / name).resolve(), target_is_directory=True)
+        (destination / name).symlink_to(local, target_is_directory=True)
+    return destination
+
+
 def probe_media(path):
     raw = subprocess.check_output(["ffprobe", "-v", "error", "-count_frames",
         "-show_streams", "-show_format", "-of", "json", str(path)], text=True, timeout=90)
@@ -96,6 +142,13 @@ def run(config, paths, prompt, reference, output):
     started = time.perf_counter()
     weight_digest = verify_checkpoint(paths["singularity"] / CHECKPOINT)
     weight_check_seconds = time.perf_counter() - started
+    with TemporaryDirectory(prefix="sv3-sglang-view-") as directory:
+        view = native_model_view(paths["model"], Path(directory) / "MiniMax-H3")
+        return _run_engine(config, {**paths, "model": view}, prompt, payload, output,
+                           weight_digest, weight_check_seconds)
+
+
+def _run_engine(config, paths, prompt, payload, output, weight_digest, weight_check_seconds):
     argv = command_argv(config, paths)
     endpoint = f"http://127.0.0.1:{config['port']}"
     started = time.perf_counter()

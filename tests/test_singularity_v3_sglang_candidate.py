@@ -1,5 +1,6 @@
 """Weight-independent tests for the opt-in SGLang candidate, never remote inference."""
 import hashlib
+import json
 import importlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -35,9 +36,43 @@ class CandidateTests(unittest.TestCase):
         argv = command_argv(spec, {"model": "/data/base", "singularity": "/data/v3"})
         self.assertEqual(argv[argv.index("--model-variant")+1], "hybrid")
         self.assertEqual(argv[argv.index("--component-weights-paths.transformer")+1], "/data/v3/"+module.CHECKPOINT)
+        self.assertEqual(argv[argv.index("--backend")+1], "sglang")
+        self.assertEqual(argv[argv.index("--model-id")+1], "MiniMaxAI/MiniMax-H3")
+        self.assertEqual(argv[argv.index("--served-model-name")+1], "MiniMaxAI/MiniMax-H3")
         self.assertNotIn("--quantization", argv)
         self.assertNotIn("--lora-path", argv)
         self.assertEqual(argv[argv.index("--attention-backend")+1], "fa")
+
+    def test_native_view_repairs_root_registry_without_copying_weights(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "base"
+            partition = source / "Ref2VA"
+            partition.mkdir(parents=True)
+            modular = {"_class_name":"MiniMaxH3ModularPipeline",
+                       "transformer":["diffusers","DiT",{"revision":None}]}
+            (source/"model_index.json").write_text(json.dumps(modular))
+            index = {"_class_name":"MiniMaxH3Pipeline","_diffusers_version":"0.32.2",
+                     "_minimax_h3":{"partition":"ref2va"}, "scheduler":None}
+            for name in ("text_encoder", "tokenizer", "video_vae", "audio_vae", "transformer", "processor"):
+                index[name]=["diffusers","Model"]
+                (partition/name).mkdir()
+            native = partition/"model_index.json"
+            native.write_text(json.dumps(index))
+            (partition/"transformer/config.json").write_text("{}")
+            weights=partition/"text_encoder/model.safetensors"
+            weights.write_bytes(b"test weights")
+            view=module.native_model_view(source, root/"local")
+            self.assertEqual((view/"model_index.json").read_bytes(), native.read_bytes())
+            self.assertEqual((view/"Ref2VA/model_index.json").read_bytes(), native.read_bytes())
+            self.assertEqual((view/"text_encoder/model.safetensors").resolve(), weights.resolve())
+            self.assertEqual((view/"Ref2VA/text_encoder/model.safetensors").resolve(), weights.resolve())
+            self.assertTrue((view/"Ref2VA/transformer/config.json").is_file())
+            self.assertNotEqual((view/"Ref2VA/transformer/config.json").resolve(),
+                                (partition/"transformer/config.json").resolve())
+            self.assertEqual(json.loads((source/"model_index.json").read_text()), modular)
+            (view/"Ref2VA/transformer/config.json").write_text('{"local":true}')
+            self.assertEqual((partition/"transformer/config.json").read_text(), "{}")
 
     def test_payload_uses_semantic_reference_not_keyframe(self):
         blob = b"\x89PNG\r\n\x1a\n" + b"fixture"
