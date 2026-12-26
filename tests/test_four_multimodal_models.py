@@ -79,3 +79,11 @@ def test_pcm_output_validation():
     for wrong in (np.zeros(50), np.array([np.nan]), np.ones((50,3))):
         with pytest.raises(ValueError):
             encode_pcm(wrong, 24000, expected_rate=24000)
+
+
+def test_foley_rejects_nonzero_media_clock_before_inference(monkeypatch):
+    stream = dict(width=320, height=192, duration="3.0", start_time="2.0", nb_frames="72")
+    result = Mock(returncode=0, stdout=json.dumps({"streams": [stream]}))
+    monkeypatch.setattr(FOLEY.subprocess, "run", lambda *a, **kw: result)
+    with pytest.raises(ValueError, match="zero-based"):
+        FOLEY.duration(Path("offset.mp4"))

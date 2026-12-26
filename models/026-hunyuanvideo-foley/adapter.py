@@ -37,20 +37,21 @@ def duration(path):
     result = subprocess.run(
         ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-f", "mov",
          "-enable_drefs", "0", "-select_streams", "v:0", "-show_entries",
-         "stream=width,height,duration,nb_frames", "-of", "json", str(path)],
+         "stream=width,height,duration,start_time,nb_frames", "-of", "json", str(path)],
         capture_output=True, timeout=15, check=False)
     if result.returncode:
         raise ValueError("Expected a self-contained MP4 with a valid video stream")
     try:
         stream = json.loads(result.stdout)["streams"][0]
         seconds = float(stream["duration"])
+        start = float(stream["start_time"])
         width, height = int(stream["width"]), int(stream["height"])
         frames = int(stream["nb_frames"])
-        if (not 1 <= seconds <= 15 or not 0 < width <= 1920 or not 0 < height <= 1920
+        if (not -0.12 <= start <= 0.12 or not 1 <= seconds <= 15 or not 0 < width <= 1920 or not 0 < height <= 1920
                 or width * height > 1920 * 1080 or not 1 <= frames <= math.ceil(seconds * 120)):
             raise ValueError
     except (ValueError, TypeError, KeyError, IndexError) as exc:
-        raise ValueError("Expected 1..15 s MP4, up to 1080p/120 fps") from exc
+        raise ValueError("Expected zero-based 1..15 s MP4, up to 1080p/120 fps") from exc
     return seconds
 
 

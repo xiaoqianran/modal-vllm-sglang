@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from runtime.config.cache_publication import attach_shared_hf_snapshots
-from runtime.config.model_cache import verify_cache, command_argv, prepare_cache
+from runtime.config.model_cache import verify_cache, command_argv, prepare_cache, inspect_or_migrate_cache
 from runtime.config.model_spec import validate
 from runtime.config.storage import shared_storage
 from runtime.serving.modal_setup import model_mounts
@@ -55,6 +55,19 @@ class SharedModelStorageTests(unittest.TestCase):
         second = attach_shared_hf_snapshots(self.spec, self.volume, self.meta)
         self.assertTrue(second["reused"])
         self.volume.commit.assert_called_once()
+
+    def test_matching_preflight_reuses_existing_paths_and_rejects_corrupt_cache(self):
+        with patch("runtime.config.model_cache.cache_root", return_value=self.meta):
+            self.assertFalse(inspect_or_migrate_cache(self.spec, self.volume, reuse_matching=True)["ready"])
+            attach_shared_hf_snapshots(self.spec, self.volume, self.meta)
+            checked = inspect_or_migrate_cache(self.spec, self.volume, reuse_matching=True)
+            self.assertEqual(checked["paths"]["model"], str(self.snapshot))
+            new = {**self.spec, "revision": "a" * 40}
+            self.assertFalse(inspect_or_migrate_cache(new, self.volume, reuse_matching=True)["ready"])
+            (self.snapshot / "pytorch_model.bin").write_bytes(b"bad")
+            with self.assertRaisesRegex(RuntimeError, "changed or incomplete"):
+                inspect_or_migrate_cache(self.spec, self.volume, reuse_matching=True)
+            self.volume.commit.assert_called_once()
 
     def test_reject_modified_shared_weights(self):
         attach_shared_hf_snapshots(self.spec, self.volume, self.meta)

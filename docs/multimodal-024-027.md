@@ -6,7 +6,7 @@
 |---|---|---|
 | 024 [Qwen-Image-2.1](https://huggingface.co/Qwen/Qwen-Image-2.1) | SGLang 1.0.1；RTX PRO 6000；默认 40 步 | 文生图、单参考图编辑；PNG 保留模型输出，不人工补 alpha；透明效果需用真实生成物验收。 |
 | 025 [FLUX.3 Image Klein](https://huggingface.co/black-forest-labs/flux-3-image-klein) | SGLang 1.0.1；L40S；原生 BF16、16 步 | 文生图、单参考图编辑；直接输入完整描述，不加载 9B prompt upsampler，不宣称 NVFP4、多参考、掩膜或 2 秒延迟。 |
-| 026 [HunyuanVideo-Foley](https://github.com/Tencent-Hunyuan/HunyuanVideo-Foley) | 官方 XL；L40S、us-east；默认 50 步 | 本地独立 MP4 和音效描述 → 48 kHz PCM WAV。1–15 秒、最高 1080p/120 fps、16 MiB。没有自动合成带音轨的视频。 |
+| 026 [HunyuanVideo-Foley](https://github.com/Tencent-Hunyuan/HunyuanVideo-Foley) | 官方 XL；L40S、us-east；默认 50 步 | 本地独立 MP4 和音效描述 → 48 kHz PCM WAV。起始时间接近零、1–15 秒、最高 1080p/120 fps、16 MiB。没有自动合成带音轨的视频。 |
 | 027 [NeuTTS Mini 1](https://huggingface.co/neuphonic/neutts-mini-1) | neutts 2.0.1；4 个 CPU，无 GPU | EN/ZH/JA/DE/ES/FR/IT/KO/PT 九种预置音。文字 → 24 kHz 单声道 PCM WAV。不做克隆、流式、词级时间戳。 |
 
 **权重与许可。** 模型 ID、提交哈希、文件白名单、必要依赖见各 `model.json`。024 是 Qwen Research License；025 是 FLUX Kommunity License；026 使用 Tencent Hunyuan Community License（注意 EU、UK、韩国地域限制，部署位置不能替代对用途和用户所在地的检查）；027 权重是 NeuTTS Open License 1.1。025/027 需已获授权的 HF 账号，使用 Modal Secret `huggingface-secret` 的 `HF_TOKEN`，只交给 CPU 下载容器。不要提交 token，也不要把代码包许可证视为权重许可证。026 还要准备固定版 SigLIP2 与 CLAP；不用 XXL。
