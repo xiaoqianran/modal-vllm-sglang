@@ -8,9 +8,9 @@ from pathlib import Path
 import modal
 
 APP_NAME = "011-seedvr2-7b-bf16-l40s"
-TELA_VERSION = "v0.5.25"
+TELA_VERSION = "v0.5.26"
 TELA_URL = f"https://github.com/sfumato-ai/tela/releases/download/{TELA_VERSION}/tela-linux-x86_64-cu134.tar.gz"
-TELA_SHA256 = "62d5e86b78e9e5e2c40c1a6c0acdfcefac2e2d70e2834cec06b63f621abf3a59"
+TELA_SHA256 = "72379e49013b21d967f68a9345c20fce5f6837e4ef264fb8cfe7caaa52f07195"
 
 VOLUME = modal.Volume.from_name("model-store", create_if_missing=False, version=2)
 MODEL_ROOT = Path("/volume/comfyui/models")
