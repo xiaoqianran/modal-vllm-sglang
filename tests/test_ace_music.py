@@ -230,3 +230,128 @@ def test_direct_workflow_collects_audio_once(tmp_path):
         assert len(backend.submissions) == 1
     finally:
         close_local(tmp_path / ".runtime/logs")
+
+
+def test_fast_start_profile_is_isolated_and_pins_patch(tmp_path):
+    import shlex
+    from runtime.config.model_cache import component_specs
+
+    base = validate(read_json(SPEC_PATH))
+    candidate = validate(read_json(SPEC_PATH.with_name("model.fast-start.json")))
+    assert candidate["app_name"] != base["app_name"]
+    assert candidate["gpu"] == base["gpu"] == "L40S"
+    assert candidate["command"] == base["command"]
+    assert component_specs(candidate) == component_specs(base)
+    assert candidate["memory_snapshot"] == "off"
+    assert candidate["max_inputs"] == candidate["max_containers"] == 1
+    assert candidate["env"]["ACEMUSIC_COMPILE"] == "0"
+    assert candidate["build_commands"][:-1] == base["build_commands"]
+    assert "\n" not in candidate["build_commands"][-1]
+    patch = shlex.split(candidate["build_commands"][-1])
+    assert patch[:2] == ["python", "-c"]
+    source = tmp_path / "lm.py"
+    # A minimal valid shape with the exact pinned anchor.
+    source.write_text("MAX_NUM_SEQS = 4\ndef init(current_platform):\n    if False:\n        pass\n    else:\n        if False:\n            pass\n        elif current_platform.is_cuda():\n            pass\n", encoding="utf-8")
+    script = patch[2].replace("/opt/ace/acemusic/backend/pytorch/lm.py", source.as_posix())
+    exec(compile(script, "<ace-fast-start-patch>", "exec"), {})
+    result = source.read_text()
+    assert "MAX_NUM_SEQS = 1" in result
+    assert '"mode": "NONE"' in result
+    assert '"cudagraph_mode": "FULL_DECODE_ONLY"' in result
+    assert '"cudagraph_capture_sizes": [1]' in result
+    with pytest.raises(RuntimeError, match="patch anchor"):
+        exec(compile(script, "<ace-fast-start-patch>", "exec"), {})
+    entry = importlib.import_module("models.009-ace-music-v1-flash.app_fast_start")
+    assert entry.app.name == candidate["app_name"]
+
+
+def test_nanovllm_l40s_profile_is_isolated_bf16_and_reuses_weights():
+    base = validate(read_json(SPEC_PATH))
+    candidate_path = SPEC_PATH.with_name("model.nanovllm.json")
+    candidate = validate(read_json(candidate_path))
+    from runtime.config.model_cache import component_specs
+
+    assert candidate["app_name"] == "009-ace-music-v1-flash-nanovllm"
+    assert candidate["app_name"] != base["app_name"]
+    assert candidate["gpu"] == base["gpu"] == "L40S"
+    assert candidate["memory_snapshot"] == "off"
+    assert candidate["command"][candidate["command"].index("--lm-backend") + 1] == "nanovllm"
+    assert candidate["command"][candidate["command"].index("--bits") + 1] == "16"
+    assert candidate["cache"] == base["cache"]
+    assert component_specs(candidate) == component_specs(base)
+    assert candidate["client_module"] == base["client_module"]
+    entry = importlib.import_module("models.009-ace-music-v1-flash.app_nanovllm")
+    assert entry.app.name == candidate["app_name"]
+
+
+def test_backend_eval_fixture_and_isolated_profiles():
+    fixture = read_json(ROOT / "tests/fixtures/ace-music-backend-eval-v1.json")
+    assert fixture["gpu"] == "L40S" and fixture["precision"] == "BF16"
+    assert fixture["duration"] == 30 and fixture["seeds"] == [42, 123]
+    assert len(fixture["items"]) == 6
+    assert len({item["prompt"] for item in fixture["items"]}) == 3
+    assert {item["seed"] for item in fixture["items"]} == {42, 123}
+    for backend in ("nanovllm", "vllm"):
+        spec = validate(read_json(SPEC_PATH.with_name(f"model.{backend}-eval.json")))
+        assert spec["app_name"].endswith(f"-{backend}-eval")
+        assert spec["gpu"] == "L40S"
+        assert spec["command"][spec["command"].index("--lm-backend") + 1] == backend
+        assert spec["command"][spec["command"].index("--bits") + 1] == "16"
+        assert spec["cache"] == read_json(SPEC_PATH)["cache"]
+        entry = importlib.import_module(f"models.009-ace-music-v1-flash.app_{backend}_eval")
+        assert entry.app.name == spec["app_name"]
+
+
+
+def test_eval_profiles_only_change_backend_and_experiment_identity():
+    base = validate(read_json(SPEC_PATH))
+    vllm = validate(read_json(SPEC_PATH.with_name("model.vllm-eval.json")))
+    nano = validate(read_json(SPEC_PATH.with_name("model.nanovllm-eval.json")))
+    assert {key for key in set(base) | set(vllm) if base.get(key) != vllm.get(key)} == {
+        "app_name", "startup_timeout",
+    }
+    assert {key for key in set(vllm) | set(nano) if vllm.get(key) != nano.get(key)} == {
+        "app_name", "command",
+    }
+    command = list(vllm["command"])
+    command[command.index("--lm-backend") + 1] = "nanovllm"
+    assert command == nano["command"]
+    assert discover()["ace-music.t2a"]["app_name"] == base["app_name"]
+
+
+def test_backend_benchmark_offline_plan_and_invalid_fixture():
+    import copy
+    import runpy
+
+    build = runpy.run_path(str(ROOT / "scripts/benchmark_ace_backends.py"))["build_plan"]
+    vllm, nano = build("vllm"), build("nanovllm")
+    assert vllm["mode"] == nano["mode"] == "offline-plan"
+    assert vllm["app_name"] != nano["app_name"]
+    assert vllm["sample_count"] == nano["sample_count"] == 6
+    assert vllm["fixture_digest"] == nano["fixture_digest"]
+    assert vllm["spec_digest"] != nano["spec_digest"]
+    fixture = copy.deepcopy(vllm["fixture"])
+    fixture["items"][1]["id"] = fixture["items"][0]["id"]
+    with pytest.raises(ValueError, match="duplicate"):
+        build("vllm", fixture)
+    fixture = copy.deepcopy(vllm["fixture"])
+    fixture["items"][0]["params"]["duration"] = 31
+    with pytest.raises(ValueError, match="matching instrumental"):
+        build("vllm", fixture)
+    with pytest.raises(ValueError, match="Unsupported"):
+        build("unknown")
+
+
+def test_backend_benchmark_cli_offline(tmp_path):
+    import subprocess
+    import sys
+
+    script = ROOT / "scripts/benchmark_ace_backends.py"
+    result = subprocess.run([sys.executable, str(script), "--help"],
+                            cwd=tmp_path, capture_output=True, check=True, text=True)
+    assert "--backend" in result.stdout
+    result = subprocess.run([sys.executable, str(script), "--backend", "nanovllm"],
+                            cwd=tmp_path, capture_output=True, check=True, text=True,
+                            encoding="utf-8")
+    assert json.loads(result.stdout)["app_name"] == "009-ace-music-v1-flash-nanovllm-eval"
+    assert list(tmp_path.iterdir()) == []
