@@ -2,6 +2,8 @@
 
 独立音频决策：[Qwen-Audio-3.1-Jev（选择、二元判断、评分）](models/020-qwen-audio-jev/README.md)。使用私有 SDK，不进入分镜队列。
 
+新增服务与验收：[024 Qwen 图像、025 FLUX 图像、026 混元拟音、027 NeuTTS 语音](docs/multimodal-024-027.md)。
+
 ### 统一管理命令
 
 在仓库根目录执行 `uv sync`。以下示例只查询本地配置或预览操作。

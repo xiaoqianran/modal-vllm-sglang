@@ -41,12 +41,13 @@ class ImageGenerationClient:
     Protocol behavior is independent of the inference engine.
     """
 
-    def __init__(self, endpoint, *, headers=None, output_directory=None):
+    def __init__(self, endpoint, *, headers=None, output_directory=None, edit_prompt_prefix="<Picture 1> "):
         if not endpoint or not str(endpoint).strip():
             raise ValueError("Image API endpoint cannot be empty")
         self.endpoint = str(endpoint).rstrip("/")
         self.options = {"headers": dict(headers)} if headers else {}
         self.output_directory = output_directory
+        self.edit_prompt_prefix = edit_prompt_prefix
 
     def generate(self, payload, *, timeout=600):
         """Return (image_bytes, extension), validating the actual image format."""
@@ -65,7 +66,7 @@ class ImageGenerationClient:
             raise ValueError("Invalid edit image size")
         suffix, mime = image_format(source)
         data = self._transport_payload(payload)
-        data["prompt"] = "<Picture 1> " + data["prompt"]
+        data["prompt"] = self.edit_prompt_prefix + data["prompt"]
         with httpx.Client(timeout=timeout, headers=self.options.get("headers")) as client:
             response = client.post(self.endpoint + "/v1/images/edits", data=data,
                                    files={"image": ("source" + suffix, source, mime)})

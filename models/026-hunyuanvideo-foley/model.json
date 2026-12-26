@@ -1,0 +1,109 @@
+{
+  "service": "hunyuan-foley",
+  "service_directory": "026-hunyuanvideo-foley",
+  "app_name": "026-hunyuanvideo-foley",
+  "model": "tencent/HunyuanVideo-Foley",
+  "revision": "3abd4e833b95b8db0fc9c687afc52483a48e9a97",
+  "model_storage": "shared",
+  "volume_name": "model-store",
+  "cache_directory": "/data/models/026-hunyuanvideo-foley",
+  "gpu": "L40S",
+  "cpu": 4,
+  "memory": 32768,
+  "timeout": 1200,
+  "startup_timeout": 900,
+  "scaledown_window": 15,
+  "max_containers": 1,
+  "memory_snapshot": "off",
+  "image": "debian_slim",
+  "python_version": "3.12",
+  "kind": "foley",
+  "operation": "v2a",
+  "modal_class": "NativeAudio",
+  "apt_packages": [
+    "ffmpeg",
+    "git",
+    "libsndfile1"
+  ],
+  "cache": {
+    "mode": "hf",
+    "allow_patterns": [
+      "config_xl.yaml",
+      "hunyuanvideo_foley_xl.pth",
+      "synchformer_state_dict.pth",
+      "vae_128d_48k.pth",
+      "LICENSE",
+      "NOTICE"
+    ],
+    "required_files": [
+      "config_xl.yaml",
+      "hunyuanvideo_foley_xl.pth",
+      "synchformer_state_dict.pth",
+      "vae_128d_48k.pth"
+    ]
+  },
+  "components": {
+    "siglip": {
+      "model": "google/siglip2-base-patch16-512",
+      "revision": "a89f5c5093f902bf39d3cd4d81d2c09867f0724b",
+      "allow_patterns": [
+        "config.json",
+        "model.safetensors",
+        "preprocessor_config.json"
+      ],
+      "required_files": [
+        "config.json",
+        "model.safetensors",
+        "preprocessor_config.json"
+      ]
+    },
+    "clap": {
+      "model": "laion/larger_clap_general",
+      "revision": "ada0c23a36c4e8582805bb38fec3905903f18b41",
+      "allow_patterns": [
+        "config.json",
+        "pytorch_model.bin",
+        "merges.txt",
+        "preprocessor_config.json",
+        "special_tokens_map.json",
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "vocab.json"
+      ],
+      "required_files": [
+        "config.json",
+        "pytorch_model.bin",
+        "merges.txt",
+        "preprocessor_config.json",
+        "special_tokens_map.json",
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "vocab.json"
+      ]
+    }
+  },
+  "uv_torch_backend": "cu128",
+  "uv_packages": [
+    "torch==2.7.1",
+    "torchvision==0.22.1",
+    "torchaudio==2.7.1",
+    "numpy==1.26.4",
+    "scipy==1.15.3",
+    "diffusers==0.33.1",
+    "timm==1.0.15",
+    "accelerate==1.6.0",
+    "transformers @ git+https://github.com/huggingface/transformers@a957b7911a758d54597914b4479fe6e81424d64f",
+    "sentencepiece==0.2.0",
+    "descript-audiotools @ git+https://github.com/descriptinc/audiotools@348ebf2034ce24e2a91a553e3171cb00c0c71678",
+    "av==13.1.0",
+    "einops==0.8.1",
+    "omegaconf==2.3.0",
+    "easydict==1.13",
+    "loguru==0.7.3",
+    "pandas==2.2.3",
+    "soundfile==0.13.1"
+  ],
+  "build_commands": [
+    "git init -q /opt/foley && cd /opt/foley && git remote add origin https://github.com/Tencent-Hunyuan/HunyuanVideo-Foley.git && git fetch -q --depth 1 --filter=blob:none origin df7b005b5023df2a9b73e1d66dd51d452799884e && git checkout -q FETCH_HEAD -- hunyuanvideo_foley infer.py && PYTHONPATH=/opt/foley python -c \"from infer import infer, load_model\""
+  ]
+}

@@ -71,7 +71,7 @@ def component_specs(spec):
 
 def checked_inventory(path, config):
     inventory = file_inventory(path)
-    if not any(Path(name).suffix in {".safetensors", ".bin", ".pt", ".pth", ".basalt"} for name in inventory):
+    if not any(Path(name).suffix in {".safetensors", ".bin", ".pt", ".pth", ".basalt", ".gguf"} for name in inventory):
         raise RuntimeError(f"No model weights: {path}")
     for pattern in config.get("required_files", []):
         if not any(path.glob(pattern)):
@@ -95,13 +95,19 @@ def verify_cache(spec, root=None, *, phase=None, record=None):
                               "seconds": time.perf_counter() - started}), flush=True)
 
 
-def inspect_or_migrate_cache(spec, volume, *, migrate_only=False):
+def inspect_or_migrate_cache(spec, volume, *, migrate_only=False, reuse_matching=False):
     """Read/convert an existing cache without ever fetching model weights.
 
     The benchmark download path is not involved. Missing/invalid manifests
     fail closed, and migration preserves the last known-good marker on failure.
     """
     root = cache_root(spec)
+    if reuse_matching:
+        # A valid marker may refer to the pre-namespace base: verify in place.
+        # Only absence or a genuinely different spec starts a fresh preparation.
+        marker = root / "model-ready.json"
+        if not marker.is_file() or read_json(marker).get("cache_spec") != intent_digest(component_specs(spec)):
+            return {"ready": False}
     if not migrate_only:
         paths, fingerprint = verify_cache(spec, root, phase="cache_check")
         return {"ready": True, "fingerprint": fingerprint,

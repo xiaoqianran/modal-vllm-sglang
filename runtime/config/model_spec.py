@@ -70,7 +70,7 @@ def decision_load_options(spec):
 
 def validate(spec):
     required = {"service", "operation", "kind", "model", "revision", "image"}
-    if not isinstance(spec, dict) or spec.get("kind") != "decision":
+    if not isinstance(spec, dict) or spec.get("kind") not in {"decision", "tts", "foley"}:
         required.add("command")
     if not isinstance(spec, dict) or required - spec.keys():
         raise ValueError(f"Model spec needs {sorted(required)}")
@@ -121,8 +121,8 @@ def validate(spec):
     for key in ("service", "operation"):
         if not isinstance(spec[key], str) or not IDENTIFIER.fullmatch(spec[key]):
             raise ValueError(f"Invalid model {key}")
-    if spec["kind"] not in {"image", "video", "audio", "llm", "decision"}:
-        raise ValueError("kind must be image, video, audio, llm or decision")
+    if spec["kind"] not in {"image", "video", "audio", "llm", "decision", "tts", "foley"}:
+        raise ValueError("Unknown model kind")
     client_module = spec.get("client_module")
     if spec["kind"] == "audio":
         if (not isinstance(client_module, str) or not directory
@@ -147,6 +147,11 @@ def validate(spec):
         if (not directory.is_absolute() or ".." in directory.parts or "\\" in str(directory)
                 or not directory.is_relative_to("/data") or str(directory) == "/data"):
             raise ValueError("cache_directory must be inside /data")
+    if ("decision_load" in spec or "decision_profile" in spec) and spec["kind"] != "decision":
+        raise ValueError("decision_load and decision_profile are for decision services only")
+    if "edit_prompt_prefix" in spec and (spec["kind"] != "image" or spec.get("enable_image_edits") is not True
+            or not isinstance(spec["edit_prompt_prefix"], str) or len(spec["edit_prompt_prefix"]) > 64):
+        raise ValueError("edit_prompt_prefix is only for image edit adapters")
     if spec["kind"] == "decision":
         decision_load_options(spec)
         if type(spec.get("decision_profile", False)) is not bool:
@@ -154,8 +159,12 @@ def validate(spec):
         if (spec["operation"] != "decide" or "command" in spec or spec.get("operations")
                 or spec.get("memory_snapshot", "off") != "off"):
             raise ValueError("Decision requires native SDK-only decide without a CLI server")
-    elif "decision_load" in spec or "decision_profile" in spec:
-        raise ValueError("decision_load and decision_profile are for decision services only")
+    elif spec["kind"] in {"tts", "foley"}:
+        if (spec["operation"] != {"tts": "tts", "foley": "v2a"}[spec["kind"]]
+                or "command" in spec or "operations" in spec or spec.get("modal_class") != "NativeAudio"
+                or ("cpu" == gpu) != (spec["kind"] == "tts") or "gpu" not in spec
+                or spec.get("memory_snapshot", "off") != "off" or spec.get("max_inputs", 1) != 1):
+            raise ValueError("Native audio requires an explicit device, private SDK and serial inference")
     elif not isinstance(spec["command"], list) or not spec["command"] or not all(isinstance(x, str) for x in spec["command"]):
         raise ValueError("command must be a nonempty argv list")
     if spec.get("pika_prefetch_mib"):
@@ -317,7 +326,7 @@ def validate(spec):
                 or spec["operation"] != "t2i"):
             raise ValueError("snapshot_warmup requires a text-to-image params object")
         parameters(spec, warmup["params"])
-    if spec["kind"] == "decision":
+    if spec["kind"] in {"decision", "tts", "foley"}:
         return spec
     for name, config in operations(spec).items():
         if not IDENTIFIER.fullmatch(name) or not isinstance(config, dict):
@@ -365,7 +374,7 @@ def discover(root=ROOT):
     result = {}
     for path in sorted(Path(root).glob("models/*/model.json")):
         spec = validate(read_json(path))
-        if not active_deployment(spec) or spec["kind"] in {"llm", "decision"}:
+        if not active_deployment(spec) or spec["kind"] in {"llm", "decision", "tts", "foley"}:
             continue
         for operation in operations(spec):
             key = f"{spec['service']}.{operation}"

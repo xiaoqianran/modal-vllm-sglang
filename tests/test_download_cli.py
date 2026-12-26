@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
+from copy import deepcopy
 
 from tools.download_models import cache_implementation, main, plan, run
 from runtime.config.model_spec import validate
@@ -39,6 +40,34 @@ class DownloadCliTests(TestCase):
         for storage, expected in (("legacy", "isolated-models"), ("shared", "isolated-models")):
             with self.subTest(storage=storage):
                 self.assertEqual(plan({**spec, "model_storage": storage})["volume"], expected)
+
+    def test_shared_lock_identity_depends_on_weights_not_service(self):
+        scope = self.spec("models/026-hunyuanvideo-foley")
+        before = plan(scope)
+        renamed = deepcopy(scope)
+        renamed.update(service="different", gpu="T4", cache_directory="/data/models/other")
+        renamed["components"] = dict(reversed(renamed["components"].items()))
+        renamed["cache"]["allow_patterns"].reverse()
+        self.assertEqual(before["base"], plan(renamed)["base"])
+        self.assertEqual(before["sources"], plan(renamed)["sources"])
+        for model in ("024-qwen-image-21","025-flux-3-image-klein","027-neutts-mini-1"):
+            self.assertNotEqual(before["base"], plan(self.spec(f"models/{model}"))["base"])
+        for key in ("revision", "include"):
+            changed = deepcopy(scope)
+            if key == "revision":
+                changed["revision"] = "0" * 40
+            else:
+                changed["cache"]["allow_patterns"].append("added.file")
+            self.assertNotEqual(before["base"], plan(changed)["base"])
+
+    def test_old_ready_is_verified_and_reused_without_transfer(self):
+        spec = self.spec("models/024-qwen-image-21")
+        checked = {"ready": True, "paths":{"model":"/data/shared-hf/Qwen/old/model"}}
+        with patch("tools.download_models.run_cache_maintenance", return_value=checked) as check, \
+             patch("modal_benchmark.hf.create_downloader") as downloader:
+            self.assertEqual(run(spec)["download"]["status"], "REUSED")
+            check.assert_called_once_with(spec, reuse_matching=True)
+            downloader.assert_not_called()
 
     def spec(self, name):
         return validate(read_json(ROOT / name / "model.json"))
@@ -102,6 +131,7 @@ class DownloadCliTests(TestCase):
         volume = SimpleNamespace(with_mount_options=Mock(return_value=object()))
         secret = object()
         with (
+            patch("tools.download_models.run_cache_maintenance", return_value={"ready":False}),
             patch("modal.App", return_value=app),
             patch("modal.Volume.from_name", return_value=volume),
             patch("modal.Secret.from_name", return_value=secret) as lookup,

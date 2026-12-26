@@ -50,7 +50,9 @@ def build_client(spec):
     url = f"http://127.0.0.1:{port}"
     if spec["kind"] == "image":
         output = spec.get("image_output_directory")
-        return ImageGenerationClient(url, **({"output_directory": output} if output else {}))
+        return ImageGenerationClient(url, **({"output_directory": output} if output else {}),
+                                     **({"edit_prompt_prefix": spec["edit_prompt_prefix"]}
+                                        if "edit_prompt_prefix" in spec else {}))
     if spec["kind"] == "video":
         return SGLangVideoClient(url)
     raise ValueError(f"Missing inference adapter for {spec['kind']}")

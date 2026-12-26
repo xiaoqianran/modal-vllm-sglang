@@ -39,14 +39,14 @@ def publish_cache_entry(spec, manifest, base, root, strategy, volume_name, volum
     }
 
 
-def cache_maintenance_entry(spec, migrate_only, volume_name, volume_version):
+def cache_maintenance_entry(spec, migrate_only, volume_name, volume_version, reuse_matching=False):
     """Inspect or migrate existing cache metadata on a CPU-only worker."""
     import modal
     from runtime.config.model_cache import inspect_or_migrate_cache
 
     volume = modal.Volume.from_name(volume_name, version=volume_version)
     volume.reload()
-    return inspect_or_migrate_cache(spec, volume, migrate_only=migrate_only)
+    return inspect_or_migrate_cache(spec, volume, migrate_only=migrate_only, reuse_matching=reuse_matching)
 
 
 def attach_shared_hf_entry(spec, replace, volume_name, volume_version, sub_path):

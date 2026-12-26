@@ -555,8 +555,10 @@ class ModelRuntime:
     def _preview_render(self, prompt, source, size, min_generation_area):
         from runtime.serving.inference_api import ImageGenerationClient
         client = ImageGenerationClient(f"http://127.0.0.1:{self.spec['proxy_port']}",
-                                       output_directory=self.spec.get("image_output_directory"))
-        payload = dict(prompt=prompt, size=size, seed=42, num_inference_steps=6,
+                                       output_directory=self.spec.get("image_output_directory"),
+                                       edit_prompt_prefix=self.spec.get("edit_prompt_prefix", "<Picture 1> "))
+        payload = dict(prompt=prompt, size=size, seed=42,
+                       num_inference_steps=self.spec.get("defaults", {}).get("num_inference_steps", 6),
                        generator_device="cpu", response_format="b64_json")
         if min_generation_area is not None:
             payload["min_generation_area"] = min_generation_area

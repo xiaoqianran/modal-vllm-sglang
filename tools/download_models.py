@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -52,9 +53,19 @@ def plan(spec: dict, workers: int | str | None = None) -> dict:
              "include": ",".join(item.get("allow_patterns", []))}
             for item in components.values()
         ]
+    base = cache_directory(spec) + "/downloads"
+    if shared_storage(spec):
+        # modal-benchmark owns one immutable manifest and one lock per base.
+        # Normalize the actual request too: equivalent selections must not produce
+        # differently ordered coordinator manifests under the same identity.
+        for source in sources:
+            source["include"] = ",".join(sorted(set(source["include"].split(","))))
+        sources.sort(key=lambda source: (source["repo_id"], source["revision"], source["include"]))
+        identity = hashlib.sha256(json.dumps(sources, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        base = f"{VOLUME_MOUNT}/shared-hf/snapshots/{identity}"
     return {"service": spec["service"], "strategy": strategy,
             "volume": runtime_volume_name(),
-            "base": None if shared_storage(spec) else cache_directory(spec) + "/downloads",
+            "base": base,
             "workers": workers, "sources": sources}
 
 
@@ -64,7 +75,10 @@ def run(spec: dict, *, workers: int | str | None = None) -> dict:
     from modal_benchmark.hf import create_downloader
     task = plan(spec, workers)
     workers = task["workers"]
-    shared = shared_storage(spec)
+    if shared_storage(spec):
+        existing = run_cache_maintenance(spec, reuse_matching=True)
+        if existing.get("ready"):
+            return {"download": {"status": "REUSED"}, "cache": existing}
     downloader = create_downloader(
         app=modal.App(preparation_app_name(spec, "download")),
         volume_name=task["volume"], mount_path=VOLUME_MOUNT,
@@ -77,7 +91,7 @@ def run(spec: dict, *, workers: int | str | None = None) -> dict:
     # while the lightweight download workers are still idle.
     result = downloader.download(
         task["sources"],
-        base=(task["base"] if task["base"] is not None else VOLUME_MOUNT + "/shared-hf"),
+        base=task["base"],
         workers=workers,
     )
     if result["status"] != "VERIFIED":
@@ -121,7 +135,7 @@ def run(spec: dict, *, workers: int | str | None = None) -> dict:
             "cache": published}
 
 
-def run_cache_maintenance(spec, *, migrate_only=False):
+def run_cache_maintenance(spec, *, migrate_only=False, reuse_matching=False):
     """Read/migrate existing metadata on a slim CPU worker, never on a GPU."""
     import modal
     from runtime.serving.modal_setup import model_mounts
@@ -139,7 +153,7 @@ def run_cache_maintenance(spec, *, migrate_only=False):
 
     with app.run():
         return maintenance.remote(
-            spec, migrate_only, runtime_volume_name(), VOLUME_VERSION
+            spec, migrate_only, runtime_volume_name(), VOLUME_VERSION, reuse_matching
         )
 
 

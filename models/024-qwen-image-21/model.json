@@ -1,0 +1,102 @@
+{
+  "service": "qwen-image-21",
+  "service_directory": "024-qwen-image-21",
+  "app_name": "024-qwen-image-21",
+  "model": "Qwen/Qwen-Image-2.1",
+  "revision": "d26bb61231c349cf6b7896fa83353113880e1ba3",
+  "model_storage": "shared",
+  "volume_name": "model-store",
+  "cache_directory": "/data/models/024-qwen-image-21",
+  "gpu": "RTX-PRO-6000",
+  "cpu": 4,
+  "memory": 65536,
+  "timeout": 1200,
+  "startup_timeout": 900,
+  "scaledown_window": 15,
+  "max_containers": 1,
+  "memory_snapshot": "off",
+  "image": "lmsysorg/sglang@sha256:23692ebf12789ecc8e6378349fae61e87dbf23478900699e74b899ec4eb113cc",
+  "kind": "image",
+  "operation": "t2i",
+  "operations": {
+    "t2i": {},
+    "i2i": {
+      "inputs": {
+        "prompt": "string",
+        "image": "image"
+      }
+    }
+  },
+  "enable_image_edits": true,
+  "edit_prompt_prefix": "",
+  "cache": {
+    "mode": "hf",
+    "allow_patterns": [
+      "LICENSE",
+      "model_index.json",
+      "processor/*",
+      "text_encoder/*",
+      "scheduler/*",
+      "transformer/*",
+      "vae/*"
+    ],
+    "required_files": [
+      "model_index.json",
+      "processor/tokenizer.json",
+      "scheduler/scheduler_config.json",
+      "text_encoder/config.json",
+      "text_encoder/model.safetensors.index.json",
+      "text_encoder/model-00001-of-00004.safetensors",
+      "text_encoder/model-00002-of-00004.safetensors",
+      "text_encoder/model-00003-of-00004.safetensors",
+      "text_encoder/model-00004-of-00004.safetensors",
+      "transformer/config.json",
+      "transformer/diffusion_pytorch_model.safetensors.index.json",
+      "transformer/diffusion_pytorch_model-00001-of-00002.safetensors",
+      "transformer/diffusion_pytorch_model-00002-of-00002.safetensors",
+      "vae/config.json",
+      "vae/diffusion_pytorch_model.safetensors"
+    ]
+  },
+  "port": 30000,
+  "proxy_port": 30020,
+  "command": [
+    "python",
+    "-m",
+    "sglang.multimodal_gen.runtime.entrypoints.cli.main",
+    "serve",
+    "--model-path",
+    "{model_path}",
+    "--model-id",
+    "Qwen/Qwen-Image-2.1",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "{port}",
+    "--warmup-mode",
+    "off"
+  ],
+  "defaults": {
+    "size": "1024x1024",
+    "num_inference_steps": 40,
+    "response_format": "b64_json",
+    "output_format": "png"
+  },
+  "options": {
+    "size": {
+      "type": "string",
+      "enum": [
+        "512x512",
+        "1024x1024"
+      ]
+    },
+    "num_inference_steps": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 50
+    }
+  },
+  "build_commands": [
+    "python -c \"import diffusers, sglang.multimodal_gen; import importlib.metadata as m; assert m.version('sglang').split('+')[0] == '1.0.1'\""
+  ]
+}
