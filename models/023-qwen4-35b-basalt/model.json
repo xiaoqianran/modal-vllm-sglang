@@ -1,0 +1,69 @@
+{
+  "volume_name": "model-store",
+  "service": "qwen4-35b-basalt",
+  "download_workers": "auto",
+  "kind": "llm",
+  "operation": "chat",
+  "model": "jesdga/Qwen4-35B-A3B-Basalt",
+  "revision": "e986e975935d96b01f491dd9f9bf4ca9dce112d5",
+  "image": "debian_slim",
+  "python_version": "3.12",
+  "uv_packages": [
+    "uv==0.13.15",
+    "nvidia-cublas==13.8.1.7",
+    "nvidia-cuda-runtime==13.5.76"
+  ],
+  "apt_packages": ["ca-certificates", "curl", "ffmpeg"],
+  "env": {
+    "LD_LIBRARY_PATH": "/usr/local/lib/python3.12/site-packages/nvidia/cu13/lib"
+  },
+  "build_commands": [
+    "set -e; curl --fail --location --retry 2 https://github.com/jesdga95/basalt/releases/download/v0.11.0/basalt-v0.11.0-linux-x64.tar.gz -o /tmp/basalt.tar.gz; echo '393250d0c20e77e64867fb1edc11b9703d5d31d4ea129343b500070515854fdc  /tmp/basalt.tar.gz' | sha256sum -c -; mkdir -p /opt/basalt; tar -xzf /tmp/basalt.tar.gz -C /opt/basalt --strip-components 1; rm /tmp/basalt.tar.gz; test -x /opt/basalt/bin/basalt; ldd --version | head -1",
+    "cd /opt/basalt && uv sync --frozen --python 3.12 --no-dev && ls /usr/local/lib/python3.12/site-packages/nvidia/cu13/lib/libcublas.so.13"
+  ],
+  "gpu": "RTX-PRO-6000",
+  "cpu": 8,
+  "memory": 49152,
+  "port": 8000,
+  "startup_timeout": 1800,
+  "timeout": 14400,
+  "scaledown_window": 300,
+  "memory_snapshot": "off",
+  "app_name": "023-qwen4-35b-basalt",
+  "modal_class": "Model",
+  "endpoint_label": "023-qwen4-35b-basalt-serve",
+  "cache_directory": "/data/models/023-qwen4-35b-basalt",
+  "service_directory": "023-qwen4-35b-basalt",
+  "cache": {
+    "mode": "hf",
+    "allow_patterns": [
+      "Qwen4-35B-A3B-NVFP4.basalt"
+    ],
+    "required_files": [
+      "Qwen4-35B-A3B-NVFP4.basalt"
+    ]
+  },
+  "command": [
+    "/opt/basalt/bin/basalt",
+    "serve",
+    "{model_path}/Qwen4-35B-A3B-NVFP4.basalt",
+    "--alias",
+    "qwen4-35b-a3b",
+    "--host",
+    "0.0.0.0",
+    "--port",
+    "{port}",
+    "--kv",
+    "int8",
+    "--max-context",
+    "262144",
+    "--max-running",
+    "4",
+    "--ple-io",
+    "ram",
+    "--vision",
+    "dynamic",
+    "--health-loading",
+    "503"
+  ]
+}

@@ -51,7 +51,11 @@ class Model:
         spec = self.spec
         self.volume = model_volume()
         api_key_secret = spec.get("api_key_secret")
-        persistent_cache = spec.get("env", {}).get("VLLM_CACHE_ROOT", "").startswith("/data/")
+        engine_env = spec.get("env", {})
+        persistent_cache = any(
+            engine_env.get(key, "").startswith("/data/")
+            for key in ("VLLM_CACHE_ROOT", "SGLANG_CACHE_DIR")
+        )
         started = time.monotonic()
         paths, self.cache_fingerprint = verify_cache(spec, phase="engine_start")
         argv = command_argv(spec, paths)
