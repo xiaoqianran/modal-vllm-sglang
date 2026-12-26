@@ -67,3 +67,23 @@ Example `storyboard.json`:
 Pin: Tela source [v0.5.26 (653beed)](https://github.com/sfumato-ai/tela/tree/653beed99c32d467e848fbab55383c0b1ef86e99); [official CLI docs](https://github.com/sfumato-ai/tela/blob/653beed99c32d467e848fbab55383c0b1ef86e99/docs/cli.md). [Release archive](https://github.com/sfumato-ai/tela/releases/tag/v0.5.26) verified against GitHub API asset digest `72379e49013b21d967f68a9345c20fce5f6837e4ef264fb8cfe7caaa52f07195`.
 
 CPU tests validate CLI construction, actual asset selections, incompatible options, input SHA, and atomic output collection. This change does **not** establish that the media tasks render successfully or faster on Modal GPUs; GPU runtime/cold-start speed and quality still need targeted measurements. No deployment or GPU allocation is required by the tests.
+
+## Singularity V3 full INT8 candidate (no GPU acceptance yet)
+
+For three-engine comparison only; use a licensed deployment location. This does not change the default image/video service. The immutable V3 DiT ([model card](https://huggingface.co/DataifyResearch/Minimax-h3_Singularity_V3)) is pinned at revision `6a071b1cab44c5ace5b611644673683005d42653`, full INT8 34,004,507,622 bytes, SHA-256 `ad57a3e799d568194193c5035a0f947140b2630f0ed9125465d0b95338527c48`. CPU prep reuses the SGLang shared-HF cache under `model-store/inference/shared-hf/<repo>/<revision>/model/`; both byte count and SHA-256 plus native loader ConvRot metadata for all 250 INT8 matrices are checked before GPU allocation. Original text encoder and FP16 video / FP32 audio VAEs are used, no Turbo LoRA.
+
+```sh
+modal run models/010-minimax-h3-tela/app.py --operation singularity-v3 \
+  --source reference.png --prompt "$(cat prompt.txt)" --seed 42 --steps 50 --frames 124 --size 864x480 --dit int8
+```
+
+The opt-in candidate uses one RTX PRO 6000 in the Asia Southeast (`ap-southeast`) region and a 1,200-second function timeout (native CLI limit 1,050 seconds), no retries, no persistent deployment. Native Euler uses 50 denoise updates, video/audio shift 12/3, CFG 1, FP16 dense attention, full reference tokens, with Spark/Spectral/step/ref caches disabled. A single static reference image is required. The exact output frame count and stream properties, sampled GPU peak, cold-inclusive CLI time, worker asset verification time and SDK wall time are measured separately; engine stdout/stderr is preserved as `tela.log` in the run Volume. The current pinned Tela loader recognizes full, unpruned H3 INT8, but synthesizes a rank-8 AdaLN curve from the original timestep embedding and projects AdaLN weights onto it. This is an intrinsic approximation, so numerical behavior need not match engines that evaluate the original unpruned matrices. Exact V3 header compatibility, resulting quality, timing and memory are unverified until real GPU acceptance.
+
+CPU-only preflight (no GPU worker invoked):
+
+```sh
+modal run models/010-minimax-h3-tela/app.py --operation singularity-v3 \
+  --seed 42 --steps 50 --frames 124 --size 864x480 --dit int8 --prepare-only
+```
+
+Omit source and mask for CPU-only preparation. The subsequent benchmark rechecks cached weights before allocating GPU; it does not re-download the shared checkpoint if present. On native failure, the candidate saves a bounded error receipt and the raw native log to the run Volume where possible, and emits the last 16 KiB of the native log in Modal function logs. Hard container termination can still prevent persistence.

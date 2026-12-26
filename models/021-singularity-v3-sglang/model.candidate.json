@@ -1,0 +1,138 @@
+{
+  "service": "singularity-v3-sglang",
+  "service_directory": "021-singularity-v3-sglang",
+  "app_name": "021-singularity-v3-sglang-bench",
+  "kind": "video",
+  "operation": "ref2va",
+  "model": "MiniMaxAI/MiniMax-H3",
+  "revision": "12253298adb81e36757eabebb81d2ba1c0cc70cc",
+  "model_storage": "shared",
+  "volume_name": "model-store",
+  "download_policy": "archived",
+  "cache_directory": "/data/models/021-singularity-v3-sglang",
+  "cache": {
+    "mode": "hf",
+    "allow_patterns": [
+      "LICENSE",
+      "model_index.json",
+      "modular_model_index.json",
+      "Ref2VA/model_index.json",
+      "Ref2VA/processor/*",
+      "Ref2VA/tokenizer/*",
+      "Ref2VA/text_encoder/*",
+      "Ref2VA/audio_vae/*",
+      "Ref2VA/video_vae/*",
+      "Ref2VA/transformer/config.json"
+    ],
+    "required_files": [
+      "model_index.json",
+      "Ref2VA/model_index.json",
+      "Ref2VA/transformer/config.json",
+      "Ref2VA/text_encoder/config.json",
+      "Ref2VA/text_encoder/model.safetensors.index.json",
+      "Ref2VA/processor/preprocessor_config.json",
+      "Ref2VA/tokenizer/tokenizer.json",
+      "Ref2VA/audio_vae/model.safetensors",
+      "Ref2VA/video_vae/source/model.safetensors",
+      "Ref2VA/text_encoder/model-00001-of-00014.safetensors",
+      "Ref2VA/text_encoder/model-00002-of-00014.safetensors",
+      "Ref2VA/text_encoder/model-00003-of-00014.safetensors",
+      "Ref2VA/text_encoder/model-00004-of-00014.safetensors",
+      "Ref2VA/text_encoder/model-00005-of-00014.safetensors",
+      "Ref2VA/text_encoder/model-00006-of-00014.safetensors",
+      "Ref2VA/text_encoder/model-00007-of-00014.safetensors",
+      "Ref2VA/text_encoder/model-00008-of-00014.safetensors",
+      "Ref2VA/text_encoder/model-00009-of-00014.safetensors",
+      "Ref2VA/text_encoder/model-00010-of-00014.safetensors",
+      "Ref2VA/text_encoder/model-00011-of-00014.safetensors",
+      "Ref2VA/text_encoder/model-00012-of-00014.safetensors",
+      "Ref2VA/text_encoder/model-00013-of-00014.safetensors",
+      "Ref2VA/text_encoder/model-00014-of-00014.safetensors"
+    ]
+  },
+  "components": {
+    "singularity": {
+      "model": "DataifyResearch/Minimax-h3_Singularity_V3",
+      "revision": "6a071b1cab44c5ace5b611644673683005d42653",
+      "allow_patterns": [
+        "Minimax-h3_Singularity_ref2va_v3_int8.safetensors",
+        "LICENSE",
+        "NOTICE"
+      ],
+      "required_files": [
+        "Minimax-h3_Singularity_ref2va_v3_int8.safetensors"
+      ]
+    }
+  },
+  "gpu": "RTX-PRO-6000",
+  "cpu": 4,
+  "memory": 98304,
+  "timeout": 1200,
+  "startup_timeout": 400,
+  "scaledown_window": 2,
+  "memory_snapshot": "off",
+  "max_containers": 1,
+  "image": "debian_slim",
+  "port": 30010,
+  "command": [
+    "python",
+    "-m",
+    "sglang.multimodal_gen.runtime.entrypoints.cli.main",
+    "serve",
+    "--model-path",
+    "{model_path}",
+    "--model-variant",
+    "hybrid",
+    "--component-weights-paths.transformer",
+    "{singularity_path}/Minimax-h3_Singularity_ref2va_v3_int8.safetensors",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "{port}",
+    "--performance-mode",
+    "memory",
+    "--dit-cpu-offload",
+    "false",
+    "--layerwise-offload-components",
+    "text_encoder,vae",
+    "--attention-backend",
+    "fa",
+    "--warmup-mode",
+    "off"
+  ],
+  "defaults": {
+    "task": "ref2va",
+    "seconds": 5,
+    "num_outputs_per_prompt": 1,
+    "num_inference_steps": 50,
+    "flow_shift": 12.0,
+    "audio_flow_shift": 3.0,
+    "reference_resize_mode": "max",
+    "quality": "lossless",
+    "target": {
+      "short_edge": 480,
+      "aspect_ratio": "16:9",
+      "duration_seconds": 5.0
+    }
+  },
+  "options": {},
+  "python_version": "3.12",
+  "uv_packages": [
+    "sglang[diffusion] @ https://github.com/sgl-project/whl/releases/download/nightly-2026-12-07-2d0875fb4a/sglang-1.0.1.dev20261207%2Bg2d0875fb4a-cp312-cp312-manylinux_2_39_x86_64.whl#sha256=6a9b9615ce20b64be9e843cd55336054c996bdb11eab82d5afd3210edd5469e2"
+  ],
+  "uv_requirements": "sglang-20261207-cu130.txt",
+  "uv_torch_backend": "cu130",
+  "uv_extra_index_url": "https://docs.sglang.ai/whl/cu130/",
+  "uv_only_binary": true,
+  "env": {
+    "CUDA_HOME": "/usr/local/lib/python3.12/site-packages/nvidia/cu13"
+  },
+  "apt_packages": [
+    "ffmpeg"
+  ],
+  "build_commands": [
+    "set -e; CUDA_ROOT=/usr/local/lib/python3.12/site-packages/nvidia/cu13; test -f \"$CUDA_ROOT/lib/libcudart.so.13\"; test -e \"$CUDA_ROOT/lib64\" || ln -s lib \"$CUDA_ROOT/lib64\"; test -e \"$CUDA_ROOT/lib/libcudart.so\" || ln -s libcudart.so.13 \"$CUDA_ROOT/lib/libcudart.so\"; test -f \"$CUDA_ROOT/lib64/libcudart.so\"",
+    "python -m compileall -q -j 4 /usr/local/lib/python3.12/site-packages/sglang /usr/local/lib/python3.12/site-packages/transformers /usr/local/lib/python3.12/site-packages/diffusers",
+    "python -m pip install --no-deps --no-index 'https://files.pythonhosted.org/packages/b2/da/8a9948ca4fe3f9307e8cd3bd71f8aec6a85ac301d49f3aae3af5e7dbfc4b/comfy_kitchen-0.2.45-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl#sha256=4080f17d7ac363981194e20dc93c0ef41a88e94149ccef32c002b1c8603e4f2e'"
+  ]
+}

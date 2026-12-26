@@ -226,7 +226,16 @@ ANYFLOW_REPO = "sfumato-ai/AnyFlow2-H3-safetensors"
 ANYFLOW_REV = "307aed09492004934638de633180ac1b718b82fb"
 ANYFLOW_SHA256 = "edd7064a18d9d491be483fae8474800cd3d9a60ef6295c9b2d46493448251262"
 ANYFLOW_ROOT = Path("/volume/inference/models/010-minimax-h3-tela/anyflow2") / ANYFLOW_REV
-OPERATIONS = {"generate", "extend", "dub", "shots", "inpaint", "facefix", "pi-h3", "anyflow2"}
+SINGULARITY_REPO = "DataifyResearch/Minimax-h3_Singularity_V3"
+SINGULARITY_REV = "6a071b1cab44c5ace5b611644673683005d42653"
+SINGULARITY_SHA256 = "ad57a3e799d568194193c5035a0f947140b2630f0ed9125465d0b95338527c48"
+SINGULARITY_FILE = "Minimax-h3_Singularity_ref2va_v3_int8.safetensors"
+SINGULARITY_BYTES = 34004507622
+SINGULARITY_ROOT = Path("/volume/inference/shared-hf") / SINGULARITY_REPO / SINGULARITY_REV / "model"
+SINGULARITY_REGION = "ap-southeast"
+SINGULARITY_GPU_TIMEOUT = 1200
+SINGULARITY_OP = "singularity-v3"
+OPERATIONS = {"generate", "extend", "dub", "shots", "inpaint", "facefix", "pi-h3", "anyflow2", SINGULARITY_OP}
 
 
 def read_shots(path):
@@ -278,7 +287,7 @@ def validate_advanced(spec):
     assets(kind)
     if operation not in OPERATIONS:
         raise ValueError(f"Unknown operation: {operation}")
-    if operation in {"extend", "dub", "shots", "pi-h3", "anyflow2"} and kind != "video":
+    if operation in {"extend", "dub", "shots", "pi-h3", "anyflow2", SINGULARITY_OP} and kind != "video":
         raise ValueError(f"{operation} requires kind=video")
     if operation == "shots":
         validate_shots(spec["shots"])
@@ -290,7 +299,7 @@ def validate_advanced(spec):
             raise ValueError("size must be WxH in multiples of 32, up to 8192 per side, 17 MP still or 4.2 MP video")
         if operation == "dub":
             raise ValueError("Dub preserves source geometry; omit --size")
-    if kind == "video" and operation in {"generate", "extend", "pi-h3", "anyflow2"}:
+    if kind == "video" and operation in {"generate", "extend", "pi-h3", "anyflow2", SINGULARITY_OP}:
         frames = spec["frames"]
         if type(frames) is not int or not 5 <= frames <= 362 or (frames - 5) % 17:
             raise ValueError("Video frames must be 5+17k, up to 362")
@@ -313,7 +322,7 @@ def validate_advanced(spec):
             raise ValueError("Spectral/step-cache are exposed only for plain generation; masks/continuation/DWD can disable them upstream")
         if spec["dit"] not in {"auto", "int8"}:
             raise ValueError("Advanced video tasks use the verified INT8 base and adapters")
-        if operation not in {"pi-h3", "anyflow2"} and spec["steps"]:
+        if operation not in {"pi-h3", "anyflow2", SINGULARITY_OP} and spec["steps"]:
             raise ValueError("This task uses its verified distilled schedule; don't override steps")
     if spec["step_cache"] != "off" and spec["spectral"] != "off":
         raise ValueError("Step cache and spectral tracing are mutually exclusive in Tela")
@@ -323,6 +332,12 @@ def validate_advanced(spec):
         raise ValueError("pi-H3 1.5 DWD supports verified 2/4-step adapters only")
     if operation == "anyflow2" and (spec["steps"] not in {0, 4} or spec["plato"] != "off"):
         raise ValueError("AnyFlow2 uses the 4-step Ref2VA adapter and original text encoder")
+    if operation == SINGULARITY_OP and (
+        spec["steps"] not in {0, 50} or spec["size"] not in {"", "864x480"} or spec["frames"] != 124
+        or spec["plato"] != "off" or spec["spark"] or spec["attention"] != "auto" or spec["seed"] != 42
+        or spec["shots"] or spec["denoise"] != 0.65 or spec["feather"] != 12
+    ):
+        raise ValueError("Singularity V3 benchmark candidate requires 864x480, 124 frames, 50 steps, seed 42, original encoder and no acceleration overrides")
     if not 0 <= spec["denoise"] <= 1 or not 0 <= spec["feather"] <= 256:
         raise ValueError("denoise must be 0..1; feather 0..256 pixels")
     # The worker is exclusively RTX PRO 6000 Blackwell; no misleading FP4-on-Ada fallback.
@@ -338,7 +353,9 @@ def advanced_assets(spec):
     model = "image" if only_still else ("ref2va" if op in {"dub", "shots", "inpaint", "facefix", "anyflow2"} else "fl2va")
     dit = spec["dit"]
     dit = ("int8" if only_still or op != "generate" else "bf16") if dit == "auto" else dit
-    if dit in {"nvfp4", "nvfp4a8"}:
+    if op == SINGULARITY_OP:
+        ckpt = (SINGULARITY_REPO, SINGULARITY_REV, SINGULARITY_FILE, "", "model", SINGULARITY_SHA256)
+    elif dit in {"nvfp4", "nvfp4a8"}:
         ckpt = (NVFP4_REPO, NVFP4_REV, f"dit/minimax-h3-{model}-nvfp4.safetensors", "", "model", "")
     else:
         name = f"minimax_h3_{model}_{'bf16' if dit == 'bf16' else 'pruned_int8_convrot'}.safetensors"
@@ -377,7 +394,7 @@ def advanced_assets(spec):
 
 def asset_path(item, *, download=False):
     repo, rev, name, prefix, repo_type, digest = item
-    root = ANYFLOW_ROOT if repo == ANYFLOW_REPO else MODELS
+    root = SINGULARITY_ROOT if repo == SINGULARITY_REPO else ANYFLOW_ROOT if repo == ANYFLOW_REPO else MODELS
     path = root / prefix / name
     found = path if path.is_file() else cached(repo, str(Path(prefix) / name)) if not digest and not prefix else None
     if found is None:
@@ -386,6 +403,8 @@ def asset_path(item, *, download=False):
         from huggingface_hub import hf_hub_download
         found = Path(hf_hub_download(repo, filename=name, local_dir=str(root / prefix),
                                      revision=rev, repo_type=repo_type))
+    if repo == SINGULARITY_REPO and found.stat().st_size != SINGULARITY_BYTES:
+        raise ValueError(f"Singularity asset byte count mismatch: {found}")
     if digest:
         with found.open("rb") as f:
             if hashlib.file_digest(f, "sha256").hexdigest() != digest:
@@ -393,6 +412,37 @@ def asset_path(item, *, download=False):
     if found.stat().st_size <= 0:
         raise ValueError(f"Empty asset: {found}")
     return found
+
+
+def check_singularity_quant_layout(path):
+    """Read only metadata from the verified file; gate the pinned Tela ConvRot loader."""
+    with path.open("rb") as stream:
+        length = int.from_bytes(stream.read(8), "little")
+        if not 2 <= length <= 16 * 1024 * 1024:
+            raise ValueError("Invalid Singularity safetensors header")
+        header = json.loads(stream.read(length))
+        matrices = [k[:-7] for k, t in header.items() if k.endswith(".weight") and t.get("dtype") == "I8"]
+        if len(matrices) != 250:
+            raise ValueError("Expected 250 full Singularity INT8 matrices")
+        for stem in matrices:
+            rows, cols = header[stem + ".weight"]["shape"]
+            adaln = stem.endswith("adaln_proj.linear")
+            marker = header.get(stem + ".comfy_quant", {})
+            scale = header.get(stem + ".weight_scale", {})
+            if scale.get("dtype") != "F32" or scale.get("shape") != [rows, 1] or marker.get("dtype") != "U8":
+                raise ValueError(f"Tela requires row-wise F32 scales and U8 ConvRot metadata: {stem}")
+            start, end = marker["data_offsets"]
+            if not 0 <= start < end <= path.stat().st_size - 8 - length or not 1 <= end - start <= 4096:
+                raise ValueError(f"Invalid ConvRot metadata span: {stem}")
+            stream.seek(8 + length + start)
+            meta = json.loads(stream.read(end - start))
+            groupsize = meta.get("convrot_groupsize")
+            if (meta.get("format") != "int8_tensorwise" or meta.get("convrot") is not True
+                or type(groupsize) is not int or not 4 <= groupsize <= cols
+                or groupsize & (groupsize - 1) or (groupsize.bit_length() - 1) % 2
+                or cols % groupsize or (not adaln and groupsize != 256)):
+                raise ValueError(f"Pinned Tela loader does not support this ConvRot metadata: {stem}: {meta}")
+        return len(matrices)
 
 
 def advanced_encoder(spec, *, download=False):
@@ -427,6 +477,9 @@ def advanced_encoder(spec, *, download=False):
 def prepare_advanced(spec: dict):
     _, files = advanced_assets(spec)
     resolved = {k: str(asset_path(v, download=True)) for k, v in files.items()}
+    if spec["operation"] == SINGULARITY_OP:
+        count = check_singularity_quant_layout(Path(resolved["checkpoint"]))
+        print(f"Singularity CPU quant-layout preflight: {count} INT8 matrices accepted", flush=True)
     resolved["encoder"] = str(advanced_encoder(spec, download=True))
     VOLUME.commit()
     return resolved
@@ -455,6 +508,10 @@ def advanced_command(spec, paths, output, prompt_file, source=None, mask=None, s
         cmd += ["--spectral", spec["spectral"]]
     if op == "pi-h3":
         cmd += ["--sampler", "piflow", "--steps", str(spec["steps"] or 4), "--shift", "12/3", "--cfg", "1.0"]
+    elif op == SINGULARITY_OP:
+        cmd += ["--sampler", "euler", "--steps", "50", "--shift", "12/3", "--cfg", "1.0",
+                "--quant", "attn-dense=f16", "--step-cache", "off", "--spectral", "off",
+                "--ref-cache", "off", "--ref-tokens", "full"]
     elif op == "anyflow2":
         cmd += ["--sampler", "euler", "--steps", "4", "--shift", "12/3", "--cfg", "1.0"]
     elif op == "extend":
@@ -474,13 +531,17 @@ def advanced_command(spec, paths, output, prompt_file, source=None, mask=None, s
         cmd += ["--frames", str(spec["frames"]), "--audio", "generate"]
     if spec["size"]:
         cmd += ["--size", spec["size"]]
-    elif op in {"generate", "pi-h3", "shots", "anyflow2"}:
+    elif op in {"generate", "pi-h3", "shots", "anyflow2", SINGULARITY_OP}:
         cmd += ["--size", "2048x1152" if image else "864x480"]
     if op == "shots":
         cmd += ["--shots", "@" + str(storyboard), "--frames", "124", "--audio", "generate"]
     else:
         cmd += ["--prompt", "@" + str(prompt_file)]
-    if op == "extend":
+    if op == SINGULARITY_OP:
+        if source is None:
+            raise ValueError("Singularity V3 requires one image reference")
+        cmd += ["--ref", str(source) + ":match"]
+    elif op == "extend":
         cmd += ["--extend", f"{source}:{spec['extend_frames']}"]
     elif op == "dub":
         cmd += ["--dub", str(source)]
@@ -511,11 +572,11 @@ def media_receipt(value, extensions):
 
 def validate_media(spec, source, mask):
     kind, op = spec["kind"], spec["operation"]
-    need_source = op in {"extend", "dub", "inpaint", "facefix"}
+    need_source = op in {"extend", "dub", "inpaint", "facefix", SINGULARITY_OP}
     need_mask = op in {"inpaint", "facefix"}
     if bool(source) != need_source or bool(mask) != need_mask:
         raise ValueError(f"{op}: source={need_source}, mask={need_mask}")
-    source_extensions = IMAGE_SUFFIXES if kind == "image" else VIDEO_SUFFIXES
+    source_extensions = IMAGE_SUFFIXES if kind == "image" or op == SINGULARITY_OP else VIDEO_SUFFIXES
     mask_extensions = IMAGE_SUFFIXES | (VIDEO_SUFFIXES if kind == "video" else set())
     total = 0
     for item, extensions in ((source, source_extensions), (mask, mask_extensions)):
@@ -571,6 +632,66 @@ def video_packet_hash(path):
                           capture_output=True, text=True, check=True, timeout=120).stdout.strip()
 
 
+def singularity_video_metrics(path):
+    info = json.loads(subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries",
+         "stream=codec_type,width,height,nb_frames,avg_frame_rate,duration,sample_rate,channels:format=duration",
+         "-of", "json", str(path)], capture_output=True, text=True, check=True, timeout=30).stdout)
+    video = next((s for s in info["streams"] if s["codec_type"] == "video"), None)
+    audio = next((s for s in info["streams"] if s["codec_type"] == "audio"), None)
+    if not video or not audio:
+        raise RuntimeError("Singularity V3 must emit a video and generated audio")
+    frames = video.get("nb_frames")
+    return dict(width=video["width"], height=video["height"],
+                actual_frames=int(frames) if frames and frames.isdecimal() else None,
+                fps=video.get("avg_frame_rate"), duration=float(info["format"]["duration"]),
+                audio_sample_rate=audio.get("sample_rate"), audio_channels=audio.get("channels"))
+
+
+def run_singularity_command(command, env, log_path):
+    import threading
+    stop, samples = threading.Event(), []
+    def sample():
+        while not stop.is_set():
+            try:
+                raw = subprocess.check_output(["nvidia-smi", "--query-gpu=memory.used",
+                                               "--format=csv,noheader,nounits"], text=True, timeout=5)
+                samples.append(int(raw.strip()))
+            except (OSError, ValueError, subprocess.SubprocessError):
+                pass
+            stop.wait(0.5)
+    monitor = threading.Thread(target=sample, daemon=True)
+    monitor.start()
+    start = time.perf_counter()
+    try:
+        with log_path.open("xb") as log:
+            subprocess.run(command, env=env, check=True, timeout=1050, stdout=log, stderr=subprocess.STDOUT)
+    finally:
+        stop.set()
+        monitor.join(timeout=6)
+    return dict(cli_wall_seconds=time.perf_counter() - start, peak_gpu_memory_mib=max(samples, default=None),
+                gpu_sample_count=len(samples), gpu_sample_interval_seconds=0.5)
+
+
+def persist_singularity_failure(run_directory, error):
+    """Best effort on native/validation failure; never mask the original error."""
+    try:
+        log_path = run_directory / "tela.log"
+        if log_path.is_file():
+            with log_path.open("rb") as stream:
+                stream.seek(max(0, log_path.stat().st_size - 16384))
+                print("Tela native log tail (up to 16 KiB):", stream.read(16384).decode("utf-8", errors="replace"), flush=True)
+        result = {"status": "failed", "error_type": type(error).__name__,
+                  "error": str(error)[:2048], "log": "tela.log" if log_path.is_file() else None}
+        (run_directory / "failure.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+    except Exception as diagnostic_error:
+        print(f"Could not save Tela failure diagnostics: {diagnostic_error}", flush=True)
+    try:
+        VOLUME.commit()
+    except Exception as commit_error:
+        print(f"Could not commit Tela failure diagnostics: {commit_error}", flush=True)
+
+
 def output_receipt(path, kind):
     size = path.stat().st_size
     if not 0 < size <= MAX_MEDIA_BYTES:
@@ -589,19 +710,31 @@ def output_receipt(path, kind):
               scaledown_window=10, max_containers=1, min_containers=0,
               buffer_containers=0, single_use_containers=True, retries=0)
 def render_advanced(spec: dict, run_id: str, source: dict, mask: dict):
+    worker_started = time.perf_counter()
     validate_advanced(spec)
     validate_media(spec, source, mask)
     key = run_key(run_id)
     run_directory = Path("/volume") / key
     run_directory.mkdir(parents=True, exist_ok=True)
+    try:
+        return _render_advanced_worker(spec, run_id, source, mask, worker_started, key, run_directory)
+    except Exception as error:
+        if spec["operation"] == SINGULARITY_OP:
+            persist_singularity_failure(run_directory, error)
+        raise
+
+
+def _render_advanced_worker(spec, run_id, source, mask, worker_started, key, run_directory):
     src = verify_input(run_directory, "source", source)
     msk = verify_input(run_directory, "mask", mask)
-    source_has_audio = check_media_geometry(src, spec["kind"]) if src else False
+    source_has_audio = check_media_geometry(src, "image" if spec["operation"] == SINGULARITY_OP else spec["kind"]) if src else False
     if msk:
         check_media_geometry(msk, spec["kind"])
+    asset_started = time.perf_counter()
     _, files = advanced_assets(spec)
     paths = {k: asset_path(item) for k, item in files.items()}
     paths["encoder"] = advanced_encoder(spec)
+    asset_verify_seconds = time.perf_counter() - asset_started
     suffix = ".png" if spec["kind"] == "image" else ".mp4"
     output = run_directory / ("result" + suffix)
     temporary = run_directory / ("result.part" + suffix)
@@ -619,7 +752,18 @@ def render_advanced(spec: dict, run_id: str, source: dict, mask: dict):
         env = dict(os.environ, TELA_MODELS=str(MODELS), COMFYUI_MODELS=str(MODELS),
                    HF_HUB_CACHE=str(hub), HF_HOME=str(CACHE), TELA_OFFLINE="1", HF_HUB_OFFLINE="1")
         start = time.perf_counter()
-        subprocess.run(command, env=env, check=True, timeout=3300)
+        benchmark = {}
+        if spec["operation"] == SINGULARITY_OP:
+            log_path = run_directory / "tela.log"
+            benchmark = run_singularity_command(command, env, log_path)
+            benchmark.update(singularity_video_metrics(temporary), checkpoint_sha256=SINGULARITY_SHA256,
+                             reference_sha256=source["sha256"], seed=42, steps=50, cfg=1.0, shift="12/3",
+                             asset_verify_seconds=asset_verify_seconds, modal_region=os.getenv("MODAL_REGION"),
+                             sampler="euler", requested_frames=124, requested_size="864x480",
+                             loader_note="Tela synthesizes rank-8 AdaLN for unpruned H3 checkpoints",
+                             log_key=f"{key}/tela.log")
+        else:
+            subprocess.run(command, env=env, check=True, timeout=3300)
         receipt = output_receipt(temporary, spec["kind"])
         output_has_audio = check_media_geometry(temporary, spec["kind"])
         if spec["operation"] == "dub":
@@ -630,7 +774,9 @@ def render_advanced(spec: dict, run_id: str, source: dict, mask: dict):
                 raise RuntimeError("Video edit unexpectedly changed audio track presence")
         temporary.replace(output)
         result = dict(receipt, seconds=time.perf_counter() - start, run_id=run_id,
-                      output_key=f"{key}/{output.name}", operation=spec["operation"], version=TAG)
+                      output_key=f"{key}/{output.name}", operation=spec["operation"], version=TAG, **benchmark)
+        if spec["operation"] == SINGULARITY_OP:
+            result["worker_elapsed_before_commit_seconds"] = time.perf_counter() - worker_started
         (run_directory / "receipt.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
         VOLUME.commit()
         return result
@@ -651,23 +797,42 @@ def download_verified(volume, receipt, output, kind):
         temporary.unlink(missing_ok=True)
 
 
-def run_advanced_local(spec, source_path, mask_path):
+def run_advanced_local(spec, source_path, mask_path, *, prepare_only=False):
     validate_advanced(spec)
-    extensions = IMAGE_SUFFIXES if spec["kind"] == "image" else VIDEO_SUFFIXES
+    candidate = spec["operation"] == SINGULARITY_OP
+    if prepare_only:
+        if not candidate or source_path or mask_path:
+            raise ValueError("--prepare-only requires Singularity V3; omit source and mask")
+        started = time.perf_counter()
+        paths = prepare_advanced.with_options(region=SINGULARITY_REGION, retries=0,
+                                              volumes={"/volume": VOLUME}).remote(spec)
+        result = dict(status="prepared", region=SINGULARITY_REGION, prepare_seconds=time.perf_counter() - started,
+                      checkpoint_sha256=SINGULARITY_SHA256, gpu_called=False, assets=paths)
+        print(json.dumps(result), flush=True)
+        return result
+    extensions = IMAGE_SUFFIXES if spec["kind"] == "image" or spec["operation"] == SINGULARITY_OP else VIDEO_SUFFIXES
     source_file, source = media_receipt(source_path, extensions) if source_path else (None, {})
     mask_file, mask = media_receipt(mask_path, IMAGE_SUFFIXES | VIDEO_SUFFIXES) if mask_path else (None, {})
     validate_media(spec, source, mask)
     run_id = uuid.uuid4().hex
     key = run_key(run_id)
     print(f"H3 advanced run ID: {run_id}", flush=True)
-    prepare_advanced.remote(spec)
+    preparation = prepare_advanced.with_options(region=SINGULARITY_REGION, retries=0, volumes={"/volume": VOLUME}) if candidate else prepare_advanced
+    prepare_started = time.perf_counter()
+    preparation.remote(spec)
+    prepare_seconds = time.perf_counter() - prepare_started
     if source or mask:
         with VOLUME.batch_upload() as batch:
             if source:
                 batch.put_file(str(source_file), f"{key}/source{source['suffix']}")
             if mask:
                 batch.put_file(str(mask_file), f"{key}/mask{mask['suffix']}")
-    result = render_advanced.remote(spec, run_id, source, mask)
+    renderer = render_advanced.with_options(region=SINGULARITY_REGION, timeout=SINGULARITY_GPU_TIMEOUT,
+                                            retries=0, volumes={"/volume": VOLUME}) if candidate else render_advanced
+    remote_started = time.perf_counter()
+    result = renderer.remote(spec, run_id, source, mask)
+    if candidate:
+        result.update(prepare_seconds=prepare_seconds, remote_wall_seconds=time.perf_counter() - remote_started)
     directory = Path(__file__).resolve().parents[2] / "outputs" / "minimax-h3-tela" / spec["operation"]
     directory.mkdir(parents=True, exist_ok=True)
     output = directory / (run_id + (".png" if spec["kind"] == "image" else ".mp4"))
@@ -685,7 +850,9 @@ def main(prompt: str = "", kind: str = "video", size: str = "", seed: int = 1101
          source: str = "", mask: str = "", shots: str = "", extend_frames: int = 39,
          denoise: float = 0.65, feather: int = 12, plato: str = "off", step_cache: str = "off",
          spectral: str = "off", spark: bool = False, dit: str = "auto", attention: str = "auto",
-         steps: int = 0, image_vae: str = "minimax"):
+         steps: int = 0, image_vae: str = "minimax", prepare_only: bool = False):
+    if prepare_only and operation != SINGULARITY_OP:
+        raise ValueError("--prepare-only is available for the Singularity V3 candidate")
     if operation not in {"inpaint", "facefix"} and (denoise != 0.65 or feather != 12):
         raise ValueError("--denoise and --feather are edit-only")
     if operation != "extend" and extend_frames != 39:
@@ -699,11 +866,12 @@ def main(prompt: str = "", kind: str = "video", size: str = "", seed: int = 1101
             raise ValueError("--shots requires --operation shots")
         if operation == "shots" and not shots:
             raise ValueError("--operation shots requires --shots path.json")
-        spec = dict(kind=kind, operation=operation, prompt=prompt, size=size, seed=seed, frames=frames,
+        spec = dict(kind=kind, operation=operation, prompt=prompt or ("CPU preparation only" if prepare_only else ""),
+                    size=size, seed=seed, frames=frames,
                     shots=read_shots(shots) if shots else [], extend_frames=extend_frames, denoise=denoise,
                     feather=feather, plato=plato, step_cache=step_cache, spectral=spectral, spark=spark,
                     dit=dit, attention=attention, steps=steps, image_vae=image_vae)
-        return run_advanced_local(spec, source, mask)
+        return run_advanced_local(spec, source, mask, prepare_only=prepare_only)
     assets(kind)
     if not prompt.strip():
         raise ValueError("Prompt is required")

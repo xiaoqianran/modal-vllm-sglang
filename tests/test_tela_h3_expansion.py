@@ -202,3 +202,145 @@ def test_anyflow2_uses_revision_scoped_cache_and_verifies_hash(tmp_path, monkeyp
         mod.asset_path(files["lora"])
     with pytest.raises(ValueError):
         mod.validate_media(opts(operation="anyflow2"), {"unexpected": True}, {})
+
+
+def singularity_opts(**overrides):
+    return opts(operation=mod.SINGULARITY_OP, seed=42) | overrides
+
+
+def test_singularity_v3_full_int8_pinned_and_explicit_native_schedule():
+    options = singularity_opts()
+    dit, files = mod.advanced_assets(options)
+    assert dit == "int8"
+    assert files["checkpoint"] == ("DataifyResearch/Minimax-h3_Singularity_V3",
+                                   "6a071b1cab44c5ace5b611644673683005d42653",
+                                   "Minimax-h3_Singularity_ref2va_v3_int8.safetensors", "", "model",
+                                   "ad57a3e799d568194193c5035a0f947140b2630f0ed9125465d0b95338527c48")
+    assert set(files) == {"checkpoint", "video_vae", "audio_vae"}
+    paths = {k: Path("/models") / item[2] for k, item in files.items()}
+    paths["encoder"] = Path("/models/encoder")
+    command = mod.advanced_command(options, paths, "/run/result.mp4", "/run/prompt.txt", Path("/run/ref.png"))
+    assert value(command, "--ref") == "/run/ref.png:match"
+    assert value(command, "--size") == "864x480"
+    assert value(command, "--frames") == "124"
+    assert value(command, "--seed") == "42"
+    assert value(command, "--steps") == "50"
+    assert value(command, "--shift") == "12/3"
+    assert value(command, "--cfg") == "1.0"
+    assert value(command, "--sampler") == "euler"
+    assert value(command, "--lora") == "none"
+    assert value(command, "--spark") == "off"
+    assert value(command, "--spectral") == "off"
+    assert value(command, "--step-cache") == "off"
+    assert value(command, "--ref-cache") == "off"
+    assert value(command, "--ref-tokens") == "full"
+    assert "attn-dense=f16" in command and "text=bf16" in command and "dit=int8" in command
+    assert "--knots" not in command and "--canvas" not in command and "--prompt-neg" not in command
+    with pytest.raises(ValueError, match="one image"):
+        mod.advanced_command(options, paths, "/run/result.mp4", "/run/prompt.txt")
+
+
+@pytest.mark.parametrize("override", [
+    {"kind": "image"}, {"steps": 8}, {"size": "1280x720"}, {"seed": 7},
+    {"frames": 107}, {"dit": "nvfp4"}, {"plato": "4b"}, {"spark": True},
+    {"attention": "fp8"}, {"step_cache": "tea"}, {"spectral": "speed"},
+])
+def test_singularity_v3_rejects_incomparable_benchmark_flags(override):
+    with pytest.raises(ValueError):
+        mod.validate_advanced(singularity_opts(**override))
+
+
+def test_singularity_v3_requires_exactly_one_image_reference(tmp_path):
+    ref = tmp_path / "ref.png"
+    ref.write_bytes(b"owned fixture")
+    _, receipt = mod.media_receipt(ref, mod.IMAGE_SUFFIXES)
+    mod.validate_media(singularity_opts(), receipt, {})
+    assert mod.verify_input(tmp_path, "ref", receipt) == ref
+    for source, mask in (({}, {}), (dict(receipt, suffix=".mp4"), {}), (receipt, receipt)):
+        with pytest.raises(ValueError):
+            mod.validate_media(singularity_opts(), source, mask)
+
+
+def test_singularity_v3_revision_scoped_cache_requires_size_and_sha(tmp_path, monkeypatch):
+    monkeypatch.setattr(mod, "SINGULARITY_ROOT", tmp_path)
+    _, files = mod.advanced_assets(singularity_opts())
+    path = tmp_path / files["checkpoint"][2]
+    path.write_bytes(b"invalid")
+    with pytest.raises(ValueError, match="byte count mismatch"):
+        mod.asset_path(files["checkpoint"])
+    monkeypatch.setattr(mod, "SINGULARITY_BYTES", len(b"invalid"))
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        mod.asset_path(files["checkpoint"])
+    item = (*files["checkpoint"][:-1], hashlib.sha256(b"invalid").hexdigest())
+    assert mod.asset_path(item) == path
+
+
+def test_singularity_candidate_can_report_actual_frame_count_and_audio(monkeypatch):
+    from types import SimpleNamespace
+    import json
+    fixture = {"streams": [
+        {"codec_type": "video", "width": 864, "height": 480, "nb_frames": "124", "avg_frame_rate": "24/1"},
+        {"codec_type": "audio", "sample_rate": "32000", "channels": 2},
+    ], "format": {"duration": "5.167"}}
+    monkeypatch.setattr(mod.subprocess, "run", lambda *a, **kw: SimpleNamespace(stdout=json.dumps(fixture)))
+    result = mod.singularity_video_metrics("out.mp4")
+    assert result["actual_frames"] == 124 and result["audio_channels"] == 2
+    assert result["duration"] == 5.167
+    fixture["streams"].pop()
+    with pytest.raises(RuntimeError, match="audio"):
+        mod.singularity_video_metrics("out.mp4")
+
+
+def test_singularity_cpu_preflight_checks_each_native_int8_marker(tmp_path):
+    import json
+    path = tmp_path / "header-fixture.safetensors"
+    def fixture(last_groupsize):
+        header, payload = {}, bytearray()
+        for i in range(250):
+            stem = f"test.{i}" + (".adaln_proj.linear" if i == 0 else ".attn.qkv_proj")
+            groupsize = 64 if i == 0 else (last_groupsize if i == 249 else 256)
+            header[stem + ".weight"] = {"dtype": "I8", "shape": [1, 2688 if i == 0 else 5376]}
+            header[stem + ".weight_scale"] = {"dtype": "F32", "shape": [1, 1]}
+            marker = json.dumps({"format": "int8_tensorwise", "convrot": True,
+                                 "convrot_groupsize": groupsize}).encode()
+            header[stem + ".comfy_quant"] = {"dtype": "U8", "data_offsets": [len(payload), len(payload)+len(marker)]}
+            payload.extend(marker)
+        raw = json.dumps(header).encode()
+        path.write_bytes(len(raw).to_bytes(8, "little") + raw + payload)
+    fixture(256)
+    assert mod.check_singularity_quant_layout(path) == 250
+    fixture(64)
+    with pytest.raises(ValueError, match="does not support"):
+        mod.check_singularity_quant_layout(path)
+
+
+def test_singularity_failure_persists_bounded_tail_and_original_error(tmp_path, monkeypatch, capsys):
+    import json
+    from types import SimpleNamespace
+    (tmp_path / "tela.log").write_bytes(b"PREFIX_SHOULD_NOT_PRINT" + b"x"*16384 + b"NATIVE FAILURE")
+    seen = []
+    monkeypatch.setattr(mod, "VOLUME", SimpleNamespace(commit=lambda: seen.append("commit")))
+    mod.persist_singularity_failure(tmp_path, RuntimeError("native render failed"))
+    printed = capsys.readouterr().out
+    assert "NATIVE FAILURE" in printed and "PREFIX_SHOULD_NOT_PRINT" not in printed
+    record = json.loads((tmp_path / "failure.json").read_text())
+    assert record == {"status": "failed", "error_type": "RuntimeError",
+                      "error": "native render failed", "log": "tela.log"}
+    assert seen == ["commit"]
+
+
+def test_singularity_prepare_only_uses_cpu_region_and_no_gpu(monkeypatch):
+    from types import SimpleNamespace
+    calls = []
+    def options(**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(remote=lambda spec: {"checkpoint": "/volume/shared/model"})
+    monkeypatch.setattr(mod, "prepare_advanced", SimpleNamespace(with_options=options))
+    monkeypatch.setattr(mod, "render_advanced", None)
+    result = mod.run_advanced_local(singularity_opts(), "", "", prepare_only=True)
+    assert calls == [{"region": "ap-southeast", "retries": 0, "volumes": {"/volume": mod.VOLUME}}]
+    assert result["status"] == "prepared" and result["gpu_called"] is False
+    with pytest.raises(ValueError, match="omit source"):
+        mod.run_advanced_local(singularity_opts(), "fixture.png", "", prepare_only=True)
+    with pytest.raises(ValueError, match="requires Singularity"):
+        mod.run_advanced_local(opts(), "", "", prepare_only=True)
