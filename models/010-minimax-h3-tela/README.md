@@ -30,6 +30,9 @@ modal run $h3 --operation facefix --source input.mp4 --mask face-mask.mp4 --prom
 # Decoder-free pi-H3 1.5 (2 or 4 steps, no Video VAE)
 modal run $h3 --operation pi-h3 --steps 4 --frames 73 --prompt "Clouds drift above mountains."
 
+# AnyFlow 2.0 Ref2VA: 4-step video experiment, no input media
+modal run $h3 --operation anyflow2 --frames 73 --prompt "Clouds drift above mountains."
+
 # Native Ostris 2D VAE still
 modal run $h3 --kind image --image-vae ostris --size 3552x4736 --prompt "A botanical illustration."
 
@@ -56,6 +59,7 @@ Example `storyboard.json`:
 - Up to 64 shots with a 1024-frame budget, single generation up to 362 valid H3 frames (`5+17k`), input video up to 45 seconds, total input/output up to 512 MiB each. Explicit dimensions must be positive multiples of 32 (stills <=17 MP, video <=4.2 MP); continuation inherits source geometry, and dub requires inherited geometry. Explicit size may be used for masked edit detail.
 - Advanced media transfers use unique version-2 Volume paths under `inference/minimax-h3-tela-advanced/<run_id>`. Inputs are SHA-256 verified in the worker; outputs have format/size checks, FFprobe stream validation, and a SHA-256 receipt. Local collection is streamed and atomic. Inputs and receipts remain in the existing Volume for recovery; no giant RPC media payload. For dub, the app requires audio output and matching FFmpeg stream-copy video packet SHA-256 (rejects any unexpected bitstream change).
 - The preparation step pins new asset downloads to HF revisions. Existing named standard weights in the shared model store/cache are reused as in the legacy path; Plato projection files are independently SHA-256 checked and donor encoder shard completeness is checked. The donor is not the original 32B encoder: quality can change. Optional assets are downloaded only when requested.
+- AnyFlow2 is an opt-in text-to-video experiment, using Ref2VA INT8, the original BF16 text encoder, the fixed Euler 4-step / CFG 1 / shift 12/3 schedule, and the [official adapter](https://huggingface.co/sfumato-ai/AnyFlow2-H3-safetensors/tree/307aed09492004934638de633180ac1b718b82fb). The 2,781,163,424-byte adapter is downloaded on CPU into a separate revision-scoped directory and SHA-256 verified before use. No Pika knots, supplied media, Plato donor, or step-cache combinations are enabled. No GPU acceptance or performance claim yet.
 - LiteCa is exposed only for unmasked deterministic Euler generation with >=10 steps; it is mutually exclusive with Spectral Tracing. Other step-cache combinations that can silently disable upstream are not exposed through edit/continuation/DWD tasks. Video edits/continuation/storyboards use verified distilled INT8 checkpoint/LoRA schedules. NVFP4/NVFP4A8 opts into the actual NVFP4 weights and is Blackwell-only in this adapter. Attention precision selects Tela's supported `--quant attn=fp8|int8|fp4` kernels (SageAttention-style implementation in Tela, not a separate Python SageAttention package or unsupported `--sageattention` flag).
 
 ## Verification boundary
