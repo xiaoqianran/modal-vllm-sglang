@@ -220,7 +220,7 @@ def test_singularity_v3_full_int8_pinned_and_explicit_native_schedule():
     paths = {k: Path("/models") / item[2] for k, item in files.items()}
     paths["encoder"] = Path("/models/encoder")
     command = mod.advanced_command(options, paths, "/run/result.mp4", "/run/prompt.txt", Path("/run/ref.png"))
-    assert value(command, "--ref") == "/run/ref.png:match"
+    assert value(command, "--ref") == str(Path("/run/ref.png")) + ":match"
     assert value(command, "--size") == "864x480"
     assert value(command, "--frames") == "124"
     assert value(command, "--seed") == "42"
