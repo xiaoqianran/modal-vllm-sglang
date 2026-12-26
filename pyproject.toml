@@ -5,7 +5,7 @@ description = "Local CPU orchestration for independent inference services"
 requires-python = ">=3.11"
 dependencies = [
     "modal[api-proxy-support]>=1.7.1,<2",
-    "modal-benchmark==1.5.1",
+    "modal-benchmark>=1.5.2,<2",
     "pillow>=13.0.0",
     "huggingface-hub>=2.4.0",
     "python-dotenv>=1.2.4",
@@ -20,7 +20,7 @@ explicit = true
 package = false
 
 [tool.uv.sources]
-modal-benchmark = { git = "https://github.com/xiaoqianran/modal-benchmark.git", rev = "6d9b502a7a3c7f1bbda4a628bd7af1036ee894b0" }
+modal-benchmark = { index = "pypi-official" }
 
 [dependency-groups]
 dev = [
