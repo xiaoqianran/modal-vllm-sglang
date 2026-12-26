@@ -552,3 +552,91 @@ def test_warm_two_jobs_one_process_and_receipts(tmp_path, monkeypatch):
     assert (tmp_path / "result-1.mp4").read_bytes() == (tmp_path / "result-2.mp4").read_bytes() == body_bytes
     assert len(commits) == 1 and stopped == ["terminated"]
     assert json.loads((tmp_path / "receipt.json").read_text())["records"] == result["records"]
+
+
+def test_ordinary_tela_assets_require_the_requested_revision(tmp_path, monkeypatch):
+    monkeypatch.setattr(mod, "MODELS", tmp_path / "models")
+    monkeypatch.setattr(mod, "CACHE", tmp_path / "hf")
+    item = ("org/model", "b" * 40, "vae/test.safetensors", "", "model", "")
+    flat = mod.MODELS / item[2]
+    stale = mod.CACHE / "hub/models--org--model/snapshots" / ("a" * 40) / item[2]
+    for path in (flat, stale):
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"old")
+    with pytest.raises(FileNotFoundError, match=item[1]):
+        mod.asset_path(item)
+    receipt = mod.MODELS / ".cache/huggingface/download" / (item[2] + ".metadata")
+    receipt.parent.mkdir(parents=True)
+    receipt.write_text(f"{item[1]}\nhash\n{flat.stat().st_mtime - 5}\n")
+    with pytest.raises(FileNotFoundError):
+        mod.asset_path(item)
+    receipt.write_text(f"{item[1]}\nhash\n{flat.stat().st_mtime}\n")
+    assert mod.asset_path(item) == flat
+    exact = mod.CACHE / "hub/models--org--model/snapshots" / item[1] / item[2]
+    exact.parent.mkdir(parents=True)
+    exact.write_bytes(b"current")
+    assert mod.asset_path(item) == exact
+
+
+@pytest.mark.parametrize("kind", ["video", "image"])
+def test_empty_volume_prepares_original_encoder_on_cpu(tmp_path, monkeypatch, kind):
+    import huggingface_hub
+    monkeypatch.setattr(mod, "MODELS", tmp_path / "models")
+    monkeypatch.setattr(mod, "CACHE", tmp_path / "hf")
+    monkeypatch.setattr(mod, "SHARED_PIKA_ENCODER", tmp_path / "pika")
+    calls = []
+    def fetch(repo, *, filename, revision, repo_type, cache_dir):
+        calls.append((repo, revision, filename))
+        path = Path(cache_dir) / ("models--" + repo.replace("/", "--")) / "snapshots" / revision / filename
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"weight fixture")
+        return str(path)
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", fetch)
+    prepared = mod.basic_assets(kind, download=True)
+    assert (mod.BASE, mod.BASE_REV, "text_encoders/qwen3vl_32b_minimax_h3_bf16.safetensors") in calls
+    assert mod.basic_assets(kind) == prepared
+    assert len(calls) == len(mod.assets(kind)[1]) + 1
+
+
+def test_shared_pika_encoder_rejects_missing_shards(tmp_path, monkeypatch):
+    import json
+    monkeypatch.setattr(mod, "MODELS", tmp_path / "models")
+    monkeypatch.setattr(mod, "CACHE", tmp_path / "hf")
+    monkeypatch.setattr(mod, "SHARED_PIKA_ENCODER", tmp_path)
+    (tmp_path / "model.safetensors.index.json").write_text(json.dumps({"weight_map": {"w": "shard.safetensors"}}))
+    with pytest.raises(FileNotFoundError):
+        mod.advanced_encoder({"plato": "off"})
+    (tmp_path / "shard.safetensors").write_bytes(b"shard")
+    assert mod.advanced_encoder({"plato": "off"}) == tmp_path
+
+
+@pytest.mark.parametrize(("stream", "key", "value"), [
+    (0, "width", 128), (0, "height", 96), (0, "nb_frames", "2"), (0, "nb_frames", "N/A"),
+    (0, "avg_frame_rate", "10/1"), (0, "avg_frame_rate", "0/0"),
+    (1, "sample_rate", "8000"), (1, "channels", 1),
+])
+def test_singularity_benchmark_rejects_wrong_stream_contract(monkeypatch, stream, key, value):
+    from types import SimpleNamespace
+    import json
+    streams = [{"codec_type": "video", "width": 864, "height": 480, "nb_frames": "124", "avg_frame_rate": "48/2"},
+               {"codec_type": "audio", "sample_rate": "32000", "channels": 2}]
+    streams[stream][key] = value
+    response = {"streams": streams, "format": {"duration": "5.167"}}
+    monkeypatch.setattr(mod.subprocess, "run", lambda *a, **kw: SimpleNamespace(stdout=json.dumps(response)))
+    with pytest.raises(RuntimeError, match="Unexpected Singularity benchmark media"):
+        mod.singularity_video_metrics("out.mp4")
+
+
+@pytest.mark.parametrize("text", ["\ufeff\n\t", "hi\x00"])
+def test_invalid_prompt_is_rejected_in_local_spec(text):
+    with pytest.raises(ValueError):
+        mod.validate_advanced(singularity_opts(prompt=text))
+
+
+def test_invalid_basic_benchmark_count_never_prepares(monkeypatch):
+    from unittest.mock import Mock
+    prepare = Mock()
+    monkeypatch.setitem(mod.main.info.raw_f.__globals__, "prepare", prepare)
+    with pytest.raises(ValueError, match="count"):
+        mod.main("hello", benchmark=True, count=0)
+    prepare.remote.assert_not_called()

@@ -167,3 +167,5 @@ and record its effective SHA in future receipts. The two warm results remain
 valid evidence of identical-prompt cache reproducibility. A further true GPU
 replay with the corrected prompt would be needed to isolate remaining runtime
 differences; no additional GPU run was started.
+
+Cold and warm Tela benchmark receipts now require the same observed media contract before publishing the output: 864×480, 124 frames at 24 fps, and stereo 32 kHz audio. Both record the hash of the effective normalized UTF-8 prompt. These checks scope only to this fixed benchmark, not ordinary generation or editing.

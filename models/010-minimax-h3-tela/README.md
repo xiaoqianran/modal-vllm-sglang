@@ -1,5 +1,10 @@
 # MiniMax H3 — Tela v0.5.26
 
+CPU preparation pins checkpoint, VAEs and original text encoder before GPU startup. It reuses
+an exact HF snapshot, a matching HF local download receipt, or the complete known Pika encoder.
+Unversioned loose files and incomplete shard directories are not treated as prepared.
+
+
 The existing `modal run models/010-minimax-h3-tela/app.py --kind video|image --prompt ...` path remains a warm HTTP server with its previous settings (except the pinned Tela release update). Optional capabilities below use one-shot native `tela render` on RTX PRO 6000 Blackwell; they share the same model-store Volume and explicit CPU preparation. They are CLI/SDK capabilities, not added Studio/API routes.
 
 ## Examples

@@ -1,4 +1,5 @@
 import base64, hashlib, json, math, os, re, subprocess, tempfile, time, urllib.request, urllib.error, uuid
+from fractions import Fraction
 from pathlib import Path
 import modal
 
@@ -43,28 +44,16 @@ def assets(kind):
     raise ValueError("kind must be video or image")
 
 
-def cached(repo, name):
-    direct = MODELS / name
-    if direct.is_file():
-        return direct
-    for root in (CACHE, CACHE / "hub"):
-        for path in sorted(root.glob("models--" + repo.replace("/", "--") + "/snapshots/*/" + name)):
-            if path.is_file():
-                return path
-    return None
+def basic_assets(kind, *, download=False):
+    repo, names = assets(kind)
+    revision = STILL_REV if kind == "image" else BASE_REV
+    weights = [asset_path((repo, revision, name, "", "model", ""), download=download) for name in names]
+    return weights, advanced_encoder({"plato": "off"}, download=download)
 
 
 @app.function(image=PREP_IMAGE, volumes={"/volume": VOLUME}, timeout=7200)
 def prepare(kind: str):
-    from huggingface_hub import hf_hub_download
-    repo, names = assets(kind)
-    for name in names:
-        found = cached(repo, name)
-        if found:
-            print(f"Cached: {found}", flush=True)
-        else:
-            print(f"Downloading {repo}/{name}", flush=True)
-            hf_hub_download(repo, name, local_dir=str(MODELS))
+    basic_assets(kind, download=True)
     VOLUME.commit()
 
 
@@ -88,22 +77,16 @@ class H3:
     @modal.enter()
     def start(self):
         started = time.perf_counter()
-        repo, names = assets(self.kind)
-        checkpoint = cached(repo, names[0])
-        encoder = MODELS / "text_encoders/qwen3vl_32b_minimax_h3_bf16.safetensors"
-        if not encoder.is_file():
-            encoder = Path("/volume/inference/models/002-pika-h3-flex/sglang/materialized_models/Pika-Labs__Pika-H3-Flex-f4ad197ea25b1ad1/FL2VA/text_encoder")
-            if not (encoder / "model.safetensors.index.json").is_file():
-                raise FileNotFoundError("Missing shared Qwen3-VL H3 BF16 text encoder")
-        if not checkpoint or any(not cached(repo, name) for name in names[1:]):
-            raise FileNotFoundError(f"Run prepare for {self.kind} before inference")
+        weights, encoder = basic_assets(self.kind)
+        checkpoint = weights[0]
         cmd = ["tela", "serve", "--listen", "127.0.0.1:8765", "--checkpoint", str(checkpoint),
                "--text-encoder", str(encoder), "--quant", "text=bf16", "--lora", "none",
                "--preview", "off"]
         if self.kind == "image":
-            cmd += ["--quant", "dit=int8", "--image-vae", str(cached(repo, names[1]))]
+            cmd += ["--quant", "dit=int8", "--image-vae", str(weights[1])]
         else:
-            cmd += ["--quant", "dit=bf16", "--quant", "vae-video-dec=fp16", "--spark", "off",
+            cmd += ["--video-vae", str(weights[1]), "--video-vae-decode", str(weights[1]), "--audio-vae", str(weights[2]),
+                    "--quant", "dit=bf16", "--quant", "vae-video-dec=fp16", "--spark", "off",
                     "--sampler", "euler", "--steps", "25", "--shift", "6/3", "--cfg", "4.5"]
         hub = CACHE if any(CACHE.glob("models--*")) else CACHE / "hub"
         env = dict(os.environ, TELA_MODELS=str(MODELS), COMFYUI_MODELS=str(MODELS),
@@ -297,7 +280,7 @@ def validate_advanced(spec):
         raise ValueError(f"{operation} requires kind=video")
     if operation == "shots":
         validate_shots(spec["shots"])
-    elif not spec["prompt"].strip():
+    elif not normalize_tela_prompt_file_text(spec["prompt"]).strip():
         raise ValueError("Prompt is required")
     if spec["size"]:
         m = re.fullmatch(r"(\d+)x(\d+)", spec["size"])
@@ -415,6 +398,28 @@ def advanced_assets(spec):
     return dit, files
 
 
+def pinned_asset(repo, revision, name, prefix, repo_type):
+    # Every snapshot path names its immutable revision; never glob for a
+    # similarly named file under a different commit.
+    key = f"{repo_type}s--{repo.replace('/', '--')}"
+    for root in (CACHE, CACHE / "hub"):
+        path = root / key / "snapshots" / revision / name
+        if path.is_file():
+            return path
+    # Older CPU preparations used HF local_dir. Reuse its flat file only if
+    # the HF download receipt still identifies this commit and file version.
+    flat = MODELS / prefix / name
+    if flat.is_file():
+        receipt = MODELS / prefix / ".cache/huggingface/download" / (name + ".metadata")
+        try:
+            commit, etag, when = receipt.read_text(encoding="utf-8").splitlines()[:3]
+            if commit == revision and etag and flat.stat().st_mtime - 1 <= float(when):
+                return flat
+        except (OSError, ValueError, UnicodeError):
+            pass
+    return None
+
+
 def asset_path(item, *, download=False):
     repo, rev, name, prefix, repo_type, digest = item
     if repo == SINGULARITY_REPO:
@@ -424,13 +429,13 @@ def asset_path(item, *, download=False):
     else:
         root = ANYFLOW_ROOT if repo == ANYFLOW_REPO else MODELS
     path = root / prefix / name
-    found = path if path.is_file() else cached(repo, str(Path(prefix) / name)) if not digest and not prefix else None
+    found = (path if path.is_file() else None) if digest else pinned_asset(repo, rev, name, prefix, repo_type)
     if found is None:
         if not download:
-            raise FileNotFoundError(f"Missing asset {repo}/{name}; run CPU preparation first")
+            raise FileNotFoundError(f"Missing {repo}@{rev}/{name}; run CPU preparation first")
         from huggingface_hub import hf_hub_download
-        found = Path(hf_hub_download(repo, filename=name, local_dir=str(root / prefix),
-                                     revision=rev, repo_type=repo_type))
+        storage = {"local_dir": str(root / prefix)} if digest else {"cache_dir": str(CACHE / "hub")}
+        found = Path(hf_hub_download(repo, filename=name, revision=rev, repo_type=repo_type, **storage))
     if repo == SINGULARITY_REPO:
         sizes = {SINGULARITY_FILE: SINGULARITY_BYTES, SINGULARITY_BF16_FILE: SINGULARITY_BF16_BYTES}
         if name not in sizes or found.stat().st_size != sizes[name]:
@@ -508,6 +513,21 @@ def check_singularity_quant_layout(path):
         return len(matrices)
 
 
+SHARED_PIKA_ENCODER = Path("/volume/inference/models/002-pika-h3-flex/sglang/materialized_models/"
+                          "Pika-Labs__Pika-H3-Flex-f4ad197ea25b1ad1/FL2VA/text_encoder")
+
+
+def complete_sharded_encoder(root):
+    index = root / "model.safetensors.index.json"
+    if not index.is_file():
+        return False
+    try:
+        shards = set(json.loads(index.read_text(encoding="utf-8"))["weight_map"].values())
+        return bool(shards) and all((root / name).is_file() and (root / name).stat().st_size > 0 for name in shards)
+    except (ValueError, KeyError, TypeError, AttributeError, OSError):
+        return False
+
+
 def advanced_encoder(spec, *, download=False):
     size = spec["plato"]
     if size != "off":
@@ -521,19 +541,18 @@ def advanced_encoder(spec, *, download=False):
             (donor / "model.safetensors").is_file() or (donor / "model.safetensors.index.json").is_file()
         ):
             raise FileNotFoundError(f"Missing donor encoder at {donor}")
-        index = donor / "model.safetensors.index.json"
-        if index.is_file():
-            shards = set(json.loads(index.read_text(encoding="utf-8"))["weight_map"].values())
-            if not shards or not all((donor / name).is_file() for name in shards):
-                raise FileNotFoundError(f"Incomplete donor encoder shard set: {donor}")
+        if (donor / "model.safetensors.index.json").is_file() and not complete_sharded_encoder(donor):
+            raise FileNotFoundError(f"Incomplete donor encoder shard set: {donor}")
         return donor
-    encoder = MODELS / "text_encoders/qwen3vl_32b_minimax_h3_bf16.safetensors"
-    alternate = Path("/volume/inference/models/002-pika-h3-flex/sglang/materialized_models/Pika-Labs__Pika-H3-Flex-f4ad197ea25b1ad1/FL2VA/text_encoder")
-    if encoder.is_file():
-        return encoder
-    if (alternate / "model.safetensors.index.json").is_file():
-        return alternate
-    return asset_path((BASE, BASE_REV, "text_encoders/qwen3vl_32b_minimax_h3_bf16.safetensors", "", "model", ""), download=download)
+    item = (BASE, BASE_REV, "text_encoders/qwen3vl_32b_minimax_h3_bf16.safetensors", "", "model", "")
+    try:
+        return asset_path(item)
+    except FileNotFoundError:
+        if complete_sharded_encoder(SHARED_PIKA_ENCODER):
+            return SHARED_PIKA_ENCODER
+        if not download:
+            raise
+        return asset_path(item, download=True)
 
 
 @app.function(image=PREP_IMAGE, volumes={"/volume": VOLUME}, timeout=7200, startup_timeout=600, retries=0)
@@ -716,10 +735,21 @@ def singularity_video_metrics(path):
     if not video or not audio:
         raise RuntimeError("Singularity V3 must emit a video and generated audio")
     frames = video.get("nb_frames")
-    return dict(width=video["width"], height=video["height"],
-                actual_frames=int(frames) if frames and frames.isdecimal() else None,
-                fps=video.get("avg_frame_rate"), duration=float(info["format"]["duration"]),
-                audio_sample_rate=audio.get("sample_rate"), audio_channels=audio.get("channels"))
+    metrics = dict(width=video["width"], height=video["height"],
+                   actual_frames=int(frames) if frames and frames.isdecimal() else None,
+                   fps=video.get("avg_frame_rate"), duration=float(info["format"]["duration"]),
+                   audio_sample_rate=audio.get("sample_rate"), audio_channels=audio.get("channels"))
+    try:
+        fps = Fraction(metrics["fps"])
+    except (ValueError, TypeError, ZeroDivisionError):
+        fps = None
+    # Only this fixed Singularity benchmark has this delivery contract; H3
+    # editing and normal generation retain their own frame/audio settings.
+    if ((metrics["width"], metrics["height"], metrics["actual_frames"], fps,
+         metrics["audio_sample_rate"], metrics["audio_channels"]) != (864, 480, 124, 24, "32000", 2)
+        or not math.isfinite(metrics["duration"]) or not 0 < metrics["duration"] <= 45):
+        raise RuntimeError(f"Unexpected Singularity benchmark media: {metrics}")
+    return metrics
 
 
 def run_singularity_command(command, env, log_path):
@@ -888,8 +918,6 @@ def run_singularity_warm(spec, paths, src, source, run_id, key, run_directory,
                 receipt = output_receipt(partial, "video")
                 receipt.update(singularity_video_metrics(partial))
                 partial.replace(output)
-                if (receipt["width"], receipt["height"], receipt["actual_frames"]) != (864, 480, 124):
-                    raise RuntimeError("Warm Tela output has unexpected geometry or frame count")
                 health = call("/health")
                 if health.get("renders") != startup_health.get("renders", 0) + index:
                     raise RuntimeError("Warm Tela server did not report exactly one render per HTTP job")
@@ -1031,6 +1059,7 @@ def _render_advanced_worker(spec, run_id, source, mask, worker_started, key, run
             benchmark = run_singularity_command(command, env, log_path)
             benchmark.update(singularity_video_metrics(temporary), **singularity_checkpoint_receipt(dit),
                              reference_sha256=source["sha256"], seed=42, steps=50, cfg=1.0, shift="12/3",
+                             effective_prompt_sha256=hashlib.sha256(normalize_tela_prompt_file_text(spec["prompt"]).encode("utf-8")).hexdigest(),
                              asset_verify_seconds=asset_verify_seconds, modal_region=os.getenv("MODAL_REGION"),
                              sampler="euler", requested_frames=124, requested_size="864x480",
                              loader_note="Tela synthesizes rank-8 AdaLN for unpruned H3 checkpoints",
@@ -1163,6 +1192,8 @@ def main(prompt: str = "", kind: str = "video", size: str = "", seed: int = 1101
                     dit=dit, attention=attention, steps=steps, image_vae=image_vae, warm_benchmark=warm_benchmark)
         return run_advanced_local(spec, source, mask, prepare_only=prepare_only)
     assets(kind)
+    if benchmark and (type(count) is not int or count < 1):
+        raise ValueError("Benchmark count must be positive")
     if not prompt.strip():
         raise ValueError("Prompt is required")
     print(f"Preparing {kind}", flush=True)
