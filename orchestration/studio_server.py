@@ -19,7 +19,7 @@ from urllib.parse import unquote, urlsplit
 
 from orchestration import state, studio
 from orchestration.studio_media import serve_file
-from pipeline.s01_build_plan import ROOT, build_plan, inherit_archive_layout, new_run
+from orchestration.planner import ROOT, build_plan, inherit_archive_layout, new_run
 
 OUTPUT = (ROOT / "outputs").resolve()
 RUNTIME = (ROOT / ".runtime").resolve()
@@ -210,7 +210,7 @@ class StudioWorker:
                 self.thread.start()
 
     def _run(self):
-        from pipeline.s02_submit_shots import worker
+        from orchestration.scheduler import worker
 
         try:
             worker(OUTPUT, stop=self.stop_event, selection=self.active_directories,

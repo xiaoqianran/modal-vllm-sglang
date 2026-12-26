@@ -4,7 +4,7 @@ import json
 import os
 import modal
 
-from pipeline.s03_run_shot import run
+from orchestration.execution import run
 from orchestration.protocol import APP_NAME, state_path
 from runtime.serving.modal_setup import model_volume
 from runtime.config.storage import VOLUME_MOUNT, VOLUME_SUB_PATH, volume_key, runtime_volume_name

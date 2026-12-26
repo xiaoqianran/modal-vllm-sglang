@@ -15,6 +15,7 @@ from pathlib import Path
 
 import modal
 
+from runtime.engines.sglang import kernel_cache_namespace, pika_kernel_cache_env, health_options as engine_health_options
 from runtime.serving.image_builder import build_image
 from runtime.tasks.task_identity import intent_digest
 from runtime.utils.files import read_json
@@ -80,34 +81,6 @@ def snapshot_evidence(origin, current, capture_id):
                                if origin.get("driver_version") and current.get("driver_version") else None),
             "cpu_flags_match": (origin["cpu_flags_hash"] == current["cpu_flags_hash"]
                                 if origin.get("cpu_flags_hash") and current.get("cpu_flags_hash") else None)}
-
-
-def kernel_cache_namespace(identity):
-    """Reuse executable caches only within one verified deployment/hardware."""
-    keys = ("deployment_version", "spec_hash", "gpu_name", "driver_version",
-            "cpu_model", "cpu_flags_hash")
-    if any(not identity.get(key) for key in keys) or identity["deployment_version"] == "manual":
-        return None
-    return intent_digest({key: identity[key] for key in keys})
-
-
-def pika_kernel_cache_env(spec, identity):
-    if spec.get("service") != "pika":
-        return {}
-    namespace = kernel_cache_namespace(identity)
-    if not namespace:
-        return {}
-    root = cache_directory(spec) + "/sglang/kernel-cache/" + namespace
-    # Explicit JIT root is needed on the pinned SGLang nightly (#35621).
-    # Diffusion may otherwise select its model/overlay root for Triton/Inductor.
-    return {
-        "SGLANG_CACHE_DIR": root + "/sglang",
-        "SGLANG_JIT_CACHE_DIR": root + "/sglang/jit",
-        "TRITON_CACHE_DIR": root + "/triton",
-        "TORCHINDUCTOR_CACHE_DIR": root + "/inductor",
-        "CUDA_CACHE_PATH": root + "/sglang/nv",
-        "FLASHINFER_WORKSPACE_BASE": root + "/sglang",
-    }
 
 
 def client_kernel_cache_env(spec, identity):
@@ -197,7 +170,7 @@ class ModelRuntime:
             if spec.get("client_module"):
                 import_module(spec["client_module"]).wait_ready(self.process, spec, timeout=startup - 60)
             else:
-                health_options = {"interval": 0.5} if spec["service"] == "pika" else {}
+                health_options = engine_health_options(spec)
                 wait_for_health(
                     self.process,
                     f"http://127.0.0.1:{spec.get('port', 8000)}/health",

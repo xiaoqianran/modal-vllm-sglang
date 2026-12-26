@@ -54,7 +54,6 @@ def scaffold(directory, service, engine, kind, model, revision, image="debian_sl
         "download_model.py": 'from tools.download_models import main as download_main\ndef main(argv=None):\n    download_main([str(Path(__file__).with_name("model.json")), *(argv or [])])\nif __name__ == "__main__":\n    main(sys.argv[1:])\n',
     }.items():
         (target / filename).write_text(bootstrap + code, encoding="utf-8")
-    (target / "pyproject.toml").write_text('[project]\nname = "modal-' + service + '"\nversion = "0.1.0"\nrequires-python = ">=3.11"\ndependencies = ["modal>=1.6.3,<2"]\n[tool.uv]\npackage = false\n', encoding="utf-8")
     task_name = directory if re.fullmatch(r"[0-9]{3}(?:-[a-z0-9]+)+", directory) else "006-" + service + "-demo"
     task = {"version": 1, "workflow": workflow_id, "name": task_name, "scene": "001-main", "items": [{"id": "001", "seed": 42, "prompt": "A red paper boat on a lake at sunrise"}]}
     task_path = target / (task_name + ".json")

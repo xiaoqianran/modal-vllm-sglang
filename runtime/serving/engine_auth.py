@@ -1,20 +1,16 @@
 """Engine authentication arguments, independent of Modal registration."""
-import tempfile
 from pathlib import Path
+
+from runtime.engines import basalt, vllm
 
 
 def auth_command(argv, key, owner):
     """Use native key file for Basalt, middleware for other LLM engines."""
     argv = list(argv)
     if Path(argv[0]).name == "basalt":
-        if "\n" in key or "\r" in key:
-            raise ValueError("Basalt API key must be a single line")
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", delete=False) as f:
-            owner._api_key_file = f.name
-            f.write(key + "\n")
-        argv.extend(["--api-key-file", owner._api_key_file, "--image-remote-only"])
+        basalt.configure_auth(argv, key, owner)
     else:
-        argv.extend(["--middleware", "runtime.serving.llm_auth.BearerAuth"])
+        vllm.configure_auth(argv)
     return argv
 
 

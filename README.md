@@ -1,15 +1,36 @@
-# modal-vllm-sglang 图片 / 视频模型服务
+# modal-vllm-sglang 多模态推理与任务编排
 
 独立音频决策：[Qwen-Audio-3.1-Jev（选择、二元判断、评分）](models/020-qwen-audio-jev/README.md)。使用私有 SDK，不进入分镜队列。
+
+### 统一管理命令
+
+在仓库根目录执行 `uv sync`。以下示例只查询本地配置或预览操作。
+
+```powershell
+uv run python run.py list
+uv run python run.py inspect 023
+uv run python run.py inspect 005 --profile vllm
+uv run python run.py download 023
+uv run python run.py deploy 023 --dry-run
+uv run python run.py info 020 --dry-run
+uv run python run.py logs 023 --dry-run
+uv run python run.py stop 023 --dry-run
+```
+
+- 可使用三位编号、目录名或服务名。目录扫描仅识别 model.json 和 decision.json。一次性实验沿用原入口。
+- 默认选择指定服务。可选的 `--profile` 按模型来源和类型匹配已有引擎服务。005 的 vllm 方案指向 006，沿用 006 的完整权重版本、镜像、缓存和应用身份。请先 inspect 核对目标。匹配不唯一、目标归档或方案不存在都会报错。
+- download 加 `--execute` 才调用云端，配合 `--check-only` 可检查缓存。deploy 去掉 `--dry-run` 后对目标 app.py 执行 Modal rolling 部署。info、logs 和 stop 直接调用 Modal CLI，stop 保留原生确认。
+- 上述 deploy 是单服务手动部署入口。受版本管理的分镜服务继续使用下文的 prepare 和 check-deployment。status 仍用于本地任务目录。
+- 旧 pipeline 导入与单模型脚本继续可用。工作流实现位于 orchestration，job_state 负责校验任务快照及写入状态。模型容器依赖仍由各自镜像和独立锁文件控制。
 
 ### 按执行顺序读代码
 
 | 阶段 | 位置 | 运行位置与职责 |
 | --- | --- | --- |
-| 01 | [构建计划](pipeline/s01_build_plan.py) | 本地读取任务和工作流，登记分镜 |
-| 02 | [提交分镜](pipeline/s02_submit_shots.py) | 本地 worker 选择直连 GPU 或云端依赖编排，并保存调用回执 |
-| 03 | [执行分镜](pipeline/s03_run_shot.py) | 复用步骤调度：独立任务在本地推进，依赖任务在云端推进 |
-| 04 | [收集产物](pipeline/s04_collect_outputs.py) | 本地 worker 下载已完成的产物并更新报告 |
+| 01 | [构建计划](orchestration/planner.py) | 本地读取任务和工作流，登记分镜 |
+| 02 | [提交分镜](orchestration/scheduler.py) | 本地 worker 选择直连 GPU 或云端依赖编排，并保存调用回执 |
+| 03 | [执行分镜](orchestration/execution.py) | 复用步骤调度：独立任务在本地推进，依赖任务在云端推进 |
+| 04 | [收集产物](orchestration/collection.py) | 本地 worker 下载已完成的产物并更新报告 |
 
 用 `uv run python run.py plan tasks/004-pika-frames-demo.json` 离线查看计划。
 `run` 登记任务，`worker` 负责推进。02 对独立任务直接调用 GPU SDK，对依赖任务启动云端 03，并在轮询时调用 04；多个分镜可以并行。
@@ -123,7 +144,7 @@ uv run python run.py worker
 
 004 分镜的 `tasks/004-pika-frames-demo.json` 是独立维护的多模型工作流任务；`tools/generate_storyboard.py` 只维护 `docs/004-before-rain/` 下的四份提示词文档与图片清单，不会覆盖任务 JSON。后续编辑镜头须分别检查任务与文档的一致性。
 
-`pipeline/s01_build_plan.py` 统一加载任务并构建执行计划；`runtime/tasks/task_spec.py` 负责推理条目校验、签名与远端结果前缀。
+`orchestration/planner.py` 统一加载任务并构建执行计划；`runtime/tasks/task_spec.py` 负责推理条目校验、签名与远端结果前缀。
 部署服务和异步编排器共同依赖它。所有业务任务统一通过 worker：单模型单步骤的独立场次直连 GPU SDK，复合依赖场次交给云端 run_shot；模型目录不再提供 run.py。
 旧单模型客户端 `run_jobs`、同步批处理 `run_task` / `generate_batch_stream` 和 HTTP 工作流执行器已移除；统一使用 `run` 登记任务，再由 `worker` 执行。私有 HTTP 推理服务保留。
 
@@ -151,7 +172,9 @@ models/002-pika-h3-flex/        Pika：同上，含文生视频与首尾帧能�
 models/005-minimax-h3-image-sglang/    MiniMax SGLang
 models/006-minimax-h3-image-vllm/      MiniMax vLLM-Omni (candidate)
 models/007-qwen38-pi/                 Qwen Pi
-runtime/                 四个按职责组织的公共包
+cli/                     本地模型管理命令
+runtime/                 推理、缓存和遥测
+  engines/               推理引擎策略
   config/                模型配置、权重缓存、参数校验
   serving/               Modal GPU 服务、推理 API、网关及运行时
   tasks/                 任务解析、提交、恢复与批次处理
@@ -168,13 +191,12 @@ tests/                  全部离线测试
 
 ## 1. 模型目录
 
-每个模型目录都只有以下维护文件（本地环境和 uv.lock 另计）：
+标准媒体模型的维护文件如下。独立 LLM、音频决策服务和一次性实验可使用各自的入口。
 
 ```text
 model.json              模型、镜像、启动命令、资源、缓存组件、能力与参数
 app.py                  调用 runtime.serving.model_runtime.create_app
 download_model.py       调用公共 CPU 下载及缓存检查
-pyproject.toml          本地依赖
 README.md               模型使用说明
 ```
 
@@ -302,7 +324,7 @@ uv run python -m unittest discover -s tests -v
 本轮原生镜像迁移已完成三个媒体模型的真实 GPU 单项生成验收；未覆盖线上部署，GPU Snapshot 恢复与完整生产负载仍需单独验收。
 MOSS、Pika、MiniMax 默认采用 Modal 原生镜像 + 官方固定版本 wheel + 匹配 GPU 的预编译 CUDA 内核；仅在原生方案无法验收时保留已固定的 registry 镜像。详见 [镜像构建规范和验收记录](docs/image-build-policy.md)。
 
-根目录和各模型使用 pyproject.toml 声明依赖，uv.lock 仅保存在本机、不提交 Git。
+本地管理工具统一使用仓库根目录的 pyproject.toml 声明依赖，uv.lock 仅保存在本机、不提交 Git。
 
 ## 7. 后续云端验收入口（本次未执行）
 

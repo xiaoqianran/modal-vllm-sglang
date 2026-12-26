@@ -1,14 +1,27 @@
 """Plan, register and monitor inference workflows."""
 import argparse
 import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+
+
+def build_plan(*args, **kwargs):
+    from orchestration.planner import build_plan as plan
+    return plan(*args, **kwargs)
+
+
+def new_run(*args, **kwargs):
+    from orchestration.planner import new_run as register
+    return register(*args, **kwargs)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("resolutions", help="List image presets and declared native video canvases; offline")
-    sub.add_parser("list", help="List local model manifests offline")
-    sub.add_parser("inspect", help="Show declared settings offline").add_argument("model")
+    from cli import models as model_commands
+    model_actions = model_commands.register(sub)
     preparation = sub.add_parser("prepare", help="Explicitly prepare/deploy models or orchestration; --retry retries failed preparation")
     preparation.add_argument("service", nargs="+")
     preparation.add_argument("--retry", action="store_true")
@@ -50,13 +63,10 @@ def main():
     telemetry_report.add_argument("directory")
     args = parser.parse_args()
     try:
-        if args.command in {"list", "inspect"}:
-            from runtime.config.catalog import catalog
-            print(json.dumps(catalog(getattr(args, "model", None)), ensure_ascii=False, indent=2))
-            return
+        if args.command in model_actions:
+            return model_commands.dispatch(args)
 
         from orchestration import state
-        from pipeline.s01_build_plan import ROOT, build_plan, new_run
         from orchestration.protocol import report
 
         if args.command == "studio":
@@ -169,7 +179,7 @@ def main():
                 print(json.dumps(check_deployment(specs[service], dry_run=args.dry_run), ensure_ascii=False))
             return
         elif args.command == "worker":
-            from pipeline.s02_submit_shots import worker as run_worker
+            from orchestration.scheduler import worker as run_worker
             from orchestration.monitor import LogStream
             from contextlib import redirect_stdout, redirect_stderr
             import sys
