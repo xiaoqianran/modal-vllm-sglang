@@ -86,3 +86,25 @@ def test_llm_runtime_rejects_media_configuration():
         with patch("runtime.serving.llm_runtime.read_json") as read:
             read.return_value = read_json(ROOT / "models/001-moss-image" / "model.json")
             create_llm_app(ROOT / "models/001-moss-image" / "model.json")
+
+
+def test_archived_qwen_is_never_provisioned_by_common_runtime(monkeypatch):
+    from orchestration import sdk
+    from orchestration.provisioning import Provisioner, model_paths
+    spec = validate(read_json(CONFIG))
+    assert spec["service"] not in sdk.model_specs()
+    assert spec["service"] not in model_paths()
+    with patch.object(sdk, "Backend") as backend:
+        for dry_run in (True, False):
+            with pytest.raises(ValueError, match="archived"):
+                sdk.check_deployment(spec, dry_run=dry_run)
+        # Rejection precedes even registry access.
+        with pytest.raises(ValueError, match="archived"):
+            Provisioner.start(None, spec)
+        for command in ("prepare", "check-deployment"):
+            import run
+            monkeypatch.setattr("sys.argv", ["run.py", command, spec["service"]])
+            with pytest.raises(SystemExit) as ex:
+                run.main()
+            assert ex.value.code == 2
+        backend.assert_not_called()

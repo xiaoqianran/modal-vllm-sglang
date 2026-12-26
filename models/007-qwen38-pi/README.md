@@ -31,4 +31,6 @@ uv run --no-sync python models/007-qwen38-pi/app.py deploy --backend-path D:\som
 和 `--execute --migrate-only`。为了避免误下载旧版 vLLM 权重，旧模式下载必须额外明确
 `--allow-archived-download`（旧别名 `--allow-legacy-qwen`）；这不等于下载或部署当前 SGLang 后端。
 
+通用 `run.py prepare/check-deployment` 不接受归档的 007 配置，请使用上面的专用入口。
+
 运行 Modal 会产生费用，--dry-run 不会部署；测试未推送的本地修改可使用 --backend-path。

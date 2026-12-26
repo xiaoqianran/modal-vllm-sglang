@@ -19,6 +19,16 @@ def validate_revision(value):
         raise ValueError("revision must be a commit, branch or tag without whitespace or template placeholders")
 
 
+def active_deployment(spec):
+    """Archived manifests remain readable for cache checks, not for provisioning."""
+    return spec.get("download_policy") != "archived"
+
+
+def require_active_deployment(spec):
+    if spec is not None and not active_deployment(spec):
+        raise ValueError(f"{spec['service']} is archived; use its model directory's documented deployment entrypoint")
+
+
 def operations(spec):
     return spec.get("operations", {spec["operation"]: {}})
 
@@ -355,7 +365,7 @@ def discover(root=ROOT):
     result = {}
     for path in sorted(Path(root).glob("models/*/model.json")):
         spec = validate(read_json(path))
-        if spec["kind"] in {"llm", "decision"}:
+        if not active_deployment(spec) or spec["kind"] in {"llm", "decision"}:
             continue
         for operation in operations(spec):
             key = f"{spec['service']}.{operation}"

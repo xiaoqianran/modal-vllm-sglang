@@ -15,6 +15,7 @@ from runtime.tasks.task_spec import prepare, result_prefix, execution_signature
 from runtime.tasks.job_client import remote_cache_fingerprint, remote_record, check_record, recovery_path
 from runtime.tasks.result_integrity import verify_remote_media
 from runtime.tasks.artifacts import artifact_record, image_reference, IMAGE_FIELDS, image_limit
+from runtime.config.model_spec import ROOT, active_deployment, require_active_deployment, validate
 from runtime.utils.files import read_json
 from runtime.telemetry.recorder import local_recorder
 from runtime.telemetry.schema import utc_now
@@ -26,13 +27,13 @@ _LEDGER_INTERVAL = 6
 
 
 def model_specs():
-    from runtime.config.model_spec import ROOT, validate
     return {spec["service"]: spec for path in ROOT.glob("models/*/model.json")
-            for spec in [validate(read_json(path))]}
+            for spec in [validate(read_json(path))] if active_deployment(spec)}
 
 
 def check_deployment(spec, *, dry_run=False):
     """A separate diagnostic, never a generation submission mode."""
+    require_active_deployment(spec)
     if dry_run:
         return {"mode": "check_deployment", "service": spec["service"], "starts_gpu": True}
     from runtime.config.storage import runtime_volume_name

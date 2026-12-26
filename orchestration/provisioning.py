@@ -9,7 +9,7 @@ import threading
 import time
 from pathlib import Path
 
-from runtime.config.model_spec import ROOT, validate
+from runtime.config.model_spec import ROOT, active_deployment, require_active_deployment, validate
 from runtime.tasks.task_identity import intent_digest
 from runtime.tasks.job_client import remote_cache_fingerprint
 from runtime.config.storage import volume_key
@@ -24,6 +24,8 @@ def model_paths(root=ROOT):
     result = {}
     for path in sorted(root.glob("models/*/model.json")):
         spec = validate(read_json(path))
+        if not active_deployment(spec):
+            continue
         if spec["service"] in result:
             raise ValueError("Duplicate model service: " + spec["service"])
         result[spec["service"]] = path
@@ -96,6 +98,7 @@ class Provisioner:
         return key
 
     def start(self, spec=None, *, retry=False, batch=None):
+        require_active_deployment(spec)
         if not getattr(self, "prepare_enabled", True):
             if retry:
                 raise RuntimeError("Use the explicit prepare command to retry deployment")
