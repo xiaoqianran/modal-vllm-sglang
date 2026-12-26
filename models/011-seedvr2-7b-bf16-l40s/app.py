@@ -1,5 +1,6 @@
 import json
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -163,6 +164,11 @@ def upscale_video(input_key: str, output_key: str, scale: int = 2):
 
 @app.local_entrypoint()
 def main(input_path: str, output_path: str = "", scale: int = 2):
+    root = str(Path(__file__).resolve().parents[2])
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from runtime.utils.sr_outputs import collect_sr_outputs
+
     source = Path(input_path).expanduser().resolve()
     if not source.is_file():
         raise FileNotFoundError(source)
@@ -196,16 +202,7 @@ def main(input_path: str, output_path: str = "", scale: int = 2):
     destination = Path(output_path).expanduser() if output_path else (
         Path(__file__).resolve().parents[2] / "outputs" / "seedvr2-7b-bf16-l40s" / f"{source.stem}_x2.mp4"
     )
-    destination.parent.mkdir(parents=True, exist_ok=True)
-
-    with destination.open("wb") as stream:
-        for chunk in volume.read_file(output_key):
-            stream.write(chunk)
-    with destination.with_suffix(".tela.log").open("wb") as stream:
-        for chunk in volume.read_file(result["log_key"]):
-            stream.write(chunk)
-    metrics_path = destination.with_suffix(".metrics.json")
-    metrics_path.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    metrics_path = collect_sr_outputs(volume, output_key, destination, result, ".tela.log")
     print(json.dumps(result, indent=2, ensure_ascii=False))
     print(f"Output: {destination}")
     print(f"Metrics: {metrics_path}")

@@ -17,6 +17,7 @@ KEY = "inference/test/run/output.mp4"
 
 
 @pytest.mark.parametrize(("folder", "suffix"), [
+    ("011-seedvr2-7b-bf16-l40s", ".tela.log"),
     ("012-lightx2v-relayvsr-x2-l40s", ".lightx2v.log"),
     ("013-flashvsr-plus-turbo-l40s", ".flashvsr.log"),
 ])
