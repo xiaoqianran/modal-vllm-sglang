@@ -288,6 +288,9 @@ def validate_advanced(spec):
     """Validate before CPU preparation or a paid worker; repeat inside RPC."""
     kind, operation = spec["kind"], spec["operation"]
     assets(kind)
+    warm = spec.get("warm_benchmark", False)
+    if type(warm) is not bool or (warm and (operation != SINGULARITY_OP or spec["dit"] != "bf16")):
+        raise ValueError("Warm benchmark is restricted to full Singularity V3 BF16")
     if operation not in OPERATIONS:
         raise ValueError(f"Unknown operation: {operation}")
     if operation in {"extend", "dub", "shots", "pi-h3", "anyflow2", SINGULARITY_OP} and kind != "video":
@@ -546,6 +549,12 @@ def prepare_advanced(spec: dict):
             count = check_singularity_quant_layout(checkpoint)
             print(f"Singularity CPU quant-layout preflight: {count} INT8 matrices accepted", flush=True)
     resolved["encoder"] = str(advanced_encoder(spec, download=True))
+    if spec.get("warm_benchmark"):
+        checkpoint = Path(resolved["checkpoint"])
+        resolved["warm_preflight"] = {
+            **singularity_checkpoint_receipt("bf16"),
+            "mtime_ns": checkpoint.stat().st_mtime_ns,
+        }
     VOLUME.commit()
     return resolved
 
@@ -738,6 +747,190 @@ def run_singularity_command(command, env, log_path):
                 gpu_sample_count=len(samples), gpu_sample_interval_seconds=0.5)
 
 
+def singularity_warm_request(spec, paths, source, work_dir):
+    """Keep CLI model options; put only request-specific fields into the native HTTP job."""
+    validate_advanced(spec)
+    if not spec.get("warm_benchmark") or not source:
+        raise ValueError("Warm benchmark requires BF16 and one image reference")
+    # advance_command is the single source for precision, codec and scheduler flags.
+    cli = advanced_command(spec, paths, "unused.mp4", "unused.txt", source)
+    request_fields = {"--seed", "--size", "--frames", "--audio", "--prompt", "--ref", "-o"}
+    command = ["tela", "serve"]
+    for index in range(2, len(cli), 2):
+        if cli[index] not in request_fields:
+            command.extend(cli[index:index + 2])
+    command += ["--listen", "127.0.0.1:8765", "--allow-local-paths", "--preload-codecs", "on",
+                "--work-dir", str(work_dir), "--max-queue", "2"]
+    body = dict(prompt=spec["prompt"], refs=[str(source) + ":match"], size="864x480",
+                frames=124, seed=42, audio="generate", preview=False, steps=50, cfg=1.0,
+                sampler="euler", shift="12/3")
+    return command, body
+
+
+def checked_warm_checkpoint(verification):
+    """CPU prepare already hashed; re-check the exact revision file's metadata on mount."""
+    path = SINGULARITY_ROOT.parent / "bf16" / SINGULARITY_BF16_FILE
+    expected = singularity_checkpoint_receipt("bf16")
+    if not isinstance(verification, dict) or any(verification.get(k) != v for k, v in expected.items()):
+        raise ValueError("Warm benchmark is missing successful BF16 CPU preflight")
+    stat = path.stat()
+    if stat.st_size != expected["checkpoint_bytes"] or stat.st_mtime_ns != verification.get("mtime_ns"):
+        raise ValueError("BF16 checkpoint changed since CPU preflight; do not render")
+    return path
+
+
+def resource_snapshot():
+    """Container observations, not estimates from the Modal resource request."""
+    values = {}
+    for name, v2, v1 in (("host_current_bytes", "memory.current", "memory.usage_in_bytes"),
+                           ("host_peak_bytes", "memory.peak", "memory.max_usage_in_bytes"),
+                           ("host_limit_bytes", "memory.max", "memory.limit_in_bytes")):
+        values[name] = None
+        for path in (Path("/sys/fs/cgroup") / v2, Path("/sys/fs/cgroup/memory") / v1):
+            try:
+                raw = path.read_text().strip()
+                values[name] = int(raw) if raw.isdecimal() else raw
+                break
+            except OSError:
+                pass
+    return values
+
+
+def run_singularity_warm(spec, paths, src, source, run_id, key, run_directory,
+                         worker_started, asset_verify_seconds):
+    """One local server, two sequential identical jobs, bounded by the same Modal worker."""
+    import threading
+    log_path = run_directory / "tela.log"
+    deadline = worker_started + SINGULARITY_GPU_TIMEOUT - 60
+    stop, samples = threading.Event(), []
+
+    def sample():
+        while not stop.is_set():
+            try:
+                raw = subprocess.check_output(["nvidia-smi", "--query-gpu=memory.used",
+                                               "--format=csv,noheader,nounits"], text=True, timeout=5)
+                samples.append((time.perf_counter(), int(raw.strip())))
+            except (OSError, ValueError, subprocess.SubprocessError):
+                pass
+            stop.wait(0.5)
+
+    def call(path, data=None, binary=False, method=None):
+        remaining = deadline - time.perf_counter()
+        if remaining <= 0:
+            raise TimeoutError("Warm Tela benchmark deadline exceeded")
+        if proc.poll() is not None:
+            raise RuntimeError(f"Tela server exited with {proc.returncode}")
+        return request(path, data, timeout=min(30, remaining), binary=binary, method=method)
+
+    outcomes = []
+    startup = time.perf_counter()
+    monitor = threading.Thread(target=sample, daemon=True)
+    monitor.start()
+    proc = None
+    try:
+        with tempfile.TemporaryDirectory(prefix="tela-warm-") as d, log_path.open("xb") as log:
+            command, body = singularity_warm_request(spec, paths, src, d)
+            hub = CACHE if any(CACHE.glob("models--*")) else CACHE / "hub"
+            env = dict(os.environ, TELA_MODELS=str(MODELS), COMFYUI_MODELS=str(MODELS),
+                       HF_HUB_CACHE=str(hub), HF_HOME=str(CACHE), TELA_OFFLINE="1", HF_HUB_OFFLINE="1")
+            proc = subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT)
+            while True:
+                try:
+                    ready = call("/readyz")
+                    if ready.get("ready"):
+                        break
+                except (OSError, RuntimeError):
+                    if proc.poll() is not None or time.perf_counter() >= deadline:
+                        raise
+                if time.perf_counter() >= deadline:
+                    raise TimeoutError("Tela server startup exceeded deadline")
+                time.sleep(0.5)
+            startup_seconds = time.perf_counter() - startup
+            startup_health = call("/health")
+            startup_resource = resource_snapshot()
+            if not startup_health.get("residency", {}).get("preload_requested"):
+                raise RuntimeError("Tela server did not accept codec preload setting")
+            for index in (1, 2):
+                output = run_directory / f"result-{index}.mp4"
+                partial = run_directory / f"result-{index}.part.mp4"
+                if output.exists() or partial.exists():
+                    raise FileExistsError("Warm benchmark run output already exists")
+                started = time.perf_counter()
+                log_start = log_path.stat().st_size
+                job = call("/v1/videos", body)
+                job_id = job.get("id")
+                if not isinstance(job_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", job_id):
+                    raise RuntimeError("Tela HTTP returned invalid job ID")
+                route = "/v1/videos/" + job_id
+                while True:
+                    status = call(route)
+                    if status["status"] == "completed":
+                        break
+                    if status["status"] in {"failed", "error", "cancelled", "canceled"}:
+                        raise RuntimeError(status.get("error") or status["status"])
+                    time.sleep(0.5)
+                completed = time.perf_counter()
+                if status.get("model") != SINGULARITY_BF16_FILE:
+                    raise RuntimeError("Warm Tela job did not use the pinned BF16 model")
+                data = call(route + "/content", binary=True)
+                downloaded = time.perf_counter()
+                if not 0 < len(data) <= MAX_MEDIA_BYTES:
+                    raise RuntimeError("Warm Tela output exceeds media bounds")
+                partial.write_bytes(data)
+                receipt = output_receipt(partial, "video")
+                receipt.update(singularity_video_metrics(partial))
+                partial.replace(output)
+                if (receipt["width"], receipt["height"], receipt["actual_frames"]) != (864, 480, 124):
+                    raise RuntimeError("Warm Tela output has unexpected geometry or frame count")
+                health = call("/health")
+                if health.get("renders") != startup_health.get("renders", 0) + index:
+                    raise RuntimeError("Warm Tela server did not report exactly one render per HTTP job")
+                result = dict(receipt, index=index, job_id=job_id, output_key=f"{key}/{output.name}",
+                              generation_wall_seconds=completed - started,
+                              request_elapsed_seconds=status.get("elapsed_s"),
+                              native_stage_ms=status.get("tela"), native_model=status["model"],
+                              content_download_seconds=downloaded - completed,
+                              health=health, resource=resource_snapshot(),
+                              log_start=log_start, log_end=log_path.stat().st_size,
+                              peak_gpu_memory_mib=max((m for t, m in samples if started <= t <= completed), default=None))
+                (run_directory / f"result-{index}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+                outcomes.append(result)
+                call(route, binary=True, method="DELETE")
+            # explicitly terminate inside temporary dir before cleaning server artifacts
+            proc.terminate()
+            try:
+                proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+    finally:
+        if proc is not None and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+        stop.set()
+        monitor.join(timeout=6)
+    result = dict(status="completed", run_id=run_id, operation=SINGULARITY_OP, version=TAG,
+                  warm_benchmark=True, **singularity_checkpoint_receipt("bf16"),
+                  reference_sha256=source["sha256"], seed=42, steps=50, cfg=1.0, shift="12/3",
+                  sampler="euler", requested_frames=124, requested_size="864x480",
+                  loader_note="Tela synthesizes rank-8 AdaLN for unpruned H3 checkpoints",
+                  asset_verify_seconds=asset_verify_seconds,
+                  modal_region=os.getenv("MODAL_REGION"), memory_request_mib=49152,
+                  memory_cap_explicit=None, cpu_request=4, startup_seconds=startup_seconds,
+                  startup_health=startup_health, startup_resource=startup_resource,
+                  final_resource=resource_snapshot(), peak_gpu_memory_mib=max((m for _, m in samples), default=None),
+                  gpu_sample_count=len(samples), gpu_sample_interval_seconds=0.5,
+                  log_key=f"{key}/tela.log", records=outcomes,
+                  worker_elapsed_before_commit_seconds=time.perf_counter() - worker_started)
+    (run_directory / "receipt.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+    VOLUME.commit()
+    return result
+
+
 def persist_singularity_failure(run_directory, error):
     """Best effort on native/validation failure; never mask the original error."""
     try:
@@ -797,9 +990,14 @@ def _render_advanced_worker(spec, run_id, source, mask, worker_started, key, run
         check_media_geometry(msk, spec["kind"])
     asset_started = time.perf_counter()
     dit, files = advanced_assets(spec)
-    paths = {k: asset_path(item) for k, item in files.items()}
+    warm = spec.get("warm_benchmark", False)
+    paths = {k: (checked_warm_checkpoint(spec.get("warm_preflight")) if warm and k == "checkpoint" else asset_path(item))
+             for k, item in files.items()}
     paths["encoder"] = advanced_encoder(spec)
     asset_verify_seconds = time.perf_counter() - asset_started
+    if warm:
+        return run_singularity_warm(spec, paths, src, source, run_id, key, run_directory,
+                                    worker_started, asset_verify_seconds)
     suffix = ".png" if spec["kind"] == "image" else ".mp4"
     output = run_directory / ("result" + suffix)
     temporary = run_directory / ("result.part" + suffix)
@@ -884,8 +1082,10 @@ def run_advanced_local(spec, source_path, mask_path, *, prepare_only=False):
     print(f"H3 advanced run ID: {run_id}", flush=True)
     preparation = prepare_advanced.with_options(region=SINGULARITY_REGION, retries=0, volumes={"/volume": VOLUME}) if candidate else prepare_advanced
     prepare_started = time.perf_counter()
-    preparation.remote(spec)
+    prepared = preparation.remote(spec)
     prepare_seconds = time.perf_counter() - prepare_started
+    if spec.get("warm_benchmark"):
+        spec = dict(spec, warm_preflight=prepared["warm_preflight"])
     if source or mask:
         with VOLUME.batch_upload() as batch:
             if source:
@@ -900,6 +1100,19 @@ def run_advanced_local(spec, source_path, mask_path, *, prepare_only=False):
         result.update(prepare_seconds=prepare_seconds, remote_wall_seconds=time.perf_counter() - remote_started)
     directory = Path(__file__).resolve().parents[2] / "outputs" / "minimax-h3-tela" / spec["operation"]
     directory.mkdir(parents=True, exist_ok=True)
+    if spec.get("warm_benchmark"):
+        records = result.get("records", [])
+        if result.get("run_id") != run_id or len(records) != 2 or not result.get("warm_benchmark"):
+            raise RuntimeError("Warm benchmark receipt does not match submitted run")
+        for index, record in enumerate(records, 1):
+            if record.get("index") != index or record.get("output_key") != f"{key}/result-{index}.mp4":
+                raise RuntimeError("Warm benchmark media receipt does not match submitted run")
+            output = directory / f"{run_id}-{index}.mp4"
+            download_verified(VOLUME, record, output, "video")
+            output.with_suffix(".metrics.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
+        (directory / f"{run_id}.metrics.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+        print(json.dumps(result), flush=True)
+        return result
     output = directory / (run_id + (".png" if spec["kind"] == "image" else ".mp4"))
     expected = f"{key}/result{output.suffix}"
     if result.get("run_id") != run_id or result.get("output_key") != expected:
@@ -915,7 +1128,9 @@ def main(prompt: str = "", kind: str = "video", size: str = "", seed: int = 1101
          source: str = "", mask: str = "", shots: str = "", extend_frames: int = 39,
          denoise: float = 0.65, feather: int = 12, plato: str = "off", step_cache: str = "off",
          spectral: str = "off", spark: bool = False, dit: str = "auto", attention: str = "auto",
-         steps: int = 0, image_vae: str = "minimax", prepare_only: bool = False):
+         steps: int = 0, image_vae: str = "minimax", prepare_only: bool = False, warm_benchmark: bool = False):
+    if warm_benchmark and (operation != SINGULARITY_OP or dit != "bf16" or count != 2):
+        raise ValueError("--warm-benchmark requires full Singularity V3 BF16, exactly two requests")
     if prepare_only and operation != SINGULARITY_OP:
         raise ValueError("--prepare-only is available for the Singularity V3 candidate")
     if operation not in {"inpaint", "facefix"} and (denoise != 0.65 or feather != 12):
@@ -935,7 +1150,7 @@ def main(prompt: str = "", kind: str = "video", size: str = "", seed: int = 1101
                     size=size, seed=seed, frames=frames,
                     shots=read_shots(shots) if shots else [], extend_frames=extend_frames, denoise=denoise,
                     feather=feather, plato=plato, step_cache=step_cache, spectral=spectral, spark=spark,
-                    dit=dit, attention=attention, steps=steps, image_vae=image_vae)
+                    dit=dit, attention=attention, steps=steps, image_vae=image_vae, warm_benchmark=warm_benchmark)
         return run_advanced_local(spec, source, mask, prepare_only=prepare_only)
     assets(kind)
     if not prompt.strip():

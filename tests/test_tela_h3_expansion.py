@@ -439,3 +439,105 @@ def test_singularity_prepare_bf16_records_actual_artifact(monkeypatch):
     assert result["checkpoint_sha256"] == mod.SINGULARITY_BF16_SHA256
     assert result["checkpoint_bytes"] == mod.SINGULARITY_BF16_BYTES
     assert calls == [{"region": "ap-southeast", "retries": 0, "volumes": {"/volume": mod.VOLUME}}]
+
+
+def warm_opts(**overrides):
+    return singularity_opts(dit="bf16", warm_benchmark=True) | overrides
+
+
+def test_warm_benchmark_only_accepts_full_bf16():
+    mod.validate_advanced(warm_opts())
+    for override in ({"dit": "int8"}, {"dit": "auto"}, {"operation": "generate"},
+                     {"steps": 8}, {"seed": 7}, {"spark": True}, {"warm_benchmark": 1}):
+        with pytest.raises(ValueError):
+            mod.validate_advanced(warm_opts(**override))
+
+
+def test_warm_server_and_http_request_preserve_baseline():
+    options = warm_opts()
+    _, files = mod.advanced_assets(options)
+    paths = {k: Path("/models") / item[2] for k, item in files.items()}
+    paths["encoder"] = Path("/models/encoder")
+    ref = Path("/run/ref.png")
+    command, body = mod.singularity_warm_request(options, paths, ref, Path("/run/server"))
+    assert command[:2] == ["tela", "serve"]
+    assert "--allow-local-paths" in command
+    assert value(command, "--listen") == "127.0.0.1:8765"
+    assert value(command, "--preload-codecs") == "on"
+    assert value(command, "--max-queue") == "2"
+    assert value(command, "--checkpoint") == str(paths["checkpoint"])
+    assert value(command, "--video-vae-decode") == str(paths["video_vae"])
+    for flag, expected in (("--steps", "50"), ("--shift", "12/3"), ("--cfg", "1.0"),
+                           ("--sampler", "euler"), ("--lora", "none"), ("--spark", "off"),
+                           ("--step-cache", "off"), ("--spectral", "off"), ("--ref-cache", "off"),
+                           ("--ref-tokens", "full")):
+        assert value(command, flag) == expected
+    for fmt in ("dit=bf16", "text=bf16", "attn-dense=f16", "vae-video-enc=fp16", "vae-video-dec=fp16"):
+        assert fmt in command
+    for flag in ("--seed", "--prompt", "--ref", "--frames", "--size", "--audio", "-o", "--knots"):
+        assert flag not in command
+    assert body == {"prompt": options["prompt"], "refs": [str(ref) + ":match"], "size": "864x480",
+                    "frames": 124, "seed": 42, "audio": "generate", "preview": False,
+                    "steps": 50, "cfg": 1.0, "sampler": "euler", "shift": "12/3"}
+
+
+def test_warm_preflight_checks_expected_variant_and_file_mtime(tmp_path, monkeypatch):
+    monkeypatch.setattr(mod, "SINGULARITY_ROOT", tmp_path / "model")
+    bf16 = tmp_path / "bf16"
+    bf16.mkdir()
+    file = bf16 / mod.SINGULARITY_BF16_FILE
+    file.write_bytes(b"synthetic fixture")
+    monkeypatch.setattr(mod, "SINGULARITY_BF16_BYTES", file.stat().st_size)
+    receipt = {**mod.singularity_checkpoint_receipt("bf16"), "mtime_ns": file.stat().st_mtime_ns}
+    assert mod.checked_warm_checkpoint(receipt) == file
+    with pytest.raises(ValueError, match="CPU preflight"):
+        mod.checked_warm_checkpoint(None)
+    with pytest.raises(ValueError, match="changed"):
+        mod.checked_warm_checkpoint(dict(receipt, mtime_ns=receipt["mtime_ns"] - 1))
+
+
+def test_warm_two_jobs_one_process_and_receipts(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import json
+    calls, commits, stopped = [], [], []
+    fake_proc = SimpleNamespace(poll=lambda: None if not stopped else 0,
+                                terminate=lambda: stopped.append("terminated"),
+                                wait=lambda timeout: 0, kill=lambda: stopped.append("killed"))
+    monkeypatch.setattr(mod.subprocess, "Popen", lambda *a, **kw: fake_proc)
+    monkeypatch.setattr(mod.subprocess, "check_output", lambda *a, **kw: "1234")
+    monkeypatch.setattr(mod, "resource_snapshot", lambda: {"host_current_bytes": 42})
+    body_bytes = bytes.fromhex("000000186674797069736f6d") + b"test fixture"
+    monkeypatch.setattr(mod, "singularity_video_metrics", lambda path: {
+        "width": 864, "height": 480, "actual_frames": 124, "audio_sample_rate": "32000", "audio_channels": 2,
+    })
+    monkeypatch.setattr(mod, "VOLUME", SimpleNamespace(commit=lambda: commits.append(True)))
+    def fake_request(path, data=None, timeout=1800, binary=False, method=None):
+        if path == "/readyz":
+            return {"ready": True}
+        if path == "/health":
+            return {"ready": True, "residency": {"preload_requested": True}, "renders": len(calls)}
+        if path == "/v1/videos" and data:
+            calls.append(dict(data))
+            return {"id": "video_" + str(len(calls))}
+        if path.endswith("/content"):
+            return body_bytes
+        if method == "DELETE":
+            return b"{}"
+        return {"status": "completed", "model": mod.SINGULARITY_BF16_FILE, "elapsed_s": 10,
+                "tela": {"wall_ms": 10000, "dit_ms": 9000}}
+    monkeypatch.setattr(mod, "request", fake_request)
+    options = warm_opts()
+    _, files = mod.advanced_assets(options)
+    paths = {k: Path("/models") / item[2] for k, item in files.items()}
+    paths["encoder"] = Path("/models/encoder")
+    run_id = "a"*32
+    result = mod.run_singularity_warm(options, paths, Path("/run/ref.png"), {"sha256": "0"*64}, run_id,
+                                      "run/"+run_id, tmp_path, mod.time.perf_counter(), 0.01)
+    assert len(calls) == 2 and calls[0] == calls[1]
+    assert result["warm_benchmark"] and result["startup_health"]["residency"]["preload_requested"]
+    assert result["memory_request_mib"] == 49152 and result["memory_cap_explicit"] is None
+    assert result["records"][0]["native_stage_ms"]["dit_ms"] == 9000
+    assert result["records"][1]["native_model"] == mod.SINGULARITY_BF16_FILE
+    assert (tmp_path / "result-1.mp4").read_bytes() == (tmp_path / "result-2.mp4").read_bytes() == body_bytes
+    assert len(commits) == 1 and stopped == ["terminated"]
+    assert json.loads((tmp_path / "receipt.json").read_text())["records"] == result["records"]

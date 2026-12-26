@@ -90,3 +90,13 @@ Omit source and mask for CPU-only preparation. The subsequent benchmark rechecks
 
 
 To compare full BF16 with full INT8, use the same reference, prompt, seed, schedule and hardware; change only `--dit bf16` in both CPU-only preflight and render commands. Tela's loader projects the original full BF16 AdaLN onto the same rank-8 curve as the INT8 candidate; this remains an approximation, not raw unpruned BF16 model arithmetic.
+
+### Same-container BF16 warm benchmark (two identical requests)
+
+```sh
+modal run models/010-minimax-h3-tela/app.py --operation singularity-v3 --dit bf16 \
+  --warm-benchmark --source reference.png --prompt "$(cat prompt.txt)" \
+  --seed 42 --steps 50 --frames 124 --size 864x480
+```
+
+This opt-in path prepares/checks the same immutable BF16 artifact on CPU (SHA once, then verifies size and mtime at the GPU mount) and starts one bounded loopback-only Tela server with native codec preloading requested. Two serial, byte-identical HTTP requests use the same reference and baseline model, precision and sampling flags; no step reuse, sparse attention or LoRA. Native codec residency and prefix/cache behavior are measured, not assumed. The 48 GiB memory request is unchanged, with no explicit upper cap; cgroup current/peak/limit observations and sampled GPU memory are recorded. Both native stage timings, server startup, health/residency before and after generation, MP4 receipts and raw logs are preserved. If codec preloading degrades to disk, the actual residency and reason are reported. The single GPU invocation is limited to 1200 seconds in `ap-southeast`, no retries or permanent server. This path is an experiment until real GPU results and decoded-output comparisons are recorded.
