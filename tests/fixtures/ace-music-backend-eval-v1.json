@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "model": "ACE-Music-V1-Flash",
+  "gpu": "L40S",
+  "precision": "BF16",
+  "duration": 30,
+  "seeds": [
+    42,
+    123
+  ],
+  "items": [
+    {
+      "id": "cosmic-42",
+      "prompt": "Original cinematic instrumental soundtrack for a film about cosmic loneliness; intimate felt piano, distant warm strings, subtle analog ambience, slowly rising orchestral tension, a luminous emotional crescendo, then a quiet unresolved ending. No vocals.",
+      "seed": 42,
+      "params": {
+        "duration": 30,
+        "lyrics": "",
+        "abc": false
+      }
+    },
+    {
+      "id": "cosmic-123",
+      "prompt": "Original cinematic instrumental soundtrack for a film about cosmic loneliness; intimate felt piano, distant warm strings, subtle analog ambience, slowly rising orchestral tension, a luminous emotional crescendo, then a quiet unresolved ending. No vocals.",
+      "seed": 123,
+      "params": {
+        "duration": 30,
+        "lyrics": "",
+        "abc": false
+      }
+    },
+    {
+      "id": "electronic-42",
+      "prompt": "Energetic instrumental electronic music for a futuristic night drive; tight syncopated drums, warm analog bass, shimmering arpeggiated synthesizers, evolving rhythmic layers, a memorable uplifting hook, polished modern production. No vocals.",
+      "seed": 42,
+      "params": {
+        "duration": 30,
+        "lyrics": "",
+        "abc": false
+      }
+    },
+    {
+      "id": "electronic-123",
+      "prompt": "Energetic instrumental electronic music for a futuristic night drive; tight syncopated drums, warm analog bass, shimmering arpeggiated synthesizers, evolving rhythmic layers, a memorable uplifting hook, polished modern production. No vocals.",
+      "seed": 123,
+      "params": {
+        "duration": 30,
+        "lyrics": "",
+        "abc": false
+      }
+    },
+    {
+      "id": "acoustic-42",
+      "prompt": "Gentle acoustic folk instrumental at golden hour; fingerpicked steel-string guitar, delicate piano responses, soft cello and organic percussion, intimate room ambience, gradual emotional lift, natural and warm recording. No vocals.",
+      "seed": 42,
+      "params": {
+        "duration": 30,
+        "lyrics": "",
+        "abc": false
+      }
+    },
+    {
+      "id": "acoustic-123",
+      "prompt": "Gentle acoustic folk instrumental at golden hour; fingerpicked steel-string guitar, delicate piano responses, soft cello and organic percussion, intimate room ambience, gradual emotional lift, natural and warm recording. No vocals.",
+      "seed": 123,
+      "params": {
+        "duration": 30,
+        "lyrics": "",
+        "abc": false
+      }
+    }
+  ]
+}
