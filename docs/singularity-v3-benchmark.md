@@ -60,3 +60,44 @@ Weights and derivative terms: [V3 model card](https://huggingface.co/DataifyRese
 Use only an eligible region/authorization. CPU prepares and verifies the pinned artifact before GPU starts.
 Select one GPU and an explicit eligible compute region; no persistent deployment, automatic retries, or
 implicit fallback. A failure is a result, not grounds to substitute different model weights.
+
+## Real Tela acceptance: 2026-12-27 (Asia/Southeast)
+
+Both full immutable artifacts were downloaded and SHA-256 verified on CPU, then
+rendered once on an RTX PRO 6000 Blackwell Server Edition, Tela v0.5.26.
+Same fixture SHA-256 `051a3a4e6a38c8e5c054c972abac653f95199bb0d77c94279ea14fa23719aecd`,
+same prompt/seed42, 50 Euler updates, shift12/3, CFG1, dense attention and no LoRA.
+Both outputs were 864×480, 124 frames at 24 fps (5.167 s), stereo 32 kHz audio.
+No retries. These are two single-run measurements, not a statistical benchmark.
+
+| Measured stage | Full INT8 | Full BF16 |
+| --- | ---: | ---: |
+| Checkpoint bytes | 34,004,507,622 | 66,280,502,560 |
+| Encoder (native log), s | 15.79 | 17.32 |
+| DiT (native log), s | 90.49 | 132.74 |
+| VAE (native log), s | 1.97 | 2.04 |
+| Native render total, s | 112.12 | 156.14 |
+| CLI wall (cold-inclusive), s | 134.82 | 157.99 |
+| Render receipt total, s | 134.97 | 158.15 |
+| GPU worker before commit, s | 158.92 | 207.40 |
+| Sampled peak GPU memory, MiB | 25,727 | 44,127 |
+| Native DiT resident weights, GiB | 19.6 | 37.5 |
+| Output bytes | 1,526,293 | 1,465,463 |
+
+INT8 output SHA-256: `a518c7bbd770b5ec1c79ae7667ba624146747d15de650ee9738b6c5ba76b7cd5`.
+BF16 output SHA-256: `f5c0b26f049b88c1645b3e0f36e65693da3a599f2f4d873070498d12232262ab`.
+Both downloaded hashes matched receipts. BF16 checkpoint SHA-256:
+`e518adb99f77b51317bc97a39c96f521b270d873712c0c060bc7e423a03466fa`.
+
+Both logs confirm all 50 DiT blocks resident and CUDA Graph enabled; Tela synthesized
+rank-8 AdaLN for both unpruned checkpoints. INT8 native denoising was approximately
+1.47× as fast; INT8 saved ~41.7% sampled peak memory. This is a model/engine precision
+comparison, not exact dense unpruned arithmetic or a claim of quality equivalence.
+Cold asset checks and CPU preparation time differ and are not included in native
+render totals. No quality ranking is inferred from one fixture.
+
+SGLang first GPU startup failed on local model directory layout. The corrected
+native directory view passed a real CPU-only installed-engine registry/format
+preflight, recognizing 250 INT8 markers; no second GPU generation was requested.
+The user chose Tela only for further tests. vLLM-Omni remains not tested for V3
+serialized INT8. No permanent benchmark deployment remains active.
