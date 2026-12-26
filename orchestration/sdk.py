@@ -3,7 +3,6 @@
 Scene locks protect only JSON transactions. Per-job locks protect a single spawn;
 downloads run separately and never determine whether a dependency is ready.
 """
-from pipeline.s04_collect_outputs import collect_outputs
 from pathlib import Path
 import time
 

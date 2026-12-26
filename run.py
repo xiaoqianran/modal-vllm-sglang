@@ -2,15 +2,13 @@
 import argparse
 import json
 
-from orchestration import state
-from pipeline.s01_build_plan import ROOT, build_plan, new_run
-from orchestration.protocol import report
-
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("resolutions", help="List image presets and declared native video canvases; offline")
+    sub.add_parser("list", help="List local model manifests offline")
+    sub.add_parser("inspect", help="Show declared settings offline").add_argument("model")
     preparation = sub.add_parser("prepare", help="Explicitly prepare/deploy models or orchestration; --retry retries failed preparation")
     preparation.add_argument("service", nargs="+")
     preparation.add_argument("--retry", action="store_true")
@@ -52,6 +50,15 @@ def main():
     telemetry_report.add_argument("directory")
     args = parser.parse_args()
     try:
+        if args.command in {"list", "inspect"}:
+            from runtime.config.catalog import catalog
+            print(json.dumps(catalog(getattr(args, "model", None)), ensure_ascii=False, indent=2))
+            return
+
+        from orchestration import state
+        from pipeline.s01_build_plan import ROOT, build_plan, new_run
+        from orchestration.protocol import report
+
         if args.command == "studio":
             from orchestration.studio_server import serve
             serve(host=args.host, port=args.port, open_browser=not args.no_browser, output=args.output)

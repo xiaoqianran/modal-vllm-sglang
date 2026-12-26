@@ -2,7 +2,6 @@
 import json
 import os
 import subprocess
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -11,7 +10,8 @@ import modal
 
 from runtime.config.model_spec import validate
 from runtime.config.model_cache import verify_cache, command_argv
-from runtime.serving.model_runtime import build_image
+from runtime.serving.image_builder import build_image
+from runtime.serving.engine_auth import auth_command, requires_proxy_auth_for_spec
 from runtime.serving.modal_setup import model_volume, model_mounts
 from runtime.serving.process_lifecycle import wait_for_health, stop_process
 from runtime.utils.files import read_json
@@ -114,26 +114,6 @@ class Model:
             key_file = getattr(self, "_api_key_file", None)
             if key_file is not None:
                 Path(key_file).unlink(missing_ok=True)
-
-
-def auth_command(argv, key, owner):
-    """Use native key file for Basalt, middleware for other LLM engines."""
-    argv = list(argv)
-    if Path(argv[0]).name == "basalt":
-        if "\n" in key or "\r" in key:
-            raise ValueError("Basalt API key must be a single line")
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", delete=False) as f:
-            owner._api_key_file = f.name
-            f.write(key + "\n")
-        argv.extend(["--api-key-file", owner._api_key_file, "--image-remote-only"])
-    else:
-        argv.extend(["--middleware", "runtime.serving.llm_auth.BearerAuth"])
-    return argv
-
-
-def requires_proxy_auth_for_spec(spec):
-    """Public Modal routing is permitted only when application auth is configured."""
-    return not spec.get("api_key_secret")
 
 
 def create_llm_app(config_path):
