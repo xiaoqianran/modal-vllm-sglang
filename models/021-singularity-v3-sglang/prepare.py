@@ -7,6 +7,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from benchmark import spec, require_region
+from prepare_impl import prepare_remote
 from runtime.config.storage import VOLUME_MOUNT
 from runtime.serving.modal_setup import model_mounts, model_volume
 import modal
@@ -24,14 +25,9 @@ image = (modal.Image.debian_slim(python_version="3.12")
          .add_local_file(str(Path(__file__).with_name("model.candidate.json")), "/opt/model.candidate.json", copy=False))
 
 
-@app.function(image=image, cpu=4, memory=8192, region=REGION, retries=0, timeout=1800,
-              max_containers=1, volumes=model_mounts(SPEC))
-def prepare():
-    from benchmark import spec
-    from prepare_impl import prepare_shared
-    from runtime.serving.modal_setup import model_volume
-    from pathlib import Path
-    return prepare_shared(spec(Path("/opt/model.candidate.json")), model_volume())
+prepare = app.function(image=image, cpu=4, memory=8192, region=REGION, retries=0,
+                       timeout=1800, max_containers=1, scaledown_window=2,
+                       volumes=model_mounts(SPEC), serialized=False)(prepare_remote)
 
 
 @app.local_entrypoint()

@@ -86,3 +86,9 @@ def prepare_shared(spec, volume, *, base=None):
     receipt = publish_cache(spec, models, base, cache_directory(spec), volume)
     return {**receipt, "seconds": time.perf_counter() - began,
             "models": models, "region": os.getenv("MODAL_REGION"), "cpu_only": True}
+
+
+def prepare_remote():
+    from benchmark import spec
+    from runtime.serving.modal_setup import model_volume
+    return prepare_shared(spec(Path("/opt/model.candidate.json")), model_volume())

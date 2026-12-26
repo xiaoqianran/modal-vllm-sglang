@@ -124,3 +124,35 @@ def run(config, paths, prompt, reference, output):
                 }}
     finally:
         stop_process(process)
+
+
+def render_remote(prompt: str, reference_png: bytes, run_id: str, region: str):
+    from pathlib import Path
+    from runtime.config.model_cache import verify_cache
+    from runtime.serving.modal_setup import model_volume
+    from runtime.utils.files import atomic_json
+    from runtime.utils.outputs import validate_path_component
+    import tempfile
+    import time
+    from runtime.telemetry.sampler import ResourceMonitor
+    validate_path_component(run_id)
+    started = time.perf_counter()
+    config = spec(Path("/opt/model.candidate.json"))
+    paths, fingerprint = verify_cache(config, phase="candidate_gpu_start")
+    destination = Path("/data/model-results/singularity-v3-sglang") / run_id
+    destination.mkdir(parents=True, exist_ok=False)
+    with tempfile.TemporaryDirectory() as directory:
+        source = Path(directory) / "reference.png"
+        source.write_bytes(reference_png)
+        monitor = ResourceMonitor(interval=2)
+        monitor.start()
+        try:
+            receipt = run(config, paths, prompt, source, destination / "video.mp4")
+            receipt["resources"] = monitor.snapshot()
+        finally:
+            monitor.stop()
+    receipt.update(cache_fingerprint=fingerprint, region_requested=region,
+                   region_reported=__import__("os").getenv("MODAL_REGION"), gpu_function_seconds=time.perf_counter()-started)
+    atomic_json(destination / "receipt.json", receipt)
+    model_volume().commit()
+    return receipt
