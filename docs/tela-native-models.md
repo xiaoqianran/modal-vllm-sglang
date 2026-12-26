@@ -26,7 +26,7 @@
 
 ## 010 的可选高级能力
 
-- `--operation`：续写 `extend`、配音 `dub`、故事板 `shots`、局部编辑 `inpaint`、人脸细化 `facefix`、无视频解码器的 `pi-h3`。
+- `--operation`：续写 `extend`、配音 `dub`、故事板 `shots`、局部编辑 `inpaint`、人脸细化 `facefix`、无视频解码器的 `pi-h3`、固定四步 Ref2VA 生视频实验 `anyflow2`（尚未进行 GPU 验收）。
 - `--plato 2b|4b|8b`：官方公开投影键配对应 Qwen3-VL Instruct donor。不同权重不能随意混用。
 - `--step-cache tea|liteca` 与 `--spectral on|speed` 保持独立，避免 Tela 自动关闭后误报优化有效。LiteCa 要求适用的多步 Euler 采样，非默认六步生图设置。
 - `--spark`、`--attention fp8|int8|fp4`、Blackwell `--dit nvfp4|nvfp4a8`、`--image-vae ostris` 均是显式试验选项。Attention precision 不是另一个独立 SageAttention 开关。

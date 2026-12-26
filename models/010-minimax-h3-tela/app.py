@@ -222,7 +222,11 @@ MAX_MEDIA_BYTES = 512 * 1024 * 1024
 RUN_ROOT = "inference/minimax-h3-tela-advanced"
 VIDEO_SUFFIXES = {".mp4", ".mov", ".webm", ".mkv"}
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
-OPERATIONS = {"generate", "extend", "dub", "shots", "inpaint", "facefix", "pi-h3"}
+ANYFLOW_REPO = "sfumato-ai/AnyFlow2-H3-safetensors"
+ANYFLOW_REV = "307aed09492004934638de633180ac1b718b82fb"
+ANYFLOW_SHA256 = "edd7064a18d9d491be483fae8474800cd3d9a60ef6295c9b2d46493448251262"
+ANYFLOW_ROOT = Path("/volume/inference/models/010-minimax-h3-tela/anyflow2") / ANYFLOW_REV
+OPERATIONS = {"generate", "extend", "dub", "shots", "inpaint", "facefix", "pi-h3", "anyflow2"}
 
 
 def read_shots(path):
@@ -274,7 +278,7 @@ def validate_advanced(spec):
     assets(kind)
     if operation not in OPERATIONS:
         raise ValueError(f"Unknown operation: {operation}")
-    if operation in {"extend", "dub", "shots", "pi-h3"} and kind != "video":
+    if operation in {"extend", "dub", "shots", "pi-h3", "anyflow2"} and kind != "video":
         raise ValueError(f"{operation} requires kind=video")
     if operation == "shots":
         validate_shots(spec["shots"])
@@ -286,7 +290,7 @@ def validate_advanced(spec):
             raise ValueError("size must be WxH in multiples of 32, up to 8192 per side, 17 MP still or 4.2 MP video")
         if operation == "dub":
             raise ValueError("Dub preserves source geometry; omit --size")
-    if kind == "video" and operation in {"generate", "extend", "pi-h3"}:
+    if kind == "video" and operation in {"generate", "extend", "pi-h3", "anyflow2"}:
         frames = spec["frames"]
         if type(frames) is not int or not 5 <= frames <= 362 or (frames - 5) % 17:
             raise ValueError("Video frames must be 5+17k, up to 362")
@@ -309,7 +313,7 @@ def validate_advanced(spec):
             raise ValueError("Spectral/step-cache are exposed only for plain generation; masks/continuation/DWD can disable them upstream")
         if spec["dit"] not in {"auto", "int8"}:
             raise ValueError("Advanced video tasks use the verified INT8 base and adapters")
-        if operation != "pi-h3" and spec["steps"]:
+        if operation not in {"pi-h3", "anyflow2"} and spec["steps"]:
             raise ValueError("This task uses its verified distilled schedule; don't override steps")
     if spec["step_cache"] != "off" and spec["spectral"] != "off":
         raise ValueError("Step cache and spectral tracing are mutually exclusive in Tela")
@@ -317,6 +321,8 @@ def validate_advanced(spec):
         raise ValueError("LiteCa requires at least 10 deterministic Euler steps")
     if operation == "pi-h3" and spec["steps"] not in {0, 2, 4}:
         raise ValueError("pi-H3 1.5 DWD supports verified 2/4-step adapters only")
+    if operation == "anyflow2" and (spec["steps"] not in {0, 4} or spec["plato"] != "off"):
+        raise ValueError("AnyFlow2 uses the 4-step Ref2VA adapter and original text encoder")
     if not 0 <= spec["denoise"] <= 1 or not 0 <= spec["feather"] <= 256:
         raise ValueError("denoise must be 0..1; feather 0..256 pixels")
     # The worker is exclusively RTX PRO 6000 Blackwell; no misleading FP4-on-Ada fallback.
@@ -329,7 +335,7 @@ def advanced_assets(spec):
     validate_advanced(spec)
     kind, op = spec["kind"], spec["operation"]
     only_still = kind == "image"
-    model = "image" if only_still else ("ref2va" if op in {"dub", "shots", "inpaint", "facefix"} else "fl2va")
+    model = "image" if only_still else ("ref2va" if op in {"dub", "shots", "inpaint", "facefix", "anyflow2"} else "fl2va")
     dit = spec["dit"]
     dit = ("int8" if only_still or op != "generate" else "bf16") if dit == "auto" else dit
     if dit in {"nvfp4", "nvfp4a8"}:
@@ -355,6 +361,9 @@ def advanced_assets(spec):
         files["lora"] = base("loras/minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors")
     elif not only_still and op in {"dub", "shots", "inpaint", "facefix"}:
         files["lora"] = base("loras/pika_h3_flex_ref2va_v1_bf16.safetensors")
+    elif op == "anyflow2":
+        files["lora"] = (ANYFLOW_REPO, ANYFLOW_REV,
+                         "anyflow2_h3_ref2va_33b_4step_bf16.safetensors", "", "model", ANYFLOW_SHA256)
     elif op == "pi-h3":
         steps = spec["steps"] or 4
         files["dwd"] = ("Lakonik/pi-H3", "dc5e89e06d898f014f705e6b1108fa5b25f3b396",
@@ -368,18 +377,19 @@ def advanced_assets(spec):
 
 def asset_path(item, *, download=False):
     repo, rev, name, prefix, repo_type, digest = item
-    path = MODELS / prefix / name
+    root = ANYFLOW_ROOT if repo == ANYFLOW_REPO else MODELS
+    path = root / prefix / name
     found = path if path.is_file() else cached(repo, str(Path(prefix) / name)) if not digest and not prefix else None
     if found is None:
         if not download:
             raise FileNotFoundError(f"Missing asset {repo}/{name}; run CPU preparation first")
         from huggingface_hub import hf_hub_download
-        found = Path(hf_hub_download(repo, filename=name, local_dir=str(MODELS / prefix),
+        found = Path(hf_hub_download(repo, filename=name, local_dir=str(root / prefix),
                                      revision=rev, repo_type=repo_type))
     if digest:
         with found.open("rb") as f:
             if hashlib.file_digest(f, "sha256").hexdigest() != digest:
-                raise ValueError(f"Plato Key SHA-256 mismatch: {found}")
+                raise ValueError(f"Asset SHA-256 mismatch: {found}")
     if found.stat().st_size <= 0:
         raise ValueError(f"Empty asset: {found}")
     return found
@@ -445,6 +455,8 @@ def advanced_command(spec, paths, output, prompt_file, source=None, mask=None, s
         cmd += ["--spectral", spec["spectral"]]
     if op == "pi-h3":
         cmd += ["--sampler", "piflow", "--steps", str(spec["steps"] or 4), "--shift", "12/3", "--cfg", "1.0"]
+    elif op == "anyflow2":
+        cmd += ["--sampler", "euler", "--steps", "4", "--shift", "12/3", "--cfg", "1.0"]
     elif op == "extend":
         cmd += ["--sampler", "euler", "--shift", "6/3", "--cfg", "1.0", "--knots", EXTEND_SPEC]
     elif "lora" in paths:
@@ -462,7 +474,7 @@ def advanced_command(spec, paths, output, prompt_file, source=None, mask=None, s
         cmd += ["--frames", str(spec["frames"]), "--audio", "generate"]
     if spec["size"]:
         cmd += ["--size", spec["size"]]
-    elif op in {"generate", "pi-h3", "shots"}:
+    elif op in {"generate", "pi-h3", "shots", "anyflow2"}:
         cmd += ["--size", "2048x1152" if image else "864x480"]
     if op == "shots":
         cmd += ["--shots", "@" + str(storyboard), "--frames", "124", "--audio", "generate"]

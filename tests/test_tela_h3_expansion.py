@@ -161,3 +161,44 @@ def test_volume_download_is_atomic_and_hash_checked(tmp_path):
     with pytest.raises(RuntimeError):
         mod.download_verified(Volume(), dict(receipt, sha256="0"*64), output, "video")
     assert output.read_bytes() == data and list(tmp_path.iterdir()) == [output]
+
+
+@pytest.mark.parametrize("steps", [0, 4])
+def test_anyflow2_uses_pinned_ref2va_schedule(steps):
+    options = opts(operation="anyflow2", steps=steps)
+    dit, files = mod.advanced_assets(options)
+    assert dit == "int8"
+    assert "ref2va_pruned_int8" in files["checkpoint"][2]
+    assert files["lora"] == ("sfumato-ai/AnyFlow2-H3-safetensors",
+                             "307aed09492004934638de633180ac1b718b82fb",
+                             "anyflow2_h3_ref2va_33b_4step_bf16.safetensors", "", "model",
+                             "edd7064a18d9d491be483fae8474800cd3d9a60ef6295c9b2d46493448251262")
+    command = cmd(options)
+    assert value(command, "--sampler") == "euler"
+    assert value(command, "--steps") == "4"
+    assert value(command, "--shift") == "12/3"
+    assert value(command, "--cfg") == "1.0"
+    assert value(command, "--size") == "864x480"
+    assert value(command, "--audio") == "generate"
+    assert "--knots" not in command
+    assert any("anyflow2_h3_ref2va" in x and x.endswith(":1.0:fold") for x in command)
+
+
+@pytest.mark.parametrize("override", [
+    {"kind": "image"}, {"steps": 2}, {"frames": 125}, {"plato": "2b"},
+    {"dit": "bf16"}, {"step_cache": "tea"},
+])
+def test_anyflow2_rejects_unsupported_settings(override):
+    with pytest.raises(ValueError):
+        mod.validate_advanced(opts(operation="anyflow2", **override))
+
+
+def test_anyflow2_uses_revision_scoped_cache_and_verifies_hash(tmp_path, monkeypatch):
+    monkeypatch.setattr(mod, "ANYFLOW_ROOT", tmp_path)
+    _, files = mod.advanced_assets(opts(operation="anyflow2"))
+    path = tmp_path / files["lora"][2]
+    path.write_bytes(b"invalid")
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        mod.asset_path(files["lora"])
+    with pytest.raises(ValueError):
+        mod.validate_media(opts(operation="anyflow2"), {"unexpected": True}, {})
