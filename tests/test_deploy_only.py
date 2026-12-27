@@ -33,7 +33,11 @@ class DeployOnlyTests(unittest.TestCase):
         self.assertTrue({"start", "stop", "generate_one", "deployment_info"} <= methods)
         # Named variants share one GPU lifecycle rather than duplicate it.
         for variant in classes:
-            if variant.name not in {"ModelRuntime", "WebModelRuntime", "SnapshotRuntime", "SnapshotModelRuntime"}:
+            if variant.name == "BenchModel":
+                self.assertEqual([ast.unparse(base) for base in variant.bases], ["ModelRuntime"])
+                self.assertEqual([n.name for n in variant.body if isinstance(n, ast.FunctionDef)],
+                                 ["commit_compiler_cache"])
+            elif variant.name not in {"ModelRuntime", "WebModelRuntime", "SnapshotRuntime", "SnapshotModelRuntime"}:
                 self.assertTrue(all(isinstance(n, ast.Pass) for n in variant.body))
         self.assertTrue(any(isinstance(n, ast.Assign) and
                             any(isinstance(t, ast.Name) and t.id == "serve" for t in n.targets)
