@@ -1,0 +1,75 @@
+{
+  "service": "vidu-s3",
+  "service_directory": "028-vidu-s3",
+  "app_name": "028-vidu-s3",
+  "model": "GensPI/Vidu-S3",
+  "revision": "fd025a9e40248dda5895e269b1ae20167b8a5887",
+  "model_storage": "shared",
+  "volume_name": "model-store",
+  "cache_directory": "/data/models/028-vidu-s3-editing-pro",
+  "hf_secret_name": "huggingface-secret",
+  "gpu": "B200",
+  "cpu": 8,
+  "memory": 131072,
+  "timeout": 1800,
+  "startup_timeout": 1200,
+  "scaledown_window": 10,
+  "max_containers": 1,
+  "memory_snapshot": "off",
+  "kind": "video",
+  "operation": "editing-pro",
+  "operations": {
+    "editing-pro": {}
+  },
+  "modal_class": "ViduS3",
+  "command": [
+    "sglang",
+    "generate"
+  ],
+  "defaults": {},
+  "options": {},
+  "image": "lmsysorg/sglang@sha256:23692ebf12789ecc8e6378349fae61e87dbf23478900699e74b899ec4eb113cc",
+  "cache": {
+    "mode": "hf",
+    "allow_patterns": [
+      "model_index.json",
+      "LICENSE",
+      "editing-pro/backbone/quantized/*",
+      "refiner/editing/quantized/*",
+      "lightvae/*"
+    ],
+    "required_files": [
+      "model_index.json",
+      "lightvae/decoder.safetensors",
+      "editing-pro/backbone/quantized/config.json",
+      "editing-pro/backbone/quantized/*.safetensors",
+      "refiner/editing/quantized/config.json",
+      "refiner/editing/quantized/*.safetensors"
+    ]
+  },
+  "components": {
+    "text_encoder": {
+      "model": "google/t5gemma-9b-9b-prefixlm-it",
+      "revision": "b72b180286acafe42287e8287684dd49e0a7b846",
+      "allow_patterns": [
+        "*.json",
+        "*.safetensors",
+        "*.model"
+      ],
+      "required_files": [
+        "config.json",
+        "*.safetensors"
+      ]
+    },
+    "video_vae": {
+      "model": "Wan-AI/Wan2.2-TI2V-5B",
+      "revision": "921dbaf3f1674a56f47e83fb80a34bac8a8f203e",
+      "allow_patterns": [
+        "Wan2.2_VAE.pth"
+      ],
+      "required_files": [
+        "Wan2.2_VAE.pth"
+      ]
+    }
+  }
+}
