@@ -127,3 +127,20 @@ uv run python scripts/benchmark_ace_backends.py --backend vllm
 
 These commands only print JSON plans. Full evaluation requires separate, explicit deployment and bounded GPU authorization; no GPU generation is performed by this script.
 The historical raw outputs are local ignored artifacts and are not included in this repository.
+
+## Open Grand 钢琴作品
+
+在仓库根目录使用已配置 Modal 的虚拟环境运行。每次指定新标题，单卡 L40S 生成一次。省略 --grand 可只保存到本地输出目录。
+
+~~~powershell
+$env:PYTHONPATH = $PWD.Path
+.venv\Scripts\python -m modal run models/009-ace-music-v1-flash/piano.py --title QuietOrbit --grand "D:\a_programming_list\A-Python-Project\wk08\AgentScape"
+~~~
+
+outputs/ace-piano/标题/ 包含 FLAC、模型原始 ABC、MIDI、MusicXML 和 session.json。普通音频任务维持单文件返回。钢琴入口从同一会话的分页事件提取乐谱，音频合成的细节可能与谱面不同。--grand 仅将最新版 MIDI 和曲名写入指定站点的 public/ace-piano/latest.json，访问该站点的用户可以读取。进入音乐厅，启用声音，载入 009 最新作品，播放。
+
+若本地转换中断，可复用已有会话，无需再次申请 GPU。
+
+~~~powershell
+uv run --script models/009-ace-music-v1-flash/export_score.py outputs/ace-piano/QuietOrbit --grand "D:\a_programming_list\A-Python-Project\wk08\AgentScape"
+~~~
