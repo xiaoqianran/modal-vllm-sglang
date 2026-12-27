@@ -73,4 +73,9 @@ def audit_command(recipe):
     source = inspect.getsource(audit) + "\naudit(" + repr(recipe["audit"]) + ")"
     # Dockerfile RUN instructions must be a single physical line even when
     # the shell command is quoted. Escape Python source newlines explicitly.
-    return "python -c " + shlex.quote("exec(" + repr(source) + ")")
+    # Imported CUDA images may expose only python3 or a Conda/venv binary.
+    # Prefer the explicitly installed engine interpreter over system Python.
+    return ('if [ -x /opt/conda/bin/python ]; then py=/opt/conda/bin/python; '
+            'elif [ -x /opt/venv/bin/python ]; then py=/opt/venv/bin/python; '
+            'else py="$(command -v python || command -v python3)"; fi; '
+            'test -n "$py" && "$py" -c ' + shlex.quote("exec(" + repr(source) + ")"))
