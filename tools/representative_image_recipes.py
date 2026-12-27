@@ -71,4 +71,6 @@ def audit(expected):
 
 def audit_command(recipe):
     source = inspect.getsource(audit) + "\naudit(" + repr(recipe["audit"]) + ")"
-    return "python -c " + shlex.quote(source)
+    # Dockerfile RUN instructions must be a single physical line even when
+    # the shell command is quoted. Escape Python source newlines explicitly.
+    return "python -c " + shlex.quote("exec(" + repr(source) + ")")

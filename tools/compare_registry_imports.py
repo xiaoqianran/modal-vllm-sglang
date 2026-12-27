@@ -62,8 +62,39 @@ def configure_console():
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
 
 
+async def run_package_audit(modal, app, recipe, receipt, save):
+    command = audit_command(recipe)
+    receipt["package_audit_command_sha256"] = hashlib.sha256(command.encode()).hexdigest()
+    save()
+    start = perf_counter()
+    audited = await modal.Image.from_id(receipt["image_id"]).run_commands(command).build.aio(app)
+    receipt.update(package_audit_build_s=perf_counter() - start,
+                   package_audit_image_id=audited.object_id,
+                   package_audit_status="completed_or_cached")
+    save()
+
+
 async def run(args, modal, receipt, save):
     async with asyncio.timeout(args.timeout):
+        audit_existing_id = getattr(args, "audit_existing_id", None)
+        if audit_existing_id:
+            receipt["build_app_name"] = "oci-audit-" + uuid4().hex[:10]
+            save()
+            app = modal.App(receipt["build_app_name"])
+            async with app.run.aio(environment_name=args.environment):
+                receipt["build_app_id"] = app.app_id
+                save()
+                start = perf_counter()
+                existing = await modal.Image.from_id(audit_existing_id).build.aio(app)
+                receipt["existing_id_lookup_s"] = perf_counter() - start
+                if existing.object_id != audit_existing_id:
+                    raise RuntimeError("Audit must use the exact existing built image ID")
+                receipt["image_id"] = existing.object_id
+                save()
+                await run_package_audit(modal, app, args.recipe, receipt, save)
+            receipt["build_context_closed"] = True
+            save()
+            return
         if args.existing_id:
             receipt["resolve_app_name"] = "oci-resolve-" + uuid4().hex[:10]
             save()
@@ -120,15 +151,7 @@ async def run(args, modal, receipt, save):
                         raise RuntimeError("Immutable image ID lookup returned a different image")
                     save()
                 if recipe:
-                    command = audit_command(recipe)
-                    receipt["package_audit_command_sha256"] = hashlib.sha256(command.encode()).hexdigest()
-                    save()
-                    start = perf_counter()
-                    audited = await modal.Image.from_id(receipt["image_id"]).run_commands(command).build.aio(app)
-                    receipt.update(package_audit_build_s=perf_counter() - start,
-                                   package_audit_image_id=audited.object_id,
-                                   package_audit_status="completed_or_cached")
-                    save()
+                    await run_package_audit(modal, app, recipe, receipt, save)
             receipt["build_context_closed"] = True
             save()
 
@@ -169,6 +192,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", default=SOURCE, help="Digest-pinned OCI image (Omni 0.34 for smoke mode)")
     parser.add_argument("--build-recipe", help="Tracked representative CPU build recipe; requires --import-only")
+    parser.add_argument("--audit-existing-id", help="Audit a previously built exact image ID without recreating its base")
     parser.add_argument("--import-only", action="store_true", help="Measure only image import/resolution; no CPU function or model")
     parser.add_argument("--check-id-reuse", action="store_true", help="Also resolve the just-imported immutable ID; use with --import-only")
     parser.add_argument("--existing-id", help="Existing immutable Modal image ID; requires --named")
@@ -198,6 +222,8 @@ def main(argv=None):
             or (args.named and not re.fullmatch(r"[a-z][a-z0-9_-]*:[a-zA-Z0-9_.-]+", args.named))
             or (args.named and args.registry_secret)):
         parser.error("Reuse requires an immutable --existing-id and explicit --named name:tag, not a registry secret")
+    if args.audit_existing_id and (not args.recipe or args.check_id_reuse or not re.fullmatch(r"im-[A-Za-z0-9]+", args.audit_existing_id)):
+        parser.error("--audit-existing-id requires a tracked --build-recipe and an immutable ID, without --check-id-reuse")
     if args.check_id_reuse and (not args.import_only or args.existing_id):
         parser.error("--check-id-reuse requires a new OCI --import-only run")
     if not 30 <= args.timeout <= 1200:
@@ -211,13 +237,14 @@ def main(argv=None):
     receipt = {"image": args.recipe["image"] if args.recipe else None if args.existing_id else args.image,
                "platform": "linux/amd64", "status": "plan",
                "build_recipe": args.build_recipe, "recipe": args.recipe,
+               "audit_existing_id": args.audit_existing_id,
                "existing_id": args.existing_id, "named": args.named,
                "import_only": args.import_only, "check_id_reuse": args.check_id_reuse,
                "existing_id_lookup_s": None, "named_lookup_s": None,
                "first_observed_import_s": None, "repeat_import_s": None, "cpu_ready_rpc_s": None,
                "first_observed_build_s": None, "repeat_build_s": None,
                "package_audit_build_s": None, "package_audit_status": None,
-               "first_cache_state": "not_applicable" if args.existing_id else "unknown", "estargz_import_observed": None, "gpu_containers": 0,
+               "first_cache_state": "not_applicable" if args.existing_id or args.audit_existing_id else "unknown", "estargz_import_observed": None, "gpu_containers": 0,
                "timeouts": {"total_s": args.timeout, "cpu_function_s": None if args.import_only else 90},
                "notes": "Existing ID/named lookup is not a cold registry import. First observed import may use cached layers. No force build, model downloads, registry writes, or GPU. "
                         "Capture importer logs separately and inspect them offline. CPU smoke may add lightweight entrypoint/env layers; not pure registry import. "

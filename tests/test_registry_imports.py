@@ -173,7 +173,40 @@ class RegistryImportTests(unittest.TestCase):
         self.assertIn("first_observed_build_s", receipt)
         self.assertIn("repeat_build_s", receipt)
         self.assertNotIn("first_observed_import_s", receipt)
-        base.run_commands.assert_called_once_with(audit_command(recipe))
+        command = audit_command(recipe)
+        self.assertNotIn("\n", command)
+        self.assertNotIn("\r", command)
+        base.run_commands.assert_called_once_with(command)
+
+    def test_corrective_existing_audit_never_reimports_base(self):
+        @asynccontextmanager
+        async def running(**kwargs):
+            yield
+
+        app = SimpleNamespace(app_id="ap-audit", run=SimpleNamespace(aio=running))
+        audit_image = SimpleNamespace(object_id="im-audited")
+        audit_image.build = SimpleNamespace(aio=AsyncMock(return_value=audit_image))
+        existing = SimpleNamespace(object_id="im-base", run_commands=Mock(return_value=audit_image))
+        existing.build = SimpleNamespace(aio=AsyncMock(return_value=existing))
+        factory = Mock(return_value=existing)
+        registry = Mock(side_effect=AssertionError("no registry import"))
+        fake = SimpleNamespace(App=Mock(return_value=app),
+                               Image=SimpleNamespace(from_id=factory, from_registry=registry))
+        args = SimpleNamespace(timeout=120, environment="main", audit_existing_id="im-base",
+                               recipe=load_recipe("torch271-wheel"))
+        receipt = {}
+        asyncio.run(run(args, fake, receipt, lambda: None))
+        registry.assert_not_called()
+        self.assertEqual(factory.call_count, 2)
+        self.assertEqual(fake.App.call_count, 1)
+        self.assertEqual(receipt["image_id"], "im-base")
+        self.assertEqual(receipt["package_audit_image_id"], "im-audited")
+        self.assertNotIn("first_observed_build_s", receipt)
+        self.assertTrue(receipt["build_context_closed"])
+        output = io.StringIO()
+        with redirect_stdout(output):
+            main(["--build-recipe", "torch271-wheel", "--audit-existing-id", "im-base", "--import-only"])
+        self.assertEqual(json.loads(output.getvalue())["first_cache_state"], "not_applicable")
 
     def test_package_audit_marker_report_deduplicates(self):
         with TemporaryDirectory() as tmp:
