@@ -53,6 +53,12 @@ replacement for preferred self-configured precompiled wheels.
   reproduced namespace TypeError and verified both overrides, app
   `ap-g7XkhXifKxtol3SejLsvaO`, call `fc-01MAW2Q21EHBYDGP0HM7AXDT20`.
   Post-fix GPU E2E is not verified; no automatic GPU retry.
+* Observed GPU container-start to app-stop interval: 229s (23:37:56 to
+  23:41:45 UTC+8), not provider-billed GPU time. At official
+  [Modal Functions rates](https://modal.com/pricing), assuming that whole
+  interval billed at B200 rate, GPU-only estimate $0.477; 8 requested CPU
+  cores and 128GiB RAM estimate $0.024 + $0.065, combined $0.566. CPU
+  preparation/build/storage costs separate, actual invoice unknown.
 * Future failed CLI runs preserve failed receipt, available telemetry,
   partial artifact digest, and propagate failure. All owned apps stopped.
   Existing deployments unchanged.
