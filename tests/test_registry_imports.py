@@ -1,0 +1,92 @@
+import asyncio
+import io
+import json
+from contextlib import asynccontextmanager, redirect_stdout
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from tools.compare_registry_imports import SOURCE, inspect_log, main, repack_command, run
+
+
+class RegistryImportTests(unittest.TestCase):
+    def test_cpu_plan_no_cloud(self):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            main([])
+        row = json.loads(output.getvalue())
+        self.assertEqual(row["status"], "plan")
+        self.assertEqual(row["gpu_containers"], 0)
+        self.assertEqual(row["first_cache_state"], "unknown")
+        self.assertIsNone(row["estargz_import_observed"])
+        self.assertIsNone(row["first_observed_import_s"])
+
+    def test_simulated_run_has_two_builds_separate_cpu_smoke_and_no_gpu(self):
+        handle = lambda target: SimpleNamespace(aio=target)
+
+        class App:
+            def __init__(self, name):
+                self.app_id = name
+
+            @asynccontextmanager
+            async def running(self, **kwargs):
+                yield self
+
+            @property
+            def run(self):
+                return handle(self.running)
+
+            def function(self, **kwargs):
+                seen.append(kwargs)
+                result = {"packages": {"vllm": "0.34.0", "vllm-omni": "0.34.0"}}
+                call = SimpleNamespace(object_id="fake-call", get=handle(AsyncMock(return_value=result)))
+                check = SimpleNamespace(spawn=handle(AsyncMock(return_value=call)))
+                return lambda fn: check
+
+        def new_image(*args, **kwargs):
+            item = SimpleNamespace(object_id="im-fake")
+            item.build = handle(AsyncMock(return_value=item))
+            item.entrypoint = Mock(return_value=item)
+            item.env = Mock(return_value=item)
+            return item
+
+        seen = []
+        images = Mock(side_effect=new_image)
+        fake = SimpleNamespace(App=App, Image=SimpleNamespace(from_registry=images, from_id=new_image))
+        receipt = {}
+        args = SimpleNamespace(timeout=60, environment="main", image=SOURCE, registry_secret=None)
+        asyncio.run(run(args, fake, receipt, lambda: None))
+        self.assertEqual(images.call_count, 2)
+        self.assertEqual(receipt["image_id"], "im-fake")
+        self.assertTrue(receipt["build_context_closed"])
+        self.assertTrue(receipt["smoke_context_closed"])
+        self.assertNotEqual(receipt["build_app_id"], receipt["smoke_app_id"])
+        self.assertEqual(len(seen), 1)
+        self.assertIsNone(seen[0]["gpu"])
+        self.assertEqual(seen[0]["max_containers"], 1)
+        self.assertTrue(seen[0]["block_network"])
+
+    def test_repack_direct_push_plan_preserves_digest(self):
+        row = repack_command("docker.io/test/omni:esgz-v1")
+        self.assertEqual(row["dockerfile"], f"FROM {SOURCE}\n")
+        self.assertIn("type=registry,compression=estargz,force-compression=true,oci-mediatypes=true", row["argv"])
+        for target in ("ghcr.io/test/omni:esgz", "test/omni:tag", "docker.io/test/omni", "docker.io/test/omni:bad;cmd"):
+            with self.subTest(target=target), self.assertRaises(ValueError):
+                repack_command(target)
+
+    def test_log_absence_is_unknown_not_false(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "import.log"
+            path.write_text("cached image reused", encoding="utf8")
+            self.assertIsNone(inspect_log(path)["estargz_import_observed"])
+            path.write_text("Using estargz to speed up image pull (index loaded in 1.86s)...", encoding="utf8")
+            self.assertTrue(inspect_log(path)["estargz_import_observed"])
+
+    def test_reject_unpinned_or_unapproved_execute_options(self):
+        for argv in (["--image", "vllm/vllm-omni:latest"], ["--execute"],
+                     ["--execute", "--repack-target", "docker.io/test/omni:test"],
+                     ["--timeout", "1201"]):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit):
+                main(argv)
