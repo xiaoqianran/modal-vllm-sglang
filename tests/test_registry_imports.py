@@ -57,7 +57,8 @@ class RegistryImportTests(unittest.TestCase):
         images = Mock(side_effect=new_image)
         fake = SimpleNamespace(App=App, Image=SimpleNamespace(from_registry=images, from_id=new_image))
         receipt = {}
-        args = SimpleNamespace(timeout=60, environment="main", image=SOURCE, registry_secret=None, existing_id=None, named=None)
+        args = SimpleNamespace(timeout=60, environment="main", image=SOURCE, registry_secret=None,
+                               existing_id=None, named=None, import_only=False, check_id_reuse=False)
         asyncio.run(run(args, fake, receipt, lambda: None))
         self.assertEqual(images.call_count, 2)
         self.assertEqual(receipt["image_id"], "im-fake")
@@ -70,6 +71,53 @@ class RegistryImportTests(unittest.TestCase):
         self.assertTrue(seen[0]["block_network"])
         self.assertFalse(seen[0]["serialized"])
         seen[0]["image"].add_local_python_source.assert_called_once_with("tools.registry_import_smoke", copy=False)
+
+    def test_general_image_import_only_never_runs_function(self):
+        @asynccontextmanager
+        async def running(**kwargs):
+            yield
+
+        def existing(*args, **kwargs):
+            obj = SimpleNamespace(object_id="im-imported")
+            obj.build = SimpleNamespace(aio=AsyncMock(return_value=obj))
+            return obj
+
+        app = SimpleNamespace(app_id="ap-import", run=SimpleNamespace(aio=running),
+                              function=Mock(side_effect=AssertionError("must not run function")))
+        apps = Mock(return_value=app)
+        registry = Mock(side_effect=existing)
+        direct = Mock(side_effect=existing)
+        fake = SimpleNamespace(App=apps, Image=SimpleNamespace(from_registry=registry, from_id=direct))
+        image = "docker.io/trusted/example@sha256:" + "a" * 64
+        args = SimpleNamespace(timeout=60, environment="main", image=image, registry_secret=None,
+                               existing_id=None, named=None, import_only=True, check_id_reuse=True)
+        receipt = {}
+        snapshots = []
+        asyncio.run(run(args, fake, receipt, lambda: snapshots.append(dict(receipt))))
+        self.assertEqual(apps.call_count, 1)
+        self.assertEqual(registry.call_count, 2)
+        direct.assert_called_once_with("im-imported")
+        self.assertNotIn("build_app_id", snapshots[0])
+        self.assertIn("build_app_name", snapshots[0])
+        app.function.assert_not_called()
+        self.assertTrue(receipt["build_context_closed"])
+        self.assertEqual(receipt["image_id"], "im-imported")
+        self.assertIn("existing_id_lookup_s", receipt)
+        self.assertNotIn("smoke_call_id", receipt)
+
+    def test_general_import_plan(self):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            main(["--image", "docker.io/trusted/example@sha256:" + "a" * 64,
+                  "--import-only", "--check-id-reuse"])
+        row = json.loads(output.getvalue())
+        self.assertTrue(row["import_only"])
+        self.assertTrue(row["check_id_reuse"])
+        self.assertIsNone(row["timeouts"]["cpu_function_s"])
+        self.assertIsNone(row["cpu_ready_rpc_s"])
+        self.assertEqual(row["gpu_containers"], 0)
+        with self.assertRaises(SystemExit):
+            main(["--check-id-reuse"])
 
     def test_named_resolution_never_imports_registry_and_refuses_different_id(self):
         @asynccontextmanager

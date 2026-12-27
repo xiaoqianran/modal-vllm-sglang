@@ -53,7 +53,9 @@ def configure_console():
 async def run(args, modal, receipt, save):
     async with asyncio.timeout(args.timeout):
         if args.existing_id:
-            app = modal.App("oci-resolve-" + uuid4().hex[:10])
+            receipt["resolve_app_name"] = "oci-resolve-" + uuid4().hex[:10]
+            save()
+            app = modal.App(receipt["resolve_app_name"])
             async with app.run.aio(environment_name=args.environment):
                 receipt["resolve_app_id"] = app.app_id
                 save()
@@ -76,7 +78,9 @@ async def run(args, modal, receipt, save):
             receipt["resolve_context_closed"] = True
             save()
         else:
-            app = modal.App("oci-import-" + uuid4().hex[:10])
+            receipt["build_app_name"] = "oci-import-" + uuid4().hex[:10]
+            save()
+            app = modal.App(receipt["build_app_name"])
             async with app.run.aio(environment_name=args.environment):
                 receipt["build_app_id"] = app.app_id
                 save()
@@ -92,11 +96,23 @@ async def run(args, modal, receipt, save):
                         raise RuntimeError("Repeat import returned a different Modal image")
                     receipt["image_id"] = built.object_id
                     save()
+                if args.check_id_reuse:
+                    start = perf_counter()
+                    existing = await modal.Image.from_id(receipt["image_id"]).build.aio(app)
+                    receipt["existing_id_lookup_s"] = perf_counter() - start
+                    if existing.object_id != receipt["image_id"]:
+                        raise RuntimeError("Immutable image ID lookup returned a different image")
+                    save()
             receipt["build_context_closed"] = True
             save()
 
+        if args.import_only:
+            return  # No CPU function or engine-specific imports for arbitrary trusted images.
+
         # A separate CPU app makes the import/readiness smoke distinct from image building.
-        app = modal.App("oci-smoke-" + uuid4().hex[:10])
+        receipt["smoke_app_name"] = "oci-smoke-" + uuid4().hex[:10]
+        save()
+        app = modal.App(receipt["smoke_app_name"])
         image = modal.Image.from_id(receipt["image_id"]).entrypoint([]).env(
             {"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}).add_local_python_source(
                 smoke.__module__, copy=False)
@@ -125,7 +141,9 @@ async def run(args, modal, receipt, save):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--image", default=SOURCE, help="Digest-pinned original or repacked Omni image")
+    parser.add_argument("--image", default=SOURCE, help="Digest-pinned OCI image (Omni 0.34 for smoke mode)")
+    parser.add_argument("--import-only", action="store_true", help="Measure only image import/resolution; no CPU function or model")
+    parser.add_argument("--check-id-reuse", action="store_true", help="Also resolve the just-imported immutable ID; use with --import-only")
     parser.add_argument("--existing-id", help="Existing immutable Modal image ID; requires --named")
     parser.add_argument("--named", help="Existing explicit name:tag; must resolve to --existing-id")
     parser.add_argument("--repack-target", help="Generate conversion command only (never pushes)")
@@ -145,22 +163,26 @@ def main(argv=None):
             or (args.named and not re.fullmatch(r"[a-z][a-z0-9_-]*:[a-zA-Z0-9_.-]+", args.named))
             or (args.named and args.registry_secret)):
         parser.error("Reuse requires an immutable --existing-id and explicit --named name:tag, not a registry secret")
+    if args.check_id_reuse and (not args.import_only or args.existing_id):
+        parser.error("--check-id-reuse requires a new OCI --import-only run")
     if not 30 <= args.timeout <= 1200:
         parser.error("Timeout must be 30..1200 seconds")
     if args.inspect_log or args.repack_target:
-        if args.execute or (args.inspect_log and args.repack_target):
+        if args.execute or args.import_only or args.check_id_reuse or (args.inspect_log and args.repack_target):
             parser.error("Log inspection and repack planning are separate offline operations")
         result = inspect_log(args.inspect_log) if args.inspect_log else repack_command(args.repack_target)
         print(json.dumps(result, indent=2))
         return
     receipt = {"image": None if args.existing_id else args.image, "platform": "linux/amd64", "status": "plan",
                "existing_id": args.existing_id, "named": args.named,
+               "import_only": args.import_only, "check_id_reuse": args.check_id_reuse,
                "existing_id_lookup_s": None, "named_lookup_s": None,
                "first_observed_import_s": None, "repeat_import_s": None, "cpu_ready_rpc_s": None,
                "first_cache_state": "not_applicable" if args.existing_id else "unknown", "estargz_import_observed": None, "gpu_containers": 0,
-               "timeouts": {"total_s": args.timeout, "cpu_function_s": 90},
+               "timeouts": {"total_s": args.timeout, "cpu_function_s": None if args.import_only else 90},
                "notes": "Existing ID/named lookup is not a cold registry import. First observed import may use cached layers. No force build, model downloads, registry writes, or GPU. "
-                        "Capture importer logs separately and inspect them offline. CPU smoke may add lightweight entrypoint/env layers; not pure registry import. Context close is not proof of resource stop."}
+                        "Capture importer logs separately and inspect them offline. CPU smoke may add lightweight entrypoint/env layers; not pure registry import. "
+                        "Import-only performs no CPU function or engine validation. Context close is not proof of resource stop."}
     if not args.execute:
         print(json.dumps(receipt, indent=2))
         return
