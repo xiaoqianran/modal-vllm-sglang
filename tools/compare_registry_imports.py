@@ -2,14 +2,15 @@
 import argparse
 import asyncio
 import hashlib
-import importlib
-import importlib.metadata
 import json
 import os
 from pathlib import Path
 import re
+import sys
 from time import perf_counter
 from uuid import uuid4
+
+from tools.registry_import_smoke import smoke
 
 SOURCE = ("docker.io/vllm/vllm-omni@sha256:"
           "29d77930a3664fd626c3def37ed2f296be71a1d2b8676ac5421e2f78a3f4805a")
@@ -42,14 +43,11 @@ def inspect_log(path):
             "scope": "marker observed in supplied log only; image identity or speedup not authenticated"}
 
 
-def smoke():
-    start = perf_counter()
-    versions = {}
-    for module, dist in (("torch", "torch"), ("vllm", "vllm"), ("vllm_omni", "vllm-omni")):
-        importlib.import_module(module)
-        versions[dist] = importlib.metadata.version(dist)
-    return {"packages": versions, "python_import_seconds": perf_counter() - start,
-            "gpu_used": False, "model_loaded": False}
+def configure_console():
+    """Modal/Rich prints Unicode progress symbols even on Windows GBK terminals."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
 
 
 async def run(args, modal, receipt, save):
@@ -60,7 +58,7 @@ async def run(args, modal, receipt, save):
                 receipt["resolve_app_id"] = app.app_id
                 save()
                 start = perf_counter()
-                direct = await modal.Image.from_id.aio(args.existing_id)
+                direct = modal.Image.from_id(args.existing_id)
                 direct = await direct.build.aio(app)
                 receipt["existing_id_lookup_s"] = perf_counter() - start
                 if direct.object_id != args.existing_id:
@@ -100,10 +98,11 @@ async def run(args, modal, receipt, save):
         # A separate CPU app makes the import/readiness smoke distinct from image building.
         app = modal.App("oci-smoke-" + uuid4().hex[:10])
         image = modal.Image.from_id(receipt["image_id"]).entrypoint([]).env(
-            {"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"})
+            {"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}).add_local_python_source(
+                smoke.__module__, copy=False)
         check = app.function(image=image, gpu=None, cpu=1, memory=4096, timeout=90, retries=0,
                              min_containers=0, max_containers=1, scaledown_window=2,
-                             block_network=True, serialized=True)(smoke)
+                             block_network=True, serialized=False)(smoke)
         async with app.run.aio(environment_name=args.environment):
             receipt["smoke_app_id"] = app.app_id
             save()
@@ -170,6 +169,7 @@ def main(argv=None):
     if any(os.getenv(k) for k in ("MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET", "MODAL_SERVER_URL")):
         parser.error("Remove ambient token/server overrides before selecting an explicit profile")
     os.environ.update(MODAL_PROFILE=args.profile, MODAL_ENVIRONMENT=args.environment)
+    configure_console()
     import modal
     from modal.config import config
     if config.get("force_build") or config.get("ignore_cache"):

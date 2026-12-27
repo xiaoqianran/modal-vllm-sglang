@@ -3,12 +3,12 @@ import io
 import json
 from contextlib import asynccontextmanager, redirect_stdout
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from tools.compare_registry_imports import SOURCE, inspect_log, main, repack_command, run
+from tools.compare_registry_imports import SOURCE, configure_console, inspect_log, main, repack_command, run
 
 
 class RegistryImportTests(unittest.TestCase):
@@ -50,6 +50,7 @@ class RegistryImportTests(unittest.TestCase):
             item.build = handle(AsyncMock(return_value=item))
             item.entrypoint = Mock(return_value=item)
             item.env = Mock(return_value=item)
+            item.add_local_python_source = Mock(return_value=item)
             return item
 
         seen = []
@@ -67,6 +68,8 @@ class RegistryImportTests(unittest.TestCase):
         self.assertIsNone(seen[0]["gpu"])
         self.assertEqual(seen[0]["max_containers"], 1)
         self.assertTrue(seen[0]["block_network"])
+        self.assertFalse(seen[0]["serialized"])
+        seen[0]["image"].add_local_python_source.assert_called_once_with("tools.registry_import_smoke", copy=False)
 
     def test_named_resolution_never_imports_registry_and_refuses_different_id(self):
         @asynccontextmanager
@@ -83,7 +86,7 @@ class RegistryImportTests(unittest.TestCase):
         registry = Mock(side_effect=AssertionError("must not call registry"))
         fake = SimpleNamespace(App=lambda *a: app,
                                Image=SimpleNamespace(from_registry=registry,
-                                    from_id=SimpleNamespace(aio=AsyncMock(return_value=direct)),
+                                    from_id=Mock(return_value=direct),
                                     from_name=Mock(return_value=wrong)))
         args = SimpleNamespace(timeout=60, environment="main", existing_id="im-expected", named="existing:v1")
         with self.assertRaisesRegex(RuntimeError, "expected immutable ID"):
@@ -91,6 +94,15 @@ class RegistryImportTests(unittest.TestCase):
         registry.assert_not_called()
         direct.build.aio.assert_awaited_once_with(app)
         wrong.build.aio.assert_awaited_once_with(app)
+
+    def test_console_accepts_unicode_modal_progress(self):
+        data = io.BytesIO()
+        stream = io.TextIOWrapper(data, encoding="gbk", newline="\n")
+        with patch("sys.stdout", stream), patch("sys.stderr", stream):
+            configure_console()
+            print("\u2713")
+            stream.flush()
+        self.assertEqual(data.getvalue(), "\u2713\n".encode("utf-8"))
 
     def test_repack_direct_push_plan_preserves_digest(self):
         row = repack_command("docker.io/test/omni:esgz-v1")
