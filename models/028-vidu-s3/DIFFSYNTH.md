@@ -2,9 +2,9 @@
 
 Native [Vidu-S3 docs](https://diffsynth-studio-doc.readthedocs.io/en/latest/Model_Details/Vidu-S3.html)
 and [official W4A8 Avatar example](https://github.com/modelscope/DiffSynth-Studio/blob/main/examples/vidu_s3/model_inference/Vidu-S3-Pro-W4A8-Avatar.py).
-No production deployment or default change. **Experimental candidate: GPU
-acceptance failed before generation; the scoped text-encoder fix is CPU
-validated, not yet GPU-validated. No comparison video exists.**
+No production deployment or default change. **Experimental candidate: single-B200 end-to-end retest passed after
+the text-encoder fix, but late severe visual artifacts fail production
+quality. The original failed attempt is preserved below.**
 
 DiffSynth 2.2.5, pinned source `7e0e5171c47404a6d1fc26f994253f7bd1adf2f3`.
 Debian Slim + precompiled cu130 Torch2.14 and Triton3.8, transformer5.22.2,
@@ -142,7 +142,62 @@ nested encoder configs both eager, explicit SDPA negative control reliably
 fails, and a tiny two-layer T5Gemma eager CPU forward returns finite
 1x3x64 activations with the same Transformers/torch package versions.
 13 offline targeted tests passed, including stale bytecode cleanup and
-SDK resume/publish behavior. The GPU gate now demands the eager preflight;
-a future explicitly approved single-B200 test must first run the updated
-CPU weight/media preflight on this patched image. This is CPU validation
-of the constructor and attention path only, not a successful GPU result.
+SDK resume/publish behavior. The GPU gate now demands the eager preflight. This initial CPU validation of the constructor and
+attention path was followed by one explicitly approved GPU retest below.
+
+## Explicitly approved single-B200 retest (2026-12-28 07:49 CST)
+
+- Source checkout `82f9694ddd557a80bc1af08fce15dd00e4e8479a`;
+  same profile zhangchenzer/main, no downloads or production changes.
+  Updated CPU preflight `ap-PMk8AGTsJOz6Z6uvXWVHvN`, call
+  `fc-01MAWYE5NKNF8CHAAKAWJ39NRN` passed both cached inventories, all seven
+  model IDs and the patched full meta + tiny eager forward checks, same
+  combined fingerprint and same portrait/audio SHA as the earlier attempt.
+- Real GPU app `ap-C6rMflQEDUTxQBkBlI1Kd1`, call
+  `fc-01MAWYGPKF9PHJRBP6DZ9SJHRP`: one exact B200 /183359 MiB, driver620.70.10.
+  Native package load 83.102s, pipeline generation131.529s, mux1.210s,
+  remote function220.870s. Seven backbone iterations completed in76s,
+  six refiner iterations in11s. Sampled peak82494MiB (207 samples),
+  Torch allocated peak80117.592MiB/reserved81492MiB. Host memory peak
+  unavailable. Same seed42, prompts, input and frame/resolution target as
+  the earlier SGLang test, but native schedules/backbone packaging and
+  offload policies differ: workflow comparison, not a controlled kernel A/B.
+- Actual MP4 returned and downloaded, SHA256 verified:
+  `bf857213dc164d7d6b5d1cd72102a68ebba93b6ebc5d8d553623d8a81decc465`,
+  10,240,164B, H.264 + AAC 48kHz audio, 896x1184, 73 frames at24fps,
+  video/audio3.041667s. All73 frames decoded locally. GPU runtime passed,
+  despite eight safetensors background threads briefly delaying runner
+  shutdown and a final log-stream timeout; app stopped and all artifacts
+  retrieved with verified SHA. Local call exit0.
+- Compared with the earlier successful SGLang workflow on the same B200:
+
+| Metric | SGLang | DiffSynth | Interpretation |
+| --- | ---: | ---: | --- |
+| Remote cold function | 310.318s | 220.870s | DiffSynth 28.8% shorter |
+| Native generation | 111.246s engine metric | 131.529s pipeline wall | DiffSynth 18.2% longer; timing boundaries differ |
+| Sampled peak VRAM | 164182MiB | 82494MiB | DiffSynth 49.8% lower |
+| MP4 bytes | 738164 | 10240164 | Different encoder settings; not a quality score |
+| Decoded audio correlation | 0.765666 | 0.765447 | Both same input, near identical alignment |
+| Decoded audio lag | 41.5ms | 41.5ms | Soundtrack only, not lip-sync accuracy |
+
+- **Visual quality is not passed.** Reviewed both outputs as 13-frame contact
+  sheets (0.00 to 3.00s at0.25s intervals), plus all73-frame pixel statistics.
+  DiffSynth retains the same recognizable face with natural speaking-mouth
+  changes for most of the first two seconds. However at2.25-2.75s it exhibits
+  severe bright/color blocks across face/body/background, partially clears
+  by3.00s. SGLang has less severe later colored background blocks but a much
+  more recognizable face during this interval. DiffSynth frame-to-frame RGB
+  mean absolute difference8.260/255 vs SGLang1.789/255; fixed top-right
+  background patch maximum difference from first frame64.164/255 vs35.050/255.
+  These are descriptive pixel statistics (also include intended movement
+  and different encoding), not perceptual quality scores or causal proof.
+  H.264 stream bitrate26.81Mbps vs1.85Mbps; file size is not evidence of
+  better quality or a fair encoding comparison. Both should remain research
+  candidates; SGLang is the preferable present visual reference, DiffSynth
+  a useful lower-memory path. Do not infer a lower-memory GPU has been tested.
+- GPU container `ta-01MAWYGPRTVHHTK6TVA67JKN6R` observed07:49:06 to owned
+  app stop07:53:06 (240s upper span, not billable time). Estimated GPU-only
+  $0.499 at published prior rate, requested CPU8/RAM128GiB add about $0.093
+  at that span (~$0.592 combined, storage/CPU preflight excluded; actual RAM
+  and billing unknown). Independent cleanup verified both new owned apps
+  stopped/tasks0 and account container list empty. No additional GPU retry.

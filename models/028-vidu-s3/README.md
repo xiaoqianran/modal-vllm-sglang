@@ -118,3 +118,13 @@ python models/028-vidu-s3/acceptance.py --phase gpu --variant avatar-pro --profi
   At Modal rates GPU estimated $0.676; requested CPU8 cores $0.034 and RAM
   128GiB $0.092, combined ~$0.803, excluding CPU prep/storage; actual bill
   unknown. All five owned apps stopped/tasks0, no owned containers.
+
+### Alternative DiffSynth-Studio Avatar Pro candidate
+
+[DiffSynth comparison and reproducible acceptance commands](DIFFSYNTH.md):
+separately pinned single-GPU-native W4A8 packaging; successful B200 retest
+produced the same 3s/73-frame fixture with about half the sampled VRAM
+(82494MiB vs164182MiB SGLang) and shorter cold function (220.870s vs310.318s).
+Generation was slower and later artifacts more severe on the face/body.
+Keep SGLang as the present visual reference; do not treat successful output
+validation as visual quality acceptance or change default deployment.
