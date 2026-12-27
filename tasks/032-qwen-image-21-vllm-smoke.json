@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "name": "032-qwen-image-21-vllm-smoke",
+  "workflow": "qwen-image-21-omni-t2i-i2i",
+  "delivery": {
+    "provider": "local"
+  },
+  "items": [
+    {
+      "id": "sample",
+      "prompt": "A single red ceramic teacup in profile. RGBA image with an alpha channel, fully transparent outside the object, no shadow, no floor, no lettering.",
+      "edit_prompt": "Change the teacup glaze to cobalt blue. Keep the handle, viewpoint and silhouette."
+    }
+  ]
+}

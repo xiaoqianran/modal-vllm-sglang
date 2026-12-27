@@ -1,0 +1,127 @@
+{
+  "service": "flux-3-klein-omni",
+  "service_directory": "033-flux-3-image-klein-vllm",
+  "app_name": "033-flux-3-image-klein-vllm",
+  "model": "black-forest-labs/flux-3-image-klein",
+  "revision": "3b767ff9b5261d71645e2ec49d87d298d955238d",
+  "model_storage": "shared",
+  "volume_name": "model-store",
+  "cache_directory": "/data/models/025-flux-3-image-klein",
+  "gpu": "L40S",
+  "cpu": 4,
+  "memory": 65536,
+  "timeout": 1200,
+  "startup_timeout": 900,
+  "scaledown_window": 15,
+  "max_containers": 1,
+  "memory_snapshot": "off",
+  "image": "debian_slim",
+  "kind": "image",
+  "operation": "t2i",
+  "operations": {
+    "t2i": {},
+    "i2i": {
+      "inputs": {
+        "prompt": "string",
+        "image": "image"
+      }
+    }
+  },
+  "enable_image_edits": true,
+  "edit_prompt_prefix": "",
+  "cache": {
+    "mode": "hf",
+    "allow_patterns": [
+      "LICENSE.md",
+      "NOTICE.md",
+      "config.json",
+      "manifest.json",
+      "model.safetensors",
+      "ae.safetensors",
+      "text_encoder/*"
+    ],
+    "required_files": [
+      "manifest.json",
+      "config.json",
+      "model.safetensors",
+      "ae.safetensors",
+      "text_encoder/config.json",
+      "text_encoder/tokenizer.json",
+      "text_encoder/model.safetensors.index.json",
+      "text_encoder/model-00001-of-00002.safetensors",
+      "text_encoder/model-00002-of-00002.safetensors"
+    ]
+  },
+  "port": 30000,
+  "proxy_port": 30020,
+  "command": [
+    "vllm",
+    "serve",
+    "{model_path}",
+    "--omni",
+    "--served-model-name",
+    "{model}",
+    "--model-class-name",
+    "Flux3Pipeline",
+    "--dtype",
+    "bfloat16",
+    "--num-gpus",
+    "1",
+    "--max-num-seqs",
+    "1",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "{port}"
+  ],
+  "defaults": {
+    "size": "1024x1024",
+    "num_inference_steps": 16,
+    "response_format": "b64_json",
+    "output_format": "png"
+  },
+  "options": {
+    "size": {
+      "type": "string",
+      "enum": [
+        "512x512",
+        "1024x1024"
+      ]
+    },
+    "num_inference_steps": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 50
+    }
+  },
+  "hf_secret_name": "huggingface-secret",
+  "build_commands": [
+    "flashinfer install-cubin-wheel",
+    "printf '%s\\n' 'nvidia-cudnn-cu13==9.25.1.1 --hash=sha256:195199e8c7f8bca0c366ea675dd2441a406646cf95a98bcda66c999d57dd1f26 --hash=sha256:6ed974d46b1b5fd123c0d9ff031c857142aa94257c6df41c40f6b5fd11a01d50' > /tmp/omni-cudnn-runtime.txt && uv pip install --target /opt/vllm-omni-cudnn --no-deps --only-binary=:all: --require-hashes -r /tmp/omni-cudnn-runtime.txt",
+    "LD_PRELOAD=/opt/vllm-omni-cudnn/nvidia/cudnn/lib/libcudnn.so.9 LD_LIBRARY_PATH=/opt/vllm-omni-cudnn/nvidia/cudnn/lib:/usr/local/nvidia/lib:/usr/local/nvidia/lib64 python -c 'import torch; assert torch.backends.cudnn.version() == 92501'",
+    "python -c 'import cv2; from importlib.metadata import version; assert version(\"vllm-omni\") == \"0.34.0\"; from vllm_omni.diffusion.registry import DiffusionModelRegistry; assert \"Flux3Pipeline\" in DiffusionModelRegistry.get_supported_archs(); from importlib.util import find_spec; assert find_spec(\"vllm._C_stable_libtorch\") is not None'"
+  ],
+  "python_version": "3.12",
+  "uv_packages": [
+    "vllm-omni==0.34.0",
+    "vllm==0.34.0"
+  ],
+  "uv_torch_backend": "cu130",
+  "uv_requirements": "vllm-omni-0.34.0-cu130.txt",
+  "uv_only_binary": [
+    "vllm",
+    "vllm-omni",
+    "torch",
+    "flashinfer-python",
+    "triton"
+  ],
+  "apt_packages": [
+    "libxcb1",
+    "libgl1",
+    "libglib2.0-0"
+  ],
+  "env": {
+    "LD_PRELOAD": "/opt/vllm-omni-cudnn/nvidia/cudnn/lib/libcudnn.so.9",
+    "LD_LIBRARY_PATH": "/opt/vllm-omni-cudnn/nvidia/cudnn/lib:/usr/local/nvidia/lib:/usr/local/nvidia/lib64"
+  }
+}

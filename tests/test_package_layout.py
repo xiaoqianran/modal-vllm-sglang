@@ -34,6 +34,8 @@ class PackageLayoutTests(unittest.TestCase):
         self.assertEqual(set(discover()), {
             "moss.t2i", "pika.t2va", "pika.fl2va", "minimax.t2i", "minimax.i2i", "minimax-omni.t2i", "minimax-omni.i2i", "ming-design.t2i", "ace-music.t2a",
             "qwen-image-21.t2i", "qwen-image-21.i2i", "flux-3-klein.t2i", "flux-3-klein.i2i",
+                                      "qwen-image-21-omni.t2i", "qwen-image-21-omni.i2i", "flux-3-klein-omni.t2i", "flux-3-klein-omni.i2i",
+                                      "flux-3-klein-resident.t2i", "flux-3-klein-resident.i2i",
         })
 
     def test_model_owned_validators_are_importable(self):

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "name": "033-flux-3-image-klein-vllm-smoke",
+  "workflow": "flux-3-klein-omni-t2i-i2i",
+  "delivery": {
+    "provider": "local"
+  },
+  "items": [
+    {
+      "id": "sample",
+      "prompt": "A studio product photograph of a single glossy red stoneware teacup, seen in a level side view. Its rounded handle curves to the right. The camera is centered, with a narrow rim visible above the body. Soft directional light from the upper left reflects on the glaze. A matte ivory tabletop meets a warm gray backdrop. No logos or lettering.",
+      "edit_prompt": "Change only the red glaze of the single teacup to saturated cobalt blue. Preserve its right-facing handle, framing, surface reflections, ivory tabletop, and warm gray studio backdrop."
+    }
+  ]
+}

@@ -81,6 +81,13 @@ def validate(spec):
     if directory is not None and (not isinstance(directory, str)
             or not re.fullmatch(r"[0-9]{3}-[a-z0-9-]+", directory)):
         raise ValueError("Invalid service_directory")
+    profile = spec.get("deployment_profile")
+    if profile is not None:
+        from runtime.engines.profiles import engine_name
+        engine = engine_name(spec)
+        if (not isinstance(profile, str) or not IDENTIFIER.fullmatch(profile)
+                or not profile.startswith(engine + "-")):
+            raise ValueError("deployment_profile must be a named engine variant")
     spec.setdefault("options", {})
     if "metrics_interval" in spec:
         raise ValueError("Use telemetry_interval for telemetry sampling")

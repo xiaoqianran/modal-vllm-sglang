@@ -54,3 +54,79 @@ uv run python tools/native_audio.py 027 --text "今天是一个晴天。" --lang
 - 024/025 的实测覆盖固定引擎、真实缓存校验、客户端和 HTTP 生成/编辑协议；未在该轮实测正式云端工作流调度器和服务交付全链，时延为上述特定输入的单次测量。验收 GPU 容器均在测试结束后释放。
 - 026：固定的官方 XL、SigLIP2 和 CLAP 在一张 L40S 成功加载。自制 3 秒木块落地视频返回 2.96 秒单声道 48 kHz PCM16 WAV（284,204 字节），模型加载 20.889 秒，推理 5.994 秒，首调用 33.719 秒，PyTorch 峰值保留显存约 11,470 MiB。这是单次真机链路验收，不是拟音质量、泛化或长期性能结论。
 - 027：ARM CPU（4 线程）执行真实的九种预置语言，每种三次，共 27 次；输出均非空，24 kHz 单声道 PCM16，固定 seed 下重复结果逐字节一致，热推理 0.423–0.589 秒，RTF 0.193–0.274。此项为本地 CPU 实测，不代表 Modal CPU 冷启动时延。
+
+
+## 同一权重，双推理引擎与 FLUX 驻留档
+
+默认仍用 024/025 的 SGLang Diffusion，不修改其镜像、采样配置或自动显存卸载。
+新增独立部署清单 032（Qwen vLLM-Omni）、033（FLUX vLLM-Omni）以及
+034（FLUX SGLang 全组件驻留）；共用对应旧模型的 `cache_directory`、HF revision、所有组件与 ready 指纹。
+各部署有独立 app 和结果服务名，旧任务仍可按原名称执行，切换引擎无需再次下载权重。
+vLLM-Omni 使用已有的 0.34.0/vLLM 0.34.0/CUDA 13.0 固定哈希依赖锁。
+其 [0.34.0 发布](https://github.com/vllm-project/vllm-omni/releases/tag/v0.34.0)
+及 [Qwen-Image-2.1 recipe](https://github.com/vllm-project/vllm-omni/blob/v0.34.0/recipes/Qwen/Qwen-Image-2.1.md)
+及 [CUDA 运行时安装说明](https://docs.vllm.ai/projects/vllm-omni/en/v0.34.0/getting_started/installation/gpu/)
+与 [FLUX.3 recipe](https://github.com/vllm-project/vllm-omni/blob/v0.34.0/recipes/models/black-forest-labs/flux-3-image-klein.yaml)
+确认两者原生 pipeline；不是通用 Diffusers fallback。按官方 CUDA 镜像修复，Torch 保留已锁定的
+cuDNN 9.24 Python 依赖，但私有 target 使用官方公开 SHA256 验证的 NVIDIA cuDNN 9.25.1.1
+运行库并检查实际加载版本，避免 Qwen 2.1 的 CUDNN_ATTN 像素错误；未改动旧服务的依赖锁。
+
+| 模型 | 默认档 | 可选档 | 条件 |
+|---|---|---|---|
+| Qwen 024 | `sglang` | `vllm`（032） | RTX PRO 6000，BF16 40 步，CFG=1、原生 PNG RGBA |
+| FLUX 025 | `sglang`（自动卸载） | `vllm`（033）、`sglang-resident`（034） | L40S，BF16 16 步，无 CFG/negative prompt，无 PUP |
+
+两个 vLLM 档走同一个已有图片生成/编辑客户端、SDK 和产物校验，均为文生图及单参考编辑。
+Qwen 的 PNG 输出保留真实 alpha，编辑路由也不丢掉参考图的 alpha；需要实测透明像素占比，不能仅凭 RGBA 声称透明。
+FLUX 的官方 native BF16 包通过根目录 `config.json/model.safetensors/ae.safetensors/text_encoder` 加载，不引入另一套 Diffusers 权重。
+官方 recipe 示例用 Chat 编辑，0.34.0 的 Images multipart endpoint 与 native pipeline 的单参考列表契约也匹配；首版统一使用后者。
+当前 vLLM 配置已通过离线接口、依赖锁、模型注册与缓存一致性检查，**实际 GPU 速度仍待专项验收**。
+
+选择部署档（默认仅计划、无 GPU）：
+
+```sh
+uv run python run.py inspect 024 --profile vllm
+uv run python run.py inspect 025 --profile vllm
+uv run python run.py inspect 025 --profile sglang-resident
+uv run python run.py download 024 --profile vllm --check-only
+uv run python run.py deploy 025 --profile vllm --dry-run
+uv run python run.py plan tasks/032-qwen-image-21-vllm-smoke.json
+uv run python run.py plan tasks/033-flux-3-image-klein-vllm-smoke.json
+uv run python run.py plan tasks/034-flux-3-image-klein-resident-smoke.json
+```
+
+### FLUX 驻留档的真机依据
+
+同 L40S、相同原生 BF16 权重、相同采样参数、相同输入，在 Auto 基线之上唯一新增
+`--component-residency all=resident`，没有量化、改步骤或换模型。
+
+| 已测指标 | Auto | Resident |
+|---|---:|---:|
+| 引擎启动 | 72.043 s | 87.053 s |
+| 首图 | 29.733 s | 36.786 s |
+| 编辑 | 9.981 s | 9.073 s |
+| 重复同提示词的热图 | 未测 | 3.731 / 3.742 / 3.773 s |
+| 峰值显存 | 9,597 MiB | 24,338 MiB |
+
+两个档的同输入生成与编辑 PNG SHA256 一致。重复热图包含文本条件缓存命中，因此不能用它与 Auto 首图算普遍速度倍率。
+建议批量生成、显存有余量且容器可复用时选 Resident；偶尔调用、冷启动或低显存优先保持 Auto。
+所有实际测试资源均已释放。
+
+### 公平速度对照
+
+`tools.compare_image_profiles` 默认仅打印确定的计划（选中的 GPU app 数、生成次数、图片尺寸、步骤、参考哈希与请求）。
+两个引擎使用相同精度、硬件、seed、提示词、参考文件和画布；Qwen 为透明首图、编辑、普通热图；FLUX 为首图、编辑、三次同提示词热图。
+可只测一个新引擎，避免重复占用已测的 GPU。
+
+```sh
+uv run python -m tools.compare_image_profiles 024 --engine vllm
+uv run python -m tools.compare_image_profiles 025 --sglang-profile sglang-resident
+# --reference 指定上次实测的原始PNG，保证字节SHA一致（默认本地绘制可能因PNG编码器版本而不同）
+uv run python -m tools.compare_image_profiles 025 --engine vllm --reference previous-reference.png
+```
+
+确认云资源预算后才添加 `--execute --output <新目录>`。
+每档唯一短期 app、一张 GPU、计划 600 秒上限，超时取消、不重复提交、不部署生产、不自动重下权重。
+报告区分引擎就绪、首次与热请求的 SDK 往返时延、采样峰值显存和文件 SHA，保留未修改的 PNG。
+本工具为正式 SDK/产物链计时，包含 RPC 与交付开销；此前直连本机 HTTP 的真机基线必须用相同计时边界重测或对比，
+不能直接把两种时延当成精确引擎速度倍率。
