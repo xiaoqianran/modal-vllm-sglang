@@ -56,7 +56,7 @@ class RegistryImportTests(unittest.TestCase):
         images = Mock(side_effect=new_image)
         fake = SimpleNamespace(App=App, Image=SimpleNamespace(from_registry=images, from_id=new_image))
         receipt = {}
-        args = SimpleNamespace(timeout=60, environment="main", image=SOURCE, registry_secret=None)
+        args = SimpleNamespace(timeout=60, environment="main", image=SOURCE, registry_secret=None, existing_id=None, named=None)
         asyncio.run(run(args, fake, receipt, lambda: None))
         self.assertEqual(images.call_count, 2)
         self.assertEqual(receipt["image_id"], "im-fake")
@@ -67,6 +67,30 @@ class RegistryImportTests(unittest.TestCase):
         self.assertIsNone(seen[0]["gpu"])
         self.assertEqual(seen[0]["max_containers"], 1)
         self.assertTrue(seen[0]["block_network"])
+
+    def test_named_resolution_never_imports_registry_and_refuses_different_id(self):
+        @asynccontextmanager
+        async def running(**kwargs):
+            yield
+
+        app = SimpleNamespace(app_id="ap-resolve", run=SimpleNamespace(aio=running))
+        def existing(id):
+            obj = SimpleNamespace(object_id=id)
+            obj.build = SimpleNamespace(aio=AsyncMock(return_value=obj))
+            return obj
+
+        direct, wrong = existing("im-expected"), existing("im-wrong")
+        registry = Mock(side_effect=AssertionError("must not call registry"))
+        fake = SimpleNamespace(App=lambda *a: app,
+                               Image=SimpleNamespace(from_registry=registry,
+                                    from_id=SimpleNamespace(aio=AsyncMock(return_value=direct)),
+                                    from_name=Mock(return_value=wrong)))
+        args = SimpleNamespace(timeout=60, environment="main", existing_id="im-expected", named="existing:v1")
+        with self.assertRaisesRegex(RuntimeError, "expected immutable ID"):
+            asyncio.run(run(args, fake, {}, lambda: None))
+        registry.assert_not_called()
+        direct.build.aio.assert_awaited_once_with(app)
+        wrong.build.aio.assert_awaited_once_with(app)
 
     def test_repack_direct_push_plan_preserves_digest(self):
         row = repack_command("docker.io/test/omni:esgz-v1")
@@ -87,6 +111,6 @@ class RegistryImportTests(unittest.TestCase):
     def test_reject_unpinned_or_unapproved_execute_options(self):
         for argv in (["--image", "vllm/vllm-omni:latest"], ["--execute"],
                      ["--execute", "--repack-target", "docker.io/test/omni:test"],
-                     ["--timeout", "1201"]):
+                     ["--timeout", "1201"], ["--existing-id", "im-abc"], ["--named", "name:v1"]):
             with self.subTest(argv=argv), self.assertRaises(SystemExit):
                 main(argv)

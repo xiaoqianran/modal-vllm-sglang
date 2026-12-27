@@ -29,7 +29,7 @@ def repack_command(target):
     return {"dockerfile": f"FROM {SOURCE}\n",
             "argv": ["docker", "buildx", "build", "--platform", "linux/amd64", "--tag", target,
                      "--output", "type=registry,compression=estargz,force-compression=true,oci-mediatypes=true", "-"],
-            "warning": "Requires read access to source, redistribution permission, write access and storage/egress budget. "
+            "warning": "Requires read access to source, redistribution permission, write access, a fresh versioned target tag, and storage/egress budget. "
                        "Pipe dockerfile to buildx stdin only after approval; resolve the new immutable digest and verify TOC."}
 
 
@@ -38,7 +38,8 @@ def inspect_log(path):
     raw = path.read_bytes()
     count = raw.decode("utf-8", errors="replace").count(ESTARGZ_MARKER)
     return {"log_sha256": hashlib.sha256(raw).hexdigest(), "estargz_marker_count": count,
-            "estargz_import_observed": True if count else None}
+            "estargz_import_observed": True if count else None,
+            "scope": "marker observed in supplied log only; image identity or speedup not authenticated"}
 
 
 def smoke():
@@ -53,24 +54,48 @@ def smoke():
 
 async def run(args, modal, receipt, save):
     async with asyncio.timeout(args.timeout):
-        app = modal.App("oci-import-" + uuid4().hex[:10])
-        async with app.run.aio(environment_name=args.environment):
-            receipt["build_app_id"] = app.app_id
-            save()
-            for field in ("first_observed_import_s", "repeat_import_s"):
-                # A fresh local handle prevents confusing a hydrated Python object with a Modal cache hit.
-                image = modal.Image.from_registry(args.image, platform="linux/amd64",
-                                                  secret=modal.Secret.from_name(args.registry_secret)
-                                                  if args.registry_secret else None)
-                start = perf_counter()
-                built = await image.build.aio(app)
-                receipt[field] = perf_counter() - start
-                if receipt.get("image_id", built.object_id) != built.object_id:
-                    raise RuntimeError("Repeat import returned a different Modal image")
-                receipt["image_id"] = built.object_id
+        if args.existing_id:
+            app = modal.App("oci-resolve-" + uuid4().hex[:10])
+            async with app.run.aio(environment_name=args.environment):
+                receipt["resolve_app_id"] = app.app_id
                 save()
-        receipt["build_context_closed"] = True
-        save()
+                start = perf_counter()
+                direct = await modal.Image.from_id.aio(args.existing_id)
+                direct = await direct.build.aio(app)
+                receipt["existing_id_lookup_s"] = perf_counter() - start
+                if direct.object_id != args.existing_id:
+                    raise RuntimeError("Unexpected direct image ID")
+                start = perf_counter()
+                named = modal.Image.from_name(args.named, environment_name=args.environment)
+                # SDK 1.7.1 cannot hydrate a not-yet-resolved Image directly.
+                # Named lookup's build() resolves existing published content, never imports a registry.
+                named = await named.build.aio(app)
+                receipt["named_lookup_s"] = perf_counter() - start
+                if named.object_id != direct.object_id:
+                    raise RuntimeError("Named Image does not resolve to expected immutable ID")
+                receipt["image_id"] = direct.object_id
+                save()
+            receipt["resolve_context_closed"] = True
+            save()
+        else:
+            app = modal.App("oci-import-" + uuid4().hex[:10])
+            async with app.run.aio(environment_name=args.environment):
+                receipt["build_app_id"] = app.app_id
+                save()
+                for field in ("first_observed_import_s", "repeat_import_s"):
+                    # Fresh handles distinguish server cache reuse from local object reuse.
+                    image = modal.Image.from_registry(args.image, platform="linux/amd64",
+                                                      secret=modal.Secret.from_name(args.registry_secret)
+                                                      if args.registry_secret else None)
+                    start = perf_counter()
+                    built = await image.build.aio(app)
+                    receipt[field] = perf_counter() - start
+                    if receipt.get("image_id", built.object_id) != built.object_id:
+                        raise RuntimeError("Repeat import returned a different Modal image")
+                    receipt["image_id"] = built.object_id
+                    save()
+            receipt["build_context_closed"] = True
+            save()
 
         # A separate CPU app makes the import/readiness smoke distinct from image building.
         app = modal.App("oci-smoke-" + uuid4().hex[:10])
@@ -102,6 +127,8 @@ async def run(args, modal, receipt, save):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", default=SOURCE, help="Digest-pinned original or repacked Omni image")
+    parser.add_argument("--existing-id", help="Existing immutable Modal image ID; requires --named")
+    parser.add_argument("--named", help="Existing explicit name:tag; must resolve to --existing-id")
     parser.add_argument("--repack-target", help="Generate conversion command only (never pushes)")
     parser.add_argument("--inspect-log", type=Path, help="Read one saved build log; no cloud access")
     parser.add_argument("--execute", action="store_true")
@@ -114,6 +141,11 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if not IMMUTABLE.fullmatch(args.image):
         parser.error("Image must be digest-pinned")
+    if (bool(args.existing_id) != bool(args.named)
+            or (args.existing_id and not re.fullmatch(r"im-[A-Za-z0-9]+", args.existing_id))
+            or (args.named and not re.fullmatch(r"[a-z][a-z0-9_-]*:[a-zA-Z0-9_.-]+", args.named))
+            or (args.named and args.registry_secret)):
+        parser.error("Reuse requires an immutable --existing-id and explicit --named name:tag, not a registry secret")
     if not 30 <= args.timeout <= 1200:
         parser.error("Timeout must be 30..1200 seconds")
     if args.inspect_log or args.repack_target:
@@ -122,19 +154,21 @@ def main(argv=None):
         result = inspect_log(args.inspect_log) if args.inspect_log else repack_command(args.repack_target)
         print(json.dumps(result, indent=2))
         return
-    receipt = {"image": args.image, "platform": "linux/amd64", "status": "plan",
+    receipt = {"image": None if args.existing_id else args.image, "platform": "linux/amd64", "status": "plan",
+               "existing_id": args.existing_id, "named": args.named,
+               "existing_id_lookup_s": None, "named_lookup_s": None,
                "first_observed_import_s": None, "repeat_import_s": None, "cpu_ready_rpc_s": None,
-               "first_cache_state": "unknown", "estargz_import_observed": None, "gpu_containers": 0,
+               "first_cache_state": "not_applicable" if args.existing_id else "unknown", "estargz_import_observed": None, "gpu_containers": 0,
                "timeouts": {"total_s": args.timeout, "cpu_function_s": 90},
-               "notes": "First observed import may use cached layers. No force build, model downloads, registry writes, or GPU. "
-                        "Capture importer logs separately and inspect them offline. Context close is not proof of resource stop."}
+               "notes": "Existing ID/named lookup is not a cold registry import. First observed import may use cached layers. No force build, model downloads, registry writes, or GPU. "
+                        "Capture importer logs separately and inspect them offline. CPU smoke may add lightweight entrypoint/env layers; not pure registry import. Context close is not proof of resource stop."}
     if not args.execute:
         print(json.dumps(receipt, indent=2))
         return
     if not args.profile or not args.workspace or not args.output:
         parser.error("--execute requires --profile, --workspace, --output")
-    if any(os.getenv(k) for k in ("MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET")):
-        parser.error("Remove ambient token overrides before selecting an explicit profile")
+    if any(os.getenv(k) for k in ("MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET", "MODAL_SERVER_URL")):
+        parser.error("Remove ambient token/server overrides before selecting an explicit profile")
     os.environ.update(MODAL_PROFILE=args.profile, MODAL_ENVIRONMENT=args.environment)
     import modal
     from modal.config import config
