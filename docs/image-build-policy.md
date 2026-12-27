@@ -116,6 +116,87 @@ output. They can increase host RAM demand and fail for a particular runtime. D e
 is intentionally blocked in this pilot. [Images](https://modal.com/docs/guide/images),
 [registry images](https://modal.com/docs/guide/existing-images), [billing](https://modal.com/docs/guide/billing).
 
+## Measured FLUX environment A/B (2026-12-27)
+
+One approved L40S container per arm, Modal `zhangchenzer/main`, region
+`us-east`, 4 CPUs, 65536 MiB memory, BF16, 1024x1024, 16 steps, seed 42.
+Both produced the same original red-cup prompt, one first and three warm
+generations in the same container. A used the pinned upstream OCI digest
+`29d77930a3664fd626c3def37ed2f296be71a1d2b8676ac5421e2f78a3f4805a`;
+B used the existing Slim + locked uv recipe. Both ran from commit
+`ea74d4f2dd567d866b0865bb73b9ac976e92ed6e` with FLUX revision
+`3b767ff9b5261d71645e2ec49d87d298d955238d` and model-ready fingerprint
+`b86986ecfc3f5800d7ecde65b05f021050ae6a590bcbe789b20d351af9a315ef`.
+
+| Measured seconds (unless stated) | A: official OCI | B: Slim + uv |
+| --- | ---: | ---: |
+| First observed deploy | 300.586 | 330.528 |
+| Identical repeat deploy | 3.354 | 4.411 |
+| Readiness RPC including scheduling | 159.702 | 162.060 |
+| Engine initialization | 147.315 | 156.299 |
+| Runtime setup hook | 2.911 | 0.263 |
+| First inference SDK receipt | 11.665 | 11.694 |
+| Warm SDK receipts (3) | 4.936 / 5.146 / 5.133 | 5.097 / 4.717 / 5.098 |
+| Warm median | 5.133 | 5.097 |
+| Sampled peak VRAM (MiB) | 22138 | 22139 |
+
+The OCI base build took 266.45 s (registry copy about 13 s, rootfs unpack
+156 s, filesystem copy 26.65 s, save 58.98 s). B's image logs recorded
+base 9.24 s; 263-package uv layer 119.18 s (resolve 1.24, prepare 62,
+install 8.65, bytecode 14.87, save 24.81 s); FlashInfer cubin layer 88.37 s;
+cuDNN override 6.55 s and version check 9.85 s; engine/import validation
+69.56 s; environment layer 4.79 s. Wall time includes other registration
+overhead; first observed deploy may reuse existing layers. Engine startup
+is not GPU allocation or billed time. Reported request time covers SDK
+submission through durable result receipt, excluding image download.
+B's engine log also recorded 10.67 s weight loading and 13.073 s total
+model loading before regional compilation/warm-up. These log spans are not
+matched A/B measurements. Comparable platform-startup/weight/JIT metrics
+and attributable GPU billing were not captured; receipt fields remain null.
+
+Both actual environments reported NVIDIA L40S, driver 620.70.10,
+vLLM/Omni 0.34.0, Triton 3.8.0, Diffusers 0.42.0 and FlashInfer 0.7.3.
+A reported Python 3.12.3 and torch 2.14.0; B Python 3.12.16 and torch
+2.14.0+cu130. Complete package inventories differ (receipt SHA-256:
+A `7151b32ab97b110c825d2b6597044f4a2c56e4df697f2ee84082e7e99032a806`,
+B `c00bd369241523587332d84d16f0daed1eab2d50fd53e62da38ceacc4896fa3e`).
+This measures whole environments, not the causal effect of uv alone.
+
+Independent acceptance verified all eight RGB PNGs (1024x1024), exact
+byte counts and SHA-256. Same-arm results were byte-identical:
+A `b9c6ecdb3ceaa557f812f452614ce66b524bf0cf4ff14577a12603a30366c74a`,
+B `7edf8ad4e773ebd2c3e5d275047329b0f846144c142d1c3f3a776a4580ec4b3c`.
+Across arms, RGB MAE was 0.10992 on a 0-255 scale and PSNR 57.309 dB;
+visual inspection found the cup, backdrop and shadow indistinguishable.
+This single input does not establish quality equivalence for all prompts.
+
+- A [app](https://modal.com/apps/zhangchenzer/main/ap-fmeBoIAKqyAQNGzeCe3Abp),
+  GPU container `ta-01MAVKFQ6ZVAAD912YNSQVJ3QR`,
+  readiness call `fc-01MAVKFQ1KQKG0EX2C25VKMCKB`.
+- B [app](https://modal.com/apps/zhangchenzer/main/ap-oUOMlCqKY5ran2UISbnklM),
+  GPU container `ta-01MAVM0S046TDJNX907SQPWJHR`,
+  readiness call `fc-01MAVM0RQ5YVQ00WPN1RW0H5NK`.
+- The CPU-only modal-benchmark 1.5.3 weight pull verified 20 files,
+  20,320,939,707 bytes in 37.284 s before either GPU trial. All three owned
+  CPU apps and both benchmark apps stopped with zero tasks; a separate
+  container-list check returned empty at 19:29:45 UTC+08.
+- Local original evidence: PC2 `D:/tmp/modal-envbench-1227-A/report.json`
+  and `D:/tmp/modal-envbench-1227-B/report.json` with their PNGs. The
+  summary CLI accepted both receipts without exclusions. No generated
+  files are committed.
+
+For this heavy engine, A saved about 30 s in first-observed deployment,
+but repeat deployment and hot generation were close. A single container
+per recipe cannot establish a stable speed ranking. Retain both methods
+and leave production defaults unchanged. C (persistent compiler cache)
+and D (snapshot) did not run. Future approved independent A/B trials
+should run in parallel when GPU quota and budget permit: use independent
+apps, output directories and cache-write namespaces, the same read-only
+model cache, bounded concurrency, and separate cleanup. Avoid
+parallelizing dependent priming/restore steps. Record concurrent
+contention if it occurs; distinguish parallel throughput from standalone
+latency.
+
 ## Safe rollout
 
 1. Run `uv run python -m unittest discover -s tests -q`.
