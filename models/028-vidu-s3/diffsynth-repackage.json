@@ -1,0 +1,61 @@
+{
+  "repo": "DiffSynth-Studio/Vidu-S3-Repackage",
+  "revision": "96d736a9bb41066bd5309e9217284fc3212f610b",
+  "files": [
+    {
+      "path": "avatar-pro/quantized/model-00001-of-00011.safetensors",
+      "size": 8428588416,
+      "sha256": "59ae1ceaf73a0b23c7f20bf747413aebefd0114299ca987c247122d7ace4d6a4"
+    },
+    {
+      "path": "avatar-pro/quantized/model-00002-of-00011.safetensors",
+      "size": 7802062456,
+      "sha256": "6aa898ea33031c903923b783155f84d945d6a33e42daea59e0a49e21094bcc33"
+    },
+    {
+      "path": "avatar-pro/quantized/model-00003-of-00011.safetensors",
+      "size": 8522982656,
+      "sha256": "9225a60a4d360d23a4dad4211dd2ee26c4f174bba8147fe6c15663f545ec64cb"
+    },
+    {
+      "path": "avatar-pro/quantized/model-00004-of-00011.safetensors",
+      "size": 8523415880,
+      "sha256": "78da8aaae84fab6d6db49ac97c5f62d361a73c914e3f3ff7aaa174820132d9bb"
+    },
+    {
+      "path": "avatar-pro/quantized/model-00005-of-00011.safetensors",
+      "size": 7934052536,
+      "sha256": "5dc1521bb51ee08e3d9b1a9c2529d0d24134247d16fbe6c1d7fa249bd425b7f3"
+    },
+    {
+      "path": "avatar-pro/quantized/model-00006-of-00011.safetensors",
+      "size": 7802062648,
+      "sha256": "6243fb159412fb07a798f05c24aa5b66125ae5dd950170d70e0f49da1407d278"
+    },
+    {
+      "path": "avatar-pro/quantized/model-00007-of-00011.safetensors",
+      "size": 8522982808,
+      "sha256": "e93bbb0c6679de0a93112557a6833105247db01c97487f5cf459b982559b07a4"
+    },
+    {
+      "path": "avatar-pro/quantized/model-00008-of-00011.safetensors",
+      "size": 8523415944,
+      "sha256": "7f72890ceb4f79f1e49b42bc7f771f27ebc9578d0de3d7b937cf52ff01f492b5"
+    },
+    {
+      "path": "avatar-pro/quantized/model-00009-of-00011.safetensors",
+      "size": 7934052536,
+      "sha256": "773c20898f336df6b4ec01c8ee62f3caefac453cf11a88ec69b69edc1bded1ab"
+    },
+    {
+      "path": "avatar-pro/quantized/model-00010-of-00011.safetensors",
+      "size": 7792592216,
+      "sha256": "efe4d6c9a16836f08383fa3c043249497a65df0a519dfffde5aa6169c5feb0cb"
+    },
+    {
+      "path": "avatar-pro/quantized/model-00011-of-00011.safetensors",
+      "size": 2520967536,
+      "sha256": "64fb6ca1c8be67cecdc4d7f93773b5824324baf99b7df4599a9705135ce56955"
+    }
+  ]
+}
