@@ -238,6 +238,25 @@ readback 2.432 s. No base rebuild, image upload, model download or GPU
 was requested. These control-plane times are not a cold-container
 startup benchmark. All production specs retain their current image recipes.
 
+A separate real CPU reuse check resolved the same existing ID directly in
+0.320 s and through its named tag in 0.288 s; both returned the identical
+base. It then built only a lightweight offline-environment layer in
+17.79 s (no registry-source import) and invoked one network-blocked CPU
+Python import smoke: ready RPC 26.007 s, torch/vLLM/Omni imports 20.625 s,
+versions 2.14.0 / 0.34.0 / 0.34.0, no model load or GPU. The CPU logs
+warned that vllm._C and CUDA runtime were unavailable; this is Python
+import acceptance, not a new GPU or native-extension test. The prior
+real GPU A test used this base. Resolve app
+`ap-JHJiYIR7BCNLdD5ju5dCrK` and smoke app `ap-SLB1x9g11jGP5QhpdycFSa`
+(call `fc-01MAVMTVPSMGCF478APXYXD0YB`) stopped with zero tasks, as did
+one earlier metadata-only attempt interrupted by Windows console encoding
+before any lookup or smoke. No containers remained. Receipt:
+`D:/tmp/modal-named-1227-cpu-corrected/report.json`. To repeat the existing
+image lookup and CPU acceptance, generate a plan with
+`python -m tools.compare_registry_imports --existing-id ID --named NAME`;
+execute only on an explicit approved account/environment. These lookups
+avoid registry reimport, rather than accelerating a genuinely new image.
+
 [eStargz fast pull](https://modal.com/docs/guide/fast-pull-from-registry)
 requires OCI layers encoded at the source registry; naming an existing
 gzip image does not convert it. For a matching-content candidate, use a
