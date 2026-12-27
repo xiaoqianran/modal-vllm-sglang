@@ -1,9 +1,8 @@
-# Vidu S3 Editing Pro (028, candidate only)
+# Vidu S3 Editing Pro and Avatar Pro (028, candidate only)
 
 Native [SGLang Vidu-S3 cookbook](https://docs.sglang.io/cookbook/diffusion/GensPI/Vidu-S3).
 Editing Pro quantized backbone/refiner, T5Gemma and Wan2.2 VAE are pinned in
-`model.candidate.json`. This is not a production endpoint. Avatar/Mini
-variants are not validated here.
+`model.candidate.json`. This is not a production endpoint. Avatar Pro is validated below; Mini variants are not validated.
 
 ## Reproduce
 
@@ -52,7 +51,7 @@ replacement for preferred self-configured precompiled wheels.
   `48602b700b00aab999a28a1925c8012bec4c604a`. CPU-only test on same OCI
   reproduced namespace TypeError and verified both overrides, app
   `ap-g7XkhXifKxtol3SejLsvaO`, call `fc-01MAW2Q21EHBYDGP0HM7AXDT20`.
-  Post-fix GPU E2E is not verified; no automatic GPU retry.
+  Post-fix Editing GPU E2E is not verified; no automatic Editing GPU retry. The later Avatar Pro run below validates the same perf logger override on real GPU.
 * Observed GPU container-start to app-stop interval: 229s (23:37:56 to
   23:41:45 UTC+8), not provider-billed GPU time. At official
   [Modal Functions rates](https://modal.com/pricing), assuming that whole
@@ -62,3 +61,60 @@ replacement for preferred self-configured precompiled wheels.
 * Future failed CLI runs preserve failed receipt, available telemetry,
   partial artifact digest, and propagate failure. All owned apps stopped.
   Existing deployments unchanged.
+
+## Avatar Pro: same 028, no duplicate common model download
+
+Prepare the Editing cache above (CPU only). The Avatar add-on contains new
+avatar backbone/refiner, audio VAE, and pinned wav2vec2. Both independent
+cache manifests are validated; a temporary symlink view reuses model_index,
+LightVAE, T5Gemma, and Wan VAE from the Editing cache. No marker or weight
+files are overwritten. The acceptance fixture contract is 3s mono PCM16
+48kHz WAV and PNG portrait; it does not define general Avatar duration limits.
+
+```bash
+python models/028-vidu-s3/download_model.py --variant avatar-pro --workers auto --execute
+python models/028-vidu-s3/acceptance.py --phase environment --variant avatar-pro --profile YOUR_PROFILE --workspace YOUR_WORKSPACE --run-id avatar-env-v1 --portrait portrait.png --speech speech.wav --output ./avatar-run/preflight.json --execute
+# Only after CPU receipt and explicit GPU budget approval:
+python models/028-vidu-s3/acceptance.py --phase gpu --variant avatar-pro --profile YOUR_PROFILE --workspace YOUR_WORKSPACE --run-id avatar-pro-v1 --portrait portrait.png --speech speech.wav --preflight ./avatar-run/preflight.json --output ./avatar-run/receipt.json --execute
+```
+
+### 2026-12-28 Avatar Pro true single-B200 acceptance (PASS)
+
+- Add-on CPU download verified 35 new files, 106,556,219,210B in 46.712s.
+  Existing T5/Wan/LightVAE/model_index not downloaded again. Combined cache
+  fingerprint `6b13a0ed71043d60b0c42631081c0c3c7e0392a5384922b331b83a62443721fa`.
+  CPU preflight app `ap-vL7ADHnExOkA8PTP8eE4Oq` verified both inventories,
+  portrait/speech digests, native CLI, and namespace perf logger fix.
+- Source: generated fictional adult portrait, 576x768 (JPEG converted to
+  PNG without altering decoded pixels), SHA256
+  `bab67a2ed345eb683b91b89efb5fb61e45546587033857e095854fe4ef6b4df4`;
+  original ordinary Windows SAPI speech "Hello! Nice to meet you.", tail
+  silence trimmed to 3 seconds, SHA256
+  `9315218c23ccb3a2c6ae64072e5544ffd872881a3b67291e587344390e062492`.
+  Two caption intervals 0-1.5s and 1.5-3s, seed42, native 3 steps.
+- GPU app `ap-inlc8kG7PX18qeZ4P3DQCG`, call
+  `fc-01MAW40PSPE79ZRY5JHQQ24QNZ`; exact one NVIDIA B200, driver620.70.10,
+  183,359MiB total. Peak sampled 164,182MiB (299 samples), engine
+  peak reserved 162,706 MB; T5 encoder host mmap 17.21GB. Cgroup RAM peak
+  unavailable. Backbone 71.87GB, refiner9.54GB, Wav2Vec0.18GB,
+  DAC audio VAE0.33GB, video VAE0.41GB. All seven modules loaded.
+- CLI full cold run 309.062s, remote function 310.318s. Native generation
+  reported 111.72s; engine metrics 111.246s. Text5.1255s, audio1.0644s,
+  media0.0485s, vision1.8864s, backbone75.2210s, refine/decode27.8950s.
+  Native perf JSON and final receipt both returned successfully.
+- Actual MP4 896x1184, 73frames, 24fps, 3.041667s H.264 + AAC stereo 48kHz
+  audio3.041s, 738,164B, SHA256
+  `6f76f647816a72c41f7a60573fed8fd51bd4146a272b36fc2e2ca9ed6edf315a`.
+  Whole output decoded; local copies of both inputs and the receipt verified.
+- Visual 12-frame contact sheet: recognizable stable facial identity, mouth
+  opens and rounds with voiced sections, smile persists during pauses and
+  lips close again near the end. Colored background glitch blocks visible
+  from around 1.5s, especially 2.25-2.75s; not pristine production quality.
+  Decoded original/muxed audio correlation0.767, best lag41.5ms (one
+  frame, consistent with the initial portrait frame). This is soundtrack
+  alignment evidence and manual visual QC, not a validated objective
+  phoneme/lip-sync or identity score.
+- GPU container start to app stop observed 325s, not billed seconds.
+  At Modal rates GPU estimated $0.676; requested CPU8 cores $0.034 and RAM
+  128GiB $0.092, combined ~$0.803, excluding CPU prep/storage; actual bill
+  unknown. All five owned apps stopped/tasks0, no owned containers.

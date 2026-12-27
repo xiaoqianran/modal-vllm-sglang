@@ -1,0 +1,63 @@
+{
+  "service": "vidu-s3",
+  "service_directory": "028-vidu-s3",
+  "app_name": "028-vidu-s3-avatar-pro",
+  "model": "GensPI/Vidu-S3",
+  "revision": "fd025a9e40248dda5895e269b1ae20167b8a5887",
+  "model_storage": "shared",
+  "volume_name": "model-store",
+  "cache_directory": "/data/models/028-vidu-s3-avatar-pro",
+  "hf_secret_name": "huggingface-secret",
+  "gpu": "B200",
+  "cpu": 8,
+  "memory": 131072,
+  "timeout": 1800,
+  "startup_timeout": 1200,
+  "scaledown_window": 10,
+  "max_containers": 1,
+  "memory_snapshot": "off",
+  "kind": "video",
+  "operation": "avatar-pro",
+  "operations": {
+    "avatar-pro": {}
+  },
+  "modal_class": "ViduS3",
+  "command": [
+    "sglang",
+    "generate"
+  ],
+  "defaults": {},
+  "options": {},
+  "image": "lmsysorg/sglang@sha256:23692ebf12789ecc8e6378349fae61e87dbf23478900699e74b899ec4eb113cc",
+  "cache": {
+    "mode": "hf",
+    "allow_patterns": [
+      "avatar-pro/backbone/quantized/*",
+      "refiner/avatar/quantized/*",
+      "audio_vae/*"
+    ],
+    "required_files": [
+      "avatar-pro/backbone/quantized/config.json",
+      "avatar-pro/backbone/quantized/*.safetensors",
+      "refiner/avatar/quantized/config.json",
+      "refiner/avatar/quantized/*.safetensors",
+      "audio_vae/config.json",
+      "audio_vae/model.safetensors"
+    ]
+  },
+  "components": {
+    "wav2vec": {
+      "model": "facebook/wav2vec2-base-960h",
+      "revision": "22aad52d435eb6dbaf354bdad9b0da84ce7d6156",
+      "allow_patterns": [
+        "*.json",
+        "model.safetensors"
+      ],
+      "required_files": [
+        "config.json",
+        "model.safetensors",
+        "preprocessor_config.json"
+      ]
+    }
+  }
+}

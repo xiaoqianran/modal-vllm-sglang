@@ -2,6 +2,7 @@
 
 No cloud access without an explicit --execute flag.
 """
+import argparse
 from pathlib import Path
 import sys
 
@@ -10,7 +11,11 @@ from tools.download_models import main as download_main
 
 
 def main(argv=None):
-    download_main([str(Path(__file__).with_name("model.candidate.json")), *(argv or [])])
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--variant", choices=["editing-pro", "avatar-pro"], default="editing-pro")
+    args, forwarded = parser.parse_known_args(argv or [])
+    name = "model.avatar.candidate.json" if args.variant == "avatar-pro" else "model.candidate.json"
+    download_main([str(Path(__file__).with_name(name)), *forwarded])
 
 
 if __name__ == "__main__":
