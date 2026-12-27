@@ -127,7 +127,7 @@ def runtime_image(base, *, env, files=(), commands=(), uv_packages=(), apt_packa
         if uv_requirements:
             options["requirements"] = [str(lock)]
             options["index_url"] = "https://pypi.org/simple"
-            options["uv_version"] = "0.12.5"
+            # Use the Modal SDK default (official uv:latest); wheel hashes stay pinned.
             image = image.uv_pip_install(**options)
         else:
             image = image.uv_pip_install(*uv_packages, **options)

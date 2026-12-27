@@ -74,7 +74,7 @@ class ImageBuildPolicyTests(unittest.TestCase):
             pika_install.assert_called_once()
             self.assertEqual(install.call_args, pika_install.call_args)
             self.assertEqual(install.call_args.kwargs["requirements"], [str(lock)])
-            self.assertEqual(install.call_args.kwargs["uv_version"], "0.12.5")
+            self.assertNotIn("uv_version", install.call_args.kwargs)
             self.assertIn("--require-hashes", install.call_args.kwargs["extra_options"])
             self.assertIn("--only-binary=:all:", install.call_args.kwargs["extra_options"])
             self.assertEqual(install.call_args.kwargs["extra_index_url"], pika["uv_extra_index_url"])
@@ -165,7 +165,7 @@ class ImageBuildPolicyTests(unittest.TestCase):
             self.assertEqual(install.call_args_list[0], install.call_args_list[1])
             self.assertEqual(install.call_args.args, ())
             self.assertEqual(install.call_args.kwargs["requirements"], [str(lock)])
-            self.assertEqual(install.call_args.kwargs["uv_version"], "0.12.5")
+            self.assertNotIn("uv_version", install.call_args.kwargs)
             self.assertEqual(install.call_args.kwargs["index_url"], "https://pypi.org/simple")
             self.assertIn("--require-hashes", install.call_args.kwargs["extra_options"])
             self.assertIn("--only-binary=flashinfer-python,torch,triton,vllm,vllm-omni",
