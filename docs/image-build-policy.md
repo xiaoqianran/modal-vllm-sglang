@@ -394,6 +394,131 @@ per arm. Manifest byte counts are not measured network bytes. This cannot
 isolate registry latency, compression or underlying storage effects.
 Prefer verified reusable image IDs and keep existing production defaults.
 
+## Representative CPU environment builds (2026-12-27)
+
+Three deliberately different **capabilities**, not three equivalent full
+engine distributions, were tested through the same image builder. The
+tracked `benchmarks/representative_cpu_recipes.json` selects exact OCI
+digests and/or explicit wheel pins; the SGLang wheel arm also uses its
+existing SHA-256 requirements lock. Example offline plan:
+
+```bash
+python -m tools.compare_registry_imports --build-recipe torch271-wheel --import-only --check-id-reuse
+```
+
+Six arms in zhangchenzer/main, at most four concurrent, 900 s per recipe,
+no GPU, model weights, server, registry upload or production redeployment.
+Each base recipe uses the shared image builder without local runtime code
+mounts. First and repeated SDK builds use fresh handles; immutable ID
+verification is separate. The dependency audit adds a CPU build layer
+checking package metadata, actual Python imports, Python minor/architecture,
+Torch compiled CUDA, and the full installed package inventory hash/count.
+An audit layer being built or cached alone is not proof of a fresh audit;
+only the actual logged marker or previously attributable evidence verifies
+it. First observed build cache state is unknown unless logs establish
+which particular layers ran.
+
+| Capability/recipe | First observed SDK build (s) | Repeat (s) | ID lookup (s) | Actual CPU package audit |
+| --- | ---: | ---: | ---: | --- |
+| vLLM 0.34 text, official OCI | 22.783 | 0.969 | 0.294 | Incomplete: python alias absent |
+| vLLM 0.34 text, Slim + uv | 86.547 | 1.041 | 0.305 | PASS, 17.912 s corrective audit |
+| SGLang 1.0.1 core, official OCI | Unknown | Unknown | Unknown | Source OCI build only, 408.56 s server log |
+| SGLang 1.0.1 core, hash-locked Slim + uv | Failed before resolution | Unknown | Unknown | Not run: uv rejects cu134 |
+| Torch 2.7.1 + Diffusers, official OCI + overlay | 112.037 | 1.472 | 0.291 | PASS, 10.409 s corrective audit |
+| Torch 2.7.1 + Diffusers, Slim + uv | 35.023 | 0.877 | 0.279 | PASS, 14.242 s corrective audit |
+
+**Heavy text engine:** vLLM OCI uses the exact earlier v0.34.0 source
+digest `cf5b2fdd087eb4f6d261736967cc5cde974bd22ff4df50365f8fa419b6b4c484`;
+its raw source was already imported (193.793 s SDK observation in the
+previous cross-registry experiment), so 22.783 s here reflects reuse plus
+entrypoint and env layers, not a second cold import. The two new small
+layers took 10.63 and 8.50 s in server logs. The wheel dependency layer
+built in 73.35 s: resolve 0.847, prepare 18.77, install 7.58, bytecode
+14.95, save 23.08 s. Actual wheel CPU audit verified Python 3.12.16,
+torch 2.14.0+cu130, torchvision 0.29.0+cu130, torchaudio 2.11.0+cu130,
+vLLM 0.34.0, FlashInfer Python 0.7.3, compiled CUDA 13.0 and imported
+torch/vLLM; inventory 202 packages. The audit against the cached official
+image could not execute unqualified `python`; it was not an engine import
+failure. The native text-only wheel recipe also is not a full vLLM-Omni
+environment, nor does it include an explicit FlashInfer cubin/all-architecture
+JIT cache preload. Native prebuilts may include extra component kernels,
+system libraries or precompiled architectures, and the wheel environment
+may compile kernels at GPU initialization. A Python import cannot compare
+that GPU startup/ABI cost.
+
+**Complex SGLang core:** official digest
+`23692ebf12789ecc8e6378349fae61e87dbf23478900699e74b899ec4eb113cc`
+(17,748,840,658 registry bytes, 71 gzip layers). The actual cloud builder
+recorded copying blobs about 16 s, unpacking 267 s, copying rootfs
+44.24 s, saving 63.31 s, and built source image
+`im-MV3AesNJ8AaoYtFvLuK96Z` in 408.56 s at 20:30:30 UTC+08.
+The PC2 client disconnected before entrypoint/env recipe completion,
+repeat, ID resolution or CPU audit; do not label server base log as SDK
+recipe success. The matching-core wheel attempt failed immediately
+because pinned uv 0.12.5 does not accept `--torch-backend=cu134`; it
+did not fail downloading model weights or running SGLang. Current
+[upstream uv backend source](https://github.com/astral-sh/uv/blob/main/crates/uv-torch/src/backend.rs)
+also does not list cu134. The official PyTorch
+[cu134 wheel index](https://download.pytorch.org/whl/cu134/) independently
+listed exact hash-matching torch 2.15.0, torchvision 0.29.2 and torchaudio
+2.11.1 wheels for the existing lock; PyPI sglang-kernel 0.4.12 x86_64 hash
+also matched. A future candidate can retain the exact hashed lock and
+CUDA validation while using an explicit trusted upstream HTTPS index or
+direct hash-pinned wheels instead of the unsupported backend selector
+([uv PyTorch guide](https://docs.astral.sh/uv/guides/integration/pytorch/)).
+This alternative was not installed/tested here, and no CUDA downgrade
+or production configuration change was made. Core-only lock is not a
+complete SGLang Diffusion environment.
+
+**Ordinary Torch/Diffusers:** OCI digest
+`c16f4c749e2d9e96878875cdf6cc45cddda1d1a36fddd371dd6f2360f1b6e2a2`
+(4,221,632,707 registry bytes, five gzip layers), then the same
+Diffusers/Accelerate/numpy overlay as the native wheel recipe. Official
+base build 73.41 s, overlay 16.27 s (prepare 4.02/install 0.499/bytecode
+2.33 s). Native dependency layer 29.47 s (resolve 0.381/prepare 14.64/
+install 1.70/bytecode 2.54/save 4.50 s). Both actual CPU audits imported
+all six components, confirming torch 2.7.1+cu128, torchvision 0.22.1+cu128,
+torchaudio 2.7.1+cu128, Diffusers 0.33.1, Accelerate 1.6.0, numpy 1.26.4,
+compiled CUDA 12.8, x86_64. Python 3.11.13/3.11.18 respectively, inventory
+130/56 packages, different inventory hashes. In this sample Slim was
+68.74% faster for first observed builds with substantially fewer installed
+packages. This is a strong reason to prefer a verified wheel recipe for
+ordinary code, not a universal cold GPU performance rule.
+
+The four initial base recipe runs completed their image and repeat
+observations, but a multiline Dockerfile audit command failed parsing
+before any package imports. One approved corrective audit per existing
+base ID only was attempted, bounded to 120 s and never reimporting bases.
+Three actual audits passed; the vLLM OCI audit failed due interpreter
+alias. The harness now uses a single physical command line and discovers
+an existing Conda/venv/python/python3 binary; no extra vLLM/SGLang
+acceptance was launched. Initial receipt failure states were preserved,
+not rewritten as successes based on the corrective checks.
+
+| Arm | Original app | Base recipe image / actual source base | Corrective audit app (if any) |
+| --- | --- | --- | --- |
+| vLLM OCI | ap-lDHzK08HKEg4eIgcytzdzw | im-cQG9FWQak0lXuzn3m11IuD | ap-fb9XFBcpgvenF1geKFcsxA |
+| vLLM wheel | ap-bgselGLM6BNJ5XAT2q4PFP | im-0plTFtHDgcbE15aHud8Meh | ap-4h5qjc6OOqxWScOZLksdwb |
+| SGLang OCI | ap-Y8NcAWOqtCtZIK18esK5Dz | im-MV3AesNJ8AaoYtFvLuK96Z (source only) | None |
+| SGLang wheel | ap-EOESymuwRAxduqmXKAQScs | No completed image | None |
+| Torch OCI | ap-6qkdCSZYohEo5Ys26JSKCQ | im-rTAEV9bXNqwWbCXfOjOYJg | ap-qnbfS0Xq9FKBrMQJHGf270 |
+| Torch wheel | ap-js8DoSPgWuHWEBWSoFbBWJ | im-lLQtEBlw1D0uRCEVCscGh8 | ap-XRNQykBix0yGKtzDhDglSZ |
+
+Source commits: initial base `f9f30d653ad7f3af719b34449be70a6e59e8c7d1`,
+SGLang/new audit `f3b52203be49788d5cce5bdc9f2c8b478475c3bd`,
+Torch corrective `b0c28226183b36ec2d089b9f3038c36f826bfb49`.
+All used the same tracked recipe manifest hash
+`a3d03ed3f0b1f95449e9f9328a8826496f40bcab32b201646c7822591c2f5fc5`.
+Exact evidence files on PC2:
+`D:/tmp/modal-recipe-1227-<arm>/report.json`, sibling `.log`, and
+`<arm>-audit/report.json` for the four corrective checks. The SGLang
+remote log recovered after disconnect is
+`D:/tmp/modal-recipe-1227-sglang101-oci.remote.log` (SHA-256
+`5e5fef6ca9da09f3fe0f82b83e7ac352f6520389dff59ddb71131a1256267fba`).
+Independent final exact app check at 20:32:25 UTC+08 confirmed all ten
+owned apps stopped/tasks0/own containers empty; no GPU or model ran.
+No production defaults changed.
+
 ## Safe rollout
 
 1. Run `uv run python -m unittest discover -s tests -q`.
