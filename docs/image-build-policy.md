@@ -276,6 +276,65 @@ actual eStargz activation evidence (the documented importer log marker);
 otherwise label it unknown. Use the same source image, engine versions,
 hardware/workload and cache conditions for causal speed comparisons.
 
+## Matched public OCI compression import (2026-12-27)
+
+The import-only mode can compare other verified public image digests
+without requiring Omni or running application code:
+
+```bash
+python -m tools.compare_registry_imports --image docker.io/vllm/vllm-openai@sha256:c2e25b009b8319d13555ef770547208444d6d5d8ab6eed6ef407871863a32ec1 \
+  --import-only --check-id-reuse
+```
+
+Two official vLLM 0.36.0 linux/amd64 manifests were tested in parallel
+on zhangchenzer/main with Modal 1.7.1, one owned CPU image builder per
+digest and a 600 s deadline each. Neither image was converted by us.
+Registry metadata confirmed 41 layers per image and identical ordered
+uncompressed rootfs diff IDs, build history, architecture and creation
+timestamp. The config blobs differ only by an omitted null OnBuild.
+The gzip manifest has ordinary gzip layers; the zstd manifest has
+ordinary OCI zstd layers. Neither contains eStargz TOC annotations.
+
+| Observed metric | gzip | zstd |
+| --- | ---: | ---: |
+| Compressed registry layer bytes | 10,151,030,484 | 8,011,060,633 |
+| First observed SDK import (s) | 192.010 | 179.744 |
+| Modal builder log total (s) | 184.60 | 172.61 |
+| Blob copy to manifest (approx. s, logs) | 18 | 44 |
+| Unpack rootfs (approx. s, logs) | 88 | 56 |
+| Copy unpacked filesystem (s, logs) | 15.01 | 17.90 |
+| Save image (s, logs) | 57.00 | 48.18 |
+| Repeat registry SDK import (s) | 0.412 | 0.371 |
+| Immutable ID resolution (s) | 0.297 | 0.299 |
+
+- gzip manifest `c2e25b009b8319d13555ef770547208444d6d5d8ab6eed6ef407871863a32ec1`,
+  [app](https://modal.com/apps/zhangchenzer/main/ap-60WnNbL6wugbOLkaXNY04L),
+  Modal image `im-7Hhp2w0mdvW74e9CZf6EEC`, builder
+  `ta-01MAVN8EXQWT942Z4H50NSC3QB`.
+- zstd manifest `b0eeabd3a2937848d30e7c437c8bab07f370000501d4e700da3881b26818e2fd`,
+  [app](https://modal.com/apps/zhangchenzer/main/ap-YWAsBeVwUWUVwQLxEutiss),
+  Modal image `im-QP1rwrl7oBahuPlQXGgFSH`, builder
+  `ta-01MAVN8DXTGE228VBQ0PG373RB`.
+- Both logs show actual registry copying, rootfs extraction and saving;
+  no eStargz activation marker was observed (receipt status unknown).
+  Two fresh local Image handles returned the same immutable ID within
+  each arm, followed by explicit ID lookup.
+- Original reports and logs: PC2 `D:/tmp/modal-vllm-import-1227-gzip/report.json`,
+  `D:/tmp/modal-vllm-import-1227-zstd/report.json` and sibling `.log` files.
+  Both apps stopped with zero tasks (gzip 19:51:13, zstd 19:50:59 UTC+08);
+  independent container list empty at 19:51:34. No inference, GPU,
+  model downloads, upload or named-image publication was performed.
+
+The zstd manifest is 21.08% smaller and this observed first import was
+about 12.27 s faster (6.39% lower elapsed time). Metadata compression
+size is not proof of actual transfer bytes: Modal may reuse layers
+and both jobs ran concurrently on the same platform. The first cache
+state is unknown; this is one matched-content observation, not a
+repeatable cold-import benchmark or proven eStargz speedup. Cache hits
+and immutable ID lookup were much faster than first-observed imports.
+Do not change production recipes just for this result. Compare end-to-end
+GPU startup separately under approval.
+
 ## Safe rollout
 
 1. Run `uv run python -m unittest discover -s tests -q`.
