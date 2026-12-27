@@ -335,6 +335,65 @@ and immutable ID lookup were much faster than first-observed imports.
 Do not change production recipes just for this result. Compare end-to-end
 GPU startup separately under approval.
 
+## Matched cross-registry vLLM 0.34 import (2026-12-27)
+
+A second approved parallel CPU-only test compared the public HF registry's
+uncompressed OCI artifact with the Docker Hub gzip artifact. Independent
+anonymous registry requests verified both exact source manifest hashes
+and the identical raw config SHA-256
+`0372147e2b3daa1baa5c6aa9b90ae5de2f926e25742650f91fa24dbca9cc645a`.
+Both are linux/amd64, 40 layers, created 2026-11-16T04:49:56.979422945Z.
+The ordered rootfs diff ID list was identical (SHA-256 of
+`json.dumps(rootfs["diff_ids"]).encode()`:
+`669799eef5e799ce6bbef043501a245e2d62e90bb4ebd104f7ccd75544f2b848`).
+HF used 40 ordinary uncompressed OCI tar layers; Docker 40 gzip layers.
+Neither contained eStargz TOC annotations. HF public anonymous registry
+authentication and the Docker tag `v0.34.0-x86_64` were verified before
+the tests. This establishes equivalence of source content, not runtime
+ABI or post-import configuration; the importer may normalize metadata.
+
+| Observed metric | HF registry uncompressed tar | Docker Hub gzip |
+| --- | ---: | ---: |
+| Registry layer bytes | 25,934,919,168 | 10,036,518,499 |
+| First observed SDK import (s) | 264.595 | 193.793 |
+| Modal builder log total (s) | 256.86 | 184.96 |
+| Blob copy to manifest (approx. s, logs) | 95 | 11 |
+| Unpack rootfs (approx. s, logs) | 113 | 111 |
+| Copy unpacked filesystem (s, logs) | 10.36 | 15.06 |
+| Save image (s, logs) | 32.28 | 39.38 |
+| Repeat registry SDK import (s) | 0.385 | 0.366 |
+| Immutable ID resolution (s) | 0.282 | 0.289 |
+
+- HF `cr.hf.co/vllm/vllm@sha256:ac674f4d2ace97cb1514df850c735642331ca3d40a8fcafeb58baaba2490e635`,
+  [app](https://modal.com/apps/zhangchenzer/main/ap-fmD2FItO9sOcsJZp14XQYk),
+  Modal image `im-sKLuHxQHZKNqJS6LlzyWA3`, builder
+  `ta-01MAVNTAE3KS15QSZQC54650YB`.
+- Docker `docker.io/vllm/vllm-openai@sha256:cf5b2fdd087eb4f6d261736967cc5cde974bd22ff4df50365f8fa419b6b4c484`,
+  [app](https://modal.com/apps/zhangchenzer/main/ap-Polm3jKnKKMSCN5h8Qm61y),
+  Modal image `im-AD7tTuYfaMRUovjCn6VC7d`, builder
+  `ta-01MAVNTAC0J36SS2P7CSB8CHAB`.
+- Actual import-only receipts both passed, fresh repeat handles resolving
+  the same ID in each arm. Local evidence:
+  `D:/tmp/modal-vllm-hf-1227-registry/report.json`,
+  `D:/tmp/modal-vllm-hf-1227-docker/report.json` and sibling `.log` files.
+  App stop times 20:02:10 (HF), 20:01:00 (Docker) UTC+08; independent
+  exact app checks at 20:02:35 found both stopped/tasks0/own containers
+  empty. Unrelated account containers were untouched. No retries, forced
+  cache bypass, GPU, inference, model download, registry upload or named
+  image publication.
+
+HF raw OCI registry import worked with Modal's ordinary registry importer
+without requiring an account-specific registry secret. The raw manifest was
+2.58x larger; in this run HF was 70.80 s slower (+36.5% vs Docker) with
+similar unpack durations, so the main observed difference was blob copy.
+No native Xet partial transfer, direct Xet client or eStargz fast-pull
+activation was demonstrated (marker count zero in both importer logs).
+The test includes two different registries and compression formats,
+simultaneous builds, unknown initial layer/cache state and one sample
+per arm. Manifest byte counts are not measured network bytes. This cannot
+isolate registry latency, compression or underlying storage effects.
+Prefer verified reusable image IDs and keep existing production defaults.
+
 ## Safe rollout
 
 1. Run `uv run python -m unittest discover -s tests -q`.
