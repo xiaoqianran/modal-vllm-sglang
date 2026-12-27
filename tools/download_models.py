@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import sys
@@ -34,10 +33,6 @@ def cache_implementation(spec):
     return import_module(name)
 
 
-def source_key(source):
-    return (source["repo_id"], source["revision"], source["include"])
-
-
 def plan(spec: dict, workers: int | str | None = None) -> dict:
     """Build a free, local download plan; never contact HF or Modal."""
     if workers is None:
@@ -57,22 +52,11 @@ def plan(spec: dict, workers: int | str | None = None) -> dict:
              "include": ",".join(item.get("allow_patterns", []))}
             for item in components.values()
         ]
-    base = cache_directory(spec) + "/downloads"
-    if shared_storage(spec):
-        # modal-benchmark owns one immutable manifest and one lock per base.
-        # Normalize the actual request too: equivalent selections must not produce
-        # differently ordered coordinator manifests under the same identity.
-        for source in sources:
-            source["include"] = ",".join(sorted(set(source["include"].split(","))))
-        canonical = sorted(sources, key=source_key)
-        identity = hashlib.sha256(json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-        base = f"{VOLUME_MOUNT}/shared-hf/snapshots/{identity}"
-        # Keep the primary model first in user-visible plans (including archived variants).
-        sources = [sources[0], *sorted(sources[1:], key=source_key)]
+    destination = ({"cache_root": f"{VOLUME_MOUNT}/shared-hf"} if shared_storage(spec)
+                   else {"base": cache_directory(spec) + "/downloads"})
     return {"service": spec["service"], "strategy": strategy,
             "volume": runtime_volume_name(),
-            "base": base,
-            "workers": workers, "sources": sources}
+            **destination, "workers": workers, "sources": sources}
 
 
 def run(spec: dict, *, workers: int | str | None = None) -> dict:
@@ -95,11 +79,13 @@ def run(spec: dict, *, workers: int | str | None = None) -> dict:
     # Complete the lightweight transfers before constructing the SGLang
     # publisher image. Otherwise Modal may eagerly build the large image
     # while the lightweight download workers are still idle.
-    result = downloader.download(
-        sorted(task["sources"], key=source_key) if shared_storage(spec) else task["sources"],
-        base=task["base"],
-        workers=workers,
-    )
+    sources = task["sources"]
+    if shared_storage(spec):
+        # 1.5.3 owns resolved-manifest identity. Keep the repository order stable
+        # across equivalent specifications; the user-visible plan keeps the primary first.
+        sources = sorted(sources, key=lambda source: source["repo_id"])
+    destination_key = "cache_root" if shared_storage(spec) else "base"
+    result = downloader.download(sources, workers=workers, **{destination_key: task[destination_key]})
     if result["status"] != "VERIFIED":
         raise RuntimeError("Model download was not verified")
     print("DOWNLOAD_VERIFIED " + json.dumps({

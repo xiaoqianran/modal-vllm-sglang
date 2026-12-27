@@ -41,33 +41,79 @@ class DownloadCliTests(TestCase):
             with self.subTest(storage=storage):
                 self.assertEqual(plan({**spec, "model_storage": storage})["volume"], expected)
 
-    def test_shared_lock_identity_depends_on_weights_not_service(self):
+    def test_shared_lock_identity_is_delegated_to_released_downloader(self):
+        # Use 1.5.3's actual Coordinator path selection with synthetic resolved
+        # HF metadata. Stop at the storage boundary; no paid resources or network.
+        from fnmatch import fnmatchcase
+        from modal_benchmark.hf.coordinator import coordinate
+        from modal_benchmark.hf.config import DownloadConfig
+
         scope = self.spec("models/026-hunyuanvideo-foley")
-        before = plan(scope)
         renamed = deepcopy(scope)
         renamed.update(service="different", gpu="T4", cache_directory="/data/models/other")
         renamed["components"] = dict(reversed(renamed["components"].items()))
         renamed["cache"]["allow_patterns"].reverse()
-        self.assertEqual(before["base"], plan(renamed)["base"])
-        self.assertEqual(before["sources"], plan(renamed)["sources"])
-        for model in ("024-qwen-image-21","025-flux-3-image-klein","027-neutts-mini-1"):
-            self.assertNotEqual(before["base"], plan(self.spec(f"models/{model}"))["base"])
+
+        def resolve(repo_id, revision, include, exclude):
+            files = {name: {"size": 1, "sha256": None}
+                     for name in ["weights.bin", "added.file", *[
+                         item.replace("*", "sample") for item in include.split(",") if item != "added.file"]]
+                     if any(fnmatchcase(name, pattern) for pattern in include.split(","))}
+            return {"version": 1, "models": [
+                {"repo_id": repo_id, "revision": revision, "files": files}]}
+
+        def snapshot(spec):
+            d = Mock()
+            d.download.side_effect = lambda sources, **kw: coordinate(
+                sources, base=kw.get("base"), cache_root=kw.get("cache_root"),
+                smoke=False, workers=kw["workers"], max_batches=2, active_manifest=None,
+                aliases=None, config=DownloadConfig(volume_version=2, mount_path="/data",
+                                                     secret_name=None),
+                volume=Mock(), writer=Mock())
+            with (patch("tools.download_models.run_cache_maintenance", return_value={"ready": False}),
+                  patch("modal_benchmark.hf.create_downloader", return_value=d),
+                  patch("modal_benchmark.hf.coordinator.discover_manifest", side_effect=resolve),
+                  patch("modal_benchmark.hf.coordinator._coordinate_snapshot",
+                        return_value={"status": "FAILED"}) as download):
+                with self.assertRaisesRegex(RuntimeError, "not verified"):
+                    run(spec, workers=2)
+                args = d.download.call_args
+                self.assertEqual(args.kwargs, {"cache_root": "/data/shared-hf", "workers": 2})
+                self.assertEqual([src["repo_id"] for src in args.args[0]],
+                                 sorted(src["repo_id"] for src in args.args[0]))
+                return download.call_args.args[1]
+
+        before = plan(scope)
+        self.assertEqual(before["cache_root"], "/data/shared-hf")
+        self.assertNotIn("base", before)
+        self.assertEqual(before["sources"][0]["repo_id"], scope["model"])
+        location = snapshot(scope)
+        self.assertTrue(location.startswith("/data/shared-hf/full/"))
+        self.assertEqual(location, snapshot(renamed))
+        for model in ("024-qwen-image-21", "025-flux-3-image-klein", "027-neutts-mini-1"):
+            self.assertNotEqual(location, snapshot(self.spec(f"models/{model}")))
         for key in ("revision", "include"):
             changed = deepcopy(scope)
             if key == "revision":
                 changed["revision"] = "0" * 40
             else:
                 changed["cache"]["allow_patterns"].append("added.file")
-            self.assertNotEqual(before["base"], plan(changed)["base"])
+            self.assertNotEqual(location, snapshot(changed))
 
     def test_old_ready_is_verified_and_reused_without_transfer(self):
-        spec = self.spec("models/024-qwen-image-21")
-        checked = {"ready": True, "paths":{"model":"/data/shared-hf/Qwen/old/model"}}
-        with patch("tools.download_models.run_cache_maintenance", return_value=checked) as check, \
-             patch("modal_benchmark.hf.create_downloader") as downloader:
-            self.assertEqual(run(spec)["download"]["status"], "REUSED")
-            check.assert_called_once_with(spec, reuse_matching=True)
-            downloader.assert_not_called()
+        for folder in ("024-qwen-image-21", "025-flux-3-image-klein",
+                       "026-hunyuanvideo-foley", "027-neutts-mini-1"):
+            spec = self.spec("models/" + folder)
+            for old in ("/data/shared-hf/Qwen/old/model",
+                        "/data/shared-hf/snapshots/previous/model"):
+                checked = {"ready": True, "paths": {"model": old}}
+                with (self.subTest(folder=folder, path=old),
+                      patch("tools.download_models.run_cache_maintenance", return_value=checked) as check,
+                      patch("modal_benchmark.hf.create_downloader") as downloader):
+                    result = run(spec)
+                    self.assertEqual(result, {"download": {"status": "REUSED"}, "cache": checked})
+                    check.assert_called_once_with(spec, reuse_matching=True)
+                    downloader.assert_not_called()
 
     def spec(self, name):
         return validate(read_json(ROOT / name / "model.json"))
@@ -341,6 +387,23 @@ class DownloadCliTests(TestCase):
         d.download.assert_called_once()
         self.assertEqual(d.download.call_args.kwargs["base"], plan(spec, 2)["base"])
         create.assert_called_once()
+
+    def test_shared_publication_uses_actual_resolved_base(self):
+        spec = self.spec("models/024-qwen-image-21")
+        d, app = self.setup_downloader({**spec, "model_storage": "legacy"})
+        resolved = "/data/shared-hf/full/" + "1" * 24
+        d.download.return_value["base"] = resolved
+        with (patch("tools.download_models.run_cache_maintenance", return_value={"ready": False}),
+              patch("modal_benchmark.hf.create_downloader", return_value=d),
+              patch("modal.Volume.from_name", return_value=d.volume),
+              patch("runtime.config.cache_publication.publish_cache",
+                    return_value={"ready": True}) as publish,
+              patch("runtime.config.model_cache.verify_cache",
+                    return_value=({"model": Path(resolved)}, "cache"))):
+            result = run(spec)
+        self.assertEqual(d.download.call_args.kwargs, {"cache_root": "/data/shared-hf", "workers": "auto"})
+        self.assertEqual(str(publish.call_args.args[2]), resolved)
+        self.assertEqual(result["cache"]["fingerprint"], "cache")
 
     def test_pika_keeps_overlay_materialization(self):
         spec = self.spec("models/002-pika-h3-flex")
