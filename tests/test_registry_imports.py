@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from tools.compare_registry_imports import SOURCE, configure_console, inspect_log, main, repack_command, run
+from tools.representative_image_recipes import audit_command, image_for_recipe, load_recipe
 
 
 class RegistryImportTests(unittest.TestCase):
@@ -118,6 +119,69 @@ class RegistryImportTests(unittest.TestCase):
         self.assertEqual(row["gpu_containers"], 0)
         with self.assertRaises(SystemExit):
             main(["--check-id-reuse"])
+
+    def test_tracked_representative_pairs_have_same_expected_capability(self):
+        for family in ("vllm034", "sglang101", "torch271"):
+            oci = load_recipe(family + "-oci")
+            wheel = load_recipe(family + "-wheel")
+            self.assertEqual(oci["audit"], wheel["audit"])
+            self.assertIn("@sha256:", oci["image"])
+            self.assertEqual(wheel["image"], "debian_slim")
+            output = io.StringIO()
+            with redirect_stdout(output):
+                main(["--build-recipe", family + "-wheel", "--import-only", "--check-id-reuse"])
+            self.assertEqual(json.loads(output.getvalue())["recipe"], wheel)
+        with self.assertRaises(SystemExit):
+            main(["--build-recipe", "unknown", "--import-only"])
+        with self.assertRaises(SystemExit):
+            main(["--build-recipe", "vllm034-oci"])
+        with patch("runtime.serving.modal_setup.runtime_image") as builder:
+            image_for_recipe(load_recipe("sglang101-wheel"))
+            self.assertFalse(builder.call_args.kwargs["attach_runtime_source"])
+            self.assertEqual(builder.call_args.kwargs["uv_requirements"], "sglang-1.0.1-cu134.txt")
+
+    def test_recipe_reuses_builder_and_runs_audit_layer_without_function(self):
+        @asynccontextmanager
+        async def running(**kwargs):
+            yield
+
+        app = SimpleNamespace(app_id="ap-build", run=SimpleNamespace(aio=running),
+                              function=Mock(side_effect=AssertionError("must not run function")))
+        def image(id):
+            obj = SimpleNamespace(object_id=id)
+            obj.build = SimpleNamespace(aio=AsyncMock(return_value=obj))
+            return obj
+
+        base = image("im-base")
+        base.run_commands = Mock(return_value=image("im-audit"))
+        factory = Mock(return_value=base)
+        fake = SimpleNamespace(App=Mock(return_value=app),
+                               Image=SimpleNamespace(from_registry=Mock(side_effect=AssertionError("use common builder")),
+                                                     from_id=Mock(return_value=base)))
+        recipe = load_recipe("torch271-wheel")
+        args = SimpleNamespace(timeout=60, environment="main", existing_id=None, check_id_reuse=True,
+                               import_only=True, recipe=recipe)
+        receipt = {}
+        with patch("tools.compare_registry_imports.image_for_recipe", factory):
+            asyncio.run(run(args, fake, receipt, lambda: None))
+        self.assertEqual(factory.call_count, 2)
+        self.assertEqual(fake.App.call_count, 1)
+        app.function.assert_not_called()
+        self.assertEqual(receipt["image_id"], "im-base")
+        self.assertEqual(receipt["package_audit_image_id"], "im-audit")
+        self.assertEqual(receipt["package_audit_status"], "completed_or_cached")
+        self.assertIn("first_observed_build_s", receipt)
+        self.assertIn("repeat_build_s", receipt)
+        self.assertNotIn("first_observed_import_s", receipt)
+        base.run_commands.assert_called_once_with(audit_command(recipe))
+
+    def test_package_audit_marker_report_deduplicates(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "import.log"
+            row = {"packages": {"torch": "2.7.1+cu128"}, "errors": []}
+            line = "BENCH_ENVIRONMENT_AUDIT " + json.dumps(row)
+            path.write_text(line + "\n" + line + "\n", encoding="utf8")
+            self.assertEqual(inspect_log(path)["package_audits"], [row])
 
     def test_named_resolution_never_imports_registry_and_refuses_different_id(self):
         @asynccontextmanager

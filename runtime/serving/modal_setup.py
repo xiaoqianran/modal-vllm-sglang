@@ -72,7 +72,8 @@ def model_mounts(spec):
 
 def runtime_image(base, *, env, files=(), commands=(), uv_packages=(), apt_packages=(),
                   python_version=None, uv_torch_backend=None,
-                  uv_extra_index_url=None, uv_only_binary=False, uv_requirements=None):
+                  uv_extra_index_url=None, uv_only_binary=False, uv_requirements=None,
+                  attach_runtime_source=True):
     """Build either a native wheel recipe or a pinned prebuilt runtime."""
     environment = dict(env)
     paths = environment.get("PYTHONPATH", "")
@@ -136,4 +137,6 @@ def runtime_image(base, *, env, files=(), commands=(), uv_packages=(), apt_packa
     image = image.env(environment)
     for local_file, remote_file in files:
         image = image.add_local_file(str(local_file), remote_file, copy=False)
+    if not attach_runtime_source:
+        return image
     return image.add_local_dir(str(ROOT), "/opt/runtime", copy=False, ignore=['**/__pycache__/**', '**/*.pyc', '**/*.pyo'])

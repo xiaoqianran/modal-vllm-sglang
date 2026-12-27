@@ -11,6 +11,7 @@ from time import perf_counter
 from uuid import uuid4
 
 from tools.registry_import_smoke import smoke
+from tools.representative_image_recipes import MANIFEST, AUDIT_MARKER, audit_command, image_for_recipe, load_recipe
 
 SOURCE = ("docker.io/vllm/vllm-omni@sha256:"
           "29d77930a3664fd626c3def37ed2f296be71a1d2b8676ac5421e2f78a3f4805a")
@@ -37,8 +38,19 @@ def repack_command(target):
 def inspect_log(path):
     """Only an observed marker is evidence; absence may mean cache hit or truncated log."""
     raw = path.read_bytes()
-    count = raw.decode("utf-8", errors="replace").count(ESTARGZ_MARKER)
+    decoded = raw.decode("utf-8", errors="replace")
+    count = decoded.count(ESTARGZ_MARKER)
+    audits = []
+    for line in decoded.splitlines():
+        if line.strip().startswith(AUDIT_MARKER):
+            try:
+                audit = json.loads(line.strip().removeprefix(AUDIT_MARKER))
+            except ValueError:
+                continue
+            if audit not in audits:
+                audits.append(audit)
     return {"log_sha256": hashlib.sha256(raw).hexdigest(), "estargz_marker_count": count,
+            "package_audits": audits,
             "estargz_import_observed": True if count else None,
             "scope": "marker observed in supplied log only; image identity or speedup not authenticated"}
 
@@ -84,11 +96,15 @@ async def run(args, modal, receipt, save):
             async with app.run.aio(environment_name=args.environment):
                 receipt["build_app_id"] = app.app_id
                 save()
-                for field in ("first_observed_import_s", "repeat_import_s"):
+                recipe = getattr(args, "recipe", None)
+                fields = ("first_observed_build_s", "repeat_build_s") if recipe else (
+                    "first_observed_import_s", "repeat_import_s")
+                for field in fields:
                     # Fresh handles distinguish server cache reuse from local object reuse.
-                    image = modal.Image.from_registry(args.image, platform="linux/amd64",
-                                                      secret=modal.Secret.from_name(args.registry_secret)
-                                                      if args.registry_secret else None)
+                    image = (image_for_recipe(recipe) if recipe else
+                             modal.Image.from_registry(args.image, platform="linux/amd64",
+                                 secret=modal.Secret.from_name(args.registry_secret)
+                                 if args.registry_secret else None))
                     start = perf_counter()
                     built = await image.build.aio(app)
                     receipt[field] = perf_counter() - start
@@ -102,6 +118,16 @@ async def run(args, modal, receipt, save):
                     receipt["existing_id_lookup_s"] = perf_counter() - start
                     if existing.object_id != receipt["image_id"]:
                         raise RuntimeError("Immutable image ID lookup returned a different image")
+                    save()
+                if recipe:
+                    command = audit_command(recipe)
+                    receipt["package_audit_command_sha256"] = hashlib.sha256(command.encode()).hexdigest()
+                    save()
+                    start = perf_counter()
+                    audited = await modal.Image.from_id(receipt["image_id"]).run_commands(command).build.aio(app)
+                    receipt.update(package_audit_build_s=perf_counter() - start,
+                                   package_audit_image_id=audited.object_id,
+                                   package_audit_status="completed_or_cached")
                     save()
             receipt["build_context_closed"] = True
             save()
@@ -142,6 +168,7 @@ async def run(args, modal, receipt, save):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", default=SOURCE, help="Digest-pinned OCI image (Omni 0.34 for smoke mode)")
+    parser.add_argument("--build-recipe", help="Tracked representative CPU build recipe; requires --import-only")
     parser.add_argument("--import-only", action="store_true", help="Measure only image import/resolution; no CPU function or model")
     parser.add_argument("--check-id-reuse", action="store_true", help="Also resolve the just-imported immutable ID; use with --import-only")
     parser.add_argument("--existing-id", help="Existing immutable Modal image ID; requires --named")
@@ -156,6 +183,14 @@ def main(argv=None):
     parser.add_argument("--output", type=Path, help="New receipt directory")
     parser.add_argument("--timeout", type=int, default=600)
     args = parser.parse_args(argv)
+    args.recipe = None
+    if args.build_recipe:
+        if not args.import_only or args.existing_id or args.named or args.registry_secret or args.image != SOURCE:
+            parser.error("--build-recipe selects a tracked recipe; use --import-only without registry/reuse overrides")
+        try:
+            args.recipe = load_recipe(args.build_recipe)
+        except ValueError as error:
+            parser.error(str(error))
     if not IMMUTABLE.fullmatch(args.image):
         parser.error("Image must be digest-pinned")
     if (bool(args.existing_id) != bool(args.named)
@@ -168,21 +203,26 @@ def main(argv=None):
     if not 30 <= args.timeout <= 1200:
         parser.error("Timeout must be 30..1200 seconds")
     if args.inspect_log or args.repack_target:
-        if args.execute or args.import_only or args.check_id_reuse or (args.inspect_log and args.repack_target):
+        if args.execute or args.import_only or args.check_id_reuse or args.build_recipe or (args.inspect_log and args.repack_target):
             parser.error("Log inspection and repack planning are separate offline operations")
         result = inspect_log(args.inspect_log) if args.inspect_log else repack_command(args.repack_target)
         print(json.dumps(result, indent=2))
         return
-    receipt = {"image": None if args.existing_id else args.image, "platform": "linux/amd64", "status": "plan",
+    receipt = {"image": args.recipe["image"] if args.recipe else None if args.existing_id else args.image,
+               "platform": "linux/amd64", "status": "plan",
+               "build_recipe": args.build_recipe, "recipe": args.recipe,
                "existing_id": args.existing_id, "named": args.named,
                "import_only": args.import_only, "check_id_reuse": args.check_id_reuse,
                "existing_id_lookup_s": None, "named_lookup_s": None,
                "first_observed_import_s": None, "repeat_import_s": None, "cpu_ready_rpc_s": None,
+               "first_observed_build_s": None, "repeat_build_s": None,
+               "package_audit_build_s": None, "package_audit_status": None,
                "first_cache_state": "not_applicable" if args.existing_id else "unknown", "estargz_import_observed": None, "gpu_containers": 0,
                "timeouts": {"total_s": args.timeout, "cpu_function_s": None if args.import_only else 90},
                "notes": "Existing ID/named lookup is not a cold registry import. First observed import may use cached layers. No force build, model downloads, registry writes, or GPU. "
                         "Capture importer logs separately and inspect them offline. CPU smoke may add lightweight entrypoint/env layers; not pure registry import. "
-                        "Import-only performs no CPU function or engine validation. Context close is not proof of resource stop."}
+                        "Import-only performs no CPU function; representative recipes add a CPU build-layer package/import audit, not GPU ABI or model validation. "
+                        "Context close is not proof of resource stop."}
     if not args.execute:
         print(json.dumps(receipt, indent=2))
         return
@@ -198,6 +238,17 @@ def main(argv=None):
         parser.error("Forced image rebuild/cache bypass not allowed")
     if modal.Workspace.from_context().hydrate().name != args.workspace:
         parser.error("Selected workspace does not match --workspace")
+    if args.recipe:
+        import subprocess
+        root = MANIFEST.parent.parent
+        if subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=all", "--",
+                                     "benchmarks/representative_cpu_recipes.json", "runtime", "tools"], cwd=root).strip():
+            parser.error("Run the tracked representative recipe from a clean committed checkout")
+        receipt["source_commit"] = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+        receipt["recipe_manifest_sha256"] = hashlib.sha256(MANIFEST.read_bytes()).hexdigest()
+        lock = args.recipe.get("uv_requirements")
+        receipt["requirements_lock_sha256"] = (hashlib.sha256((root / "runtime/serving/locks" / lock).read_bytes()).hexdigest()
+                                                 if lock else None)
     args.output.mkdir(parents=True, exist_ok=False)
     path = args.output / "report.json"
     receipt.update(status="incomplete", workspace=args.workspace, environment=args.environment,
