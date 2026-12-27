@@ -8,6 +8,84 @@ Keep weights outside the image and changing application code last. Deploying, co
 and initializing an engine are different events. Retain a working default until the
 alternative passes correctness and reproducible workload tests.
 
+## Repository inventory and decision (2026-12-27)
+
+The user's preferred direction is **self-configured, pinned dependencies
+using upstream precompiled wheels/binaries** wherever the required
+capability and CUDA compatibility are verified. This means owning our
+installation recipe, not compiling every GPU kernel or maintaining our
+own upstream CUDA/engine fork. Use official engine OCI images as a
+reference and fallback when their proven environment is safer or easier
+to maintain. Record any performance/cost exception based on real tests.
+The preference does not supersede the measured results below, nor
+authorize a wholesale migration of working production deployments.
+
+Inventory at Git source `51fd9b26306c9eeb1a3ab94099888b184c8191dc`:
+
+| Current recipe category | Model-directory IDs | Count |
+| --- | --- | ---: |
+| Project-configured dependencies, including direct CUDA OS bases | 001, 002, 005, 006, 008, 009, 013, 020, 021, 023, 026, 027, 032, 033 | 14 |
+| Thin upstream Tela native binary/package integration | 010, 011, 016, 017, 018, 019 | 6 |
+| Heavy upstream engine OCI / external engine environment | 007, 012, 024, 025, 034 | 5 |
+| Total |  | 25 |
+
+This counts repository directories by their current default or candidate
+recipe, not deployed services, independent model families, or completed
+GPU acceptance. A Debian/uv or thin native setup still produces a Modal
+Image. Recipe 013 starts from an NVIDIA CUDA base and configures its
+dependencies; it is not a full upstream inference server OCI. Recipe 021
+is a candidate, not evidence of production readiness. Recipe 007's
+current app delegates to the separate Qwen3.8 SGLang backend checkout;
+its archived `model.json` describes the older vLLM OCI configuration,
+not the live app's engine. The five heavy OCI entries are not an
+instruction to switch them today.
+
+### GPU family and image reuse boundaries
+
+A reusable full engine image should serve all compatible model services
+that need the same OS/Python minor, engine and CUDA/Torch versions,
+native dependencies, precision/kernel requirements and GPU target
+coverage. Keep weights, generated artifacts, model config and changing
+application code outside the dependency image where possible.
+Build and validate a compatible engine image once, retain an immutable
+Modal Image ID in the intended account/workspace, and optionally give it
+a versioned private name for discovery. Reuse that ID rather than importing
+the same OCI or reinstalling the same entire dependency graph. Do not
+combine unrelated engines into one oversized image simply to share a tag.
+
+| Target family | Typical hardware (verify actual device) | Kernel cache target |
+| --- | --- | --- |
+| Ada | L40S | SM89 / compute capability 8.9 |
+| Datacenter Blackwell | B200 | SM100 / 10.0 |
+| Datacenter Blackwell Ultra | B300 | SM103 / 10.3 |
+| Workstation/server Blackwell | RTX PRO 6000 Blackwell | SM120 / 12.0 |
+
+Modal `B200+` can allocate either B200 or B300; enable it only when both
+SM100 and SM103 paths are validated (the provider documents a CUDA 13.1+
+requirement for B300). GPU labels, especially capacity/fallback labels,
+are not reliable architecture detection. Resolve the actual runtime GPU name, driver,
+`torch.cuda.get_device_capability()` and compiled CUDA version in the
+container before choosing architecture-specific kernels; compare against
+the supported architectures of upstream wheel/cubin and any explicit
+feature-specific target such as `sm_100a`. A CPU build probe is not a
+GPU ABI/driver or real inference test. Other architectures (such as
+SM75 T4 and SM90 Hopper) need their own compatibility check, not a
+Blackwell-only cache by default. See NVIDIA's
+[compute capability table](https://developer.nvidia.com/cuda/gpus),
+[cubin/PTX compatibility explanation](https://developer.nvidia.com/blog/understanding-ptx-the-assembly-language-of-cuda-gpu-computing/),
+and [Modal GPU selection](https://modal.com/docs/guide/gpu).
+
+Keep architecture-specific compile caches isolated by actual GPU
+capability, driver/CUDA/toolchain and engine/software fingerprint, with
+separate workload/model configuration identity where generated kernels
+depend on it. Only reuse a different GPU family's precompiled artifact
+when upstream compatibility and actual tests establish it. Preserve
+model-cache namespaces by resolved model revision/fingerprint; do not
+merge writable caches just because service names or GPUs look similar.
+A named image does not imply a compiler cache hit, a loaded model in
+VRAM or a valid GPU snapshot. Use explicit priming/restore evidence and
+new real workload tests before moving a candidate to a production default.
+
 | Service | Base image | Installation |
 | --- | --- | --- |
 | MOSS | Modal Debian Slim, Python 3.12 | Omni 0.34.0 / vLLM 0.34.0, CUDA backend cu130; prefetch vLLM kernels |
