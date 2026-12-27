@@ -1,9 +1,12 @@
 # Modal image build policy
 
-Prefer Modal-native images (`debian_slim` + `uv_pip_install`) and pinned
-published wheels for new models. Use a third-party registry image only when
-native installation cannot satisfy the engine's dependencies or runtime
-validation. Pin registry alternatives to an immutable manifest digest.
+Both recipes produce Modal Images. Prefer compatible prebuilt components and reusable
+layers, not one base for the entire repository. CPU and ordinary Python workloads often
+fit Debian Slim + pinned wheels. Complex CUDA engines can instead use a pinned official
+linux/amd64 image. Choose on measured cold start, billed GPU time and maintenance.
+Keep weights outside the image and changing application code last. Deploying, compiling
+and initializing an engine are different events. Retain a working default until the
+alternative passes correctness and reproducible workload tests.
 
 | Service | Base image | Installation |
 | --- | --- | --- |
@@ -72,19 +75,60 @@ To refresh the SGLang lock, use the existing official direct Wheel requirement f
 
 On engine upgrades, use a new lock filename and update both model configurations. CUDA setup commands occupy separate layers so model-specific system dependencies do not invalidate shared prerequisites. Runtime source remains mounted last. The locked recipe requires real image-build and GPU acceptance before production rollout. Hashes authenticate dependency distributions, not isolated source-build outputs or every runtime-generated kernel.
 
+## Reproducible environment benchmark
+
+The first workload is 033 FLUX.3 Klein, vLLM-Omni/vLLM 0.34.0, BF16, L40S,
+1024x1024, 16 steps, seed 42, one prompt, one GPU/container. Keep region, profile,
+environment, model-ready fingerprint and repository revision fixed. A uses the pinned
+official linux/amd64 OCI, B the existing locked Slim + uv recipe, C the same B recipe
+plus persistent compiler caches. Compare entire environments, not uv in isolation.
+D plans a separately approved snapshot of the measured A/B/C winner.
+
+```bash
+python -m tools.compare_environments 033 --experiment flux-env --arm A
+python -m tools.compare_environments 033 --experiment flux-env --arm D --snapshot-base B
+python -m tools.environment_evidence A/report.json B/report.json C/report.json
+```
+
+Plans do not contact Modal. For one **approved paid A/B/C trial**, select the matching
+`MODAL_PROFILE` and `MODAL_ENVIRONMENT`, then append `--execute --profile NAME
+--environment NAME --output NEW_DIRECTORY`. For C, first run a unique empty-cache
+namespace. A separate invocation with `--prime-from FIRST/report.json` reuses those
+files in a fresh container after checking hardware, software and cache identities. Files
+on disk do not prove that every kernel hit. Do not share a writable primer concurrently.
+The runner does not download weights, force rebuild, overwrite evidence or retry an arm.
+It deploys the same unique SDK-only app twice, requests readiness, checks a first PNG
+and three hot PNGs on that container, and stops the app. Limits: 20 min client wall
+including build, up to 9 min GPU-phase waiting, plus 30 s cleanup; not a hard billing cap.
+After interruption, check the unique App name/ID in report.json. A stop acknowledgment
+does not prove no residual charges.
+
+First-observed deployment may reuse existing layers. First/warm latency is SDK through
+durable publication, excluding PNG download. Readiness RPC, engine initialization and
+runtime setup hook are separate. Missing platform startup, weight/JIT spans or attributable
+billed GPU seconds remain null. Never substitute wall time or engine time for a bill.
+Review output integrity, transitive dependencies, native fallbacks and the locks/digests/
+patches each recipe needs before selecting it.
+
+[D: GPU snapshots](https://modal.com/docs/guide/memory-snapshots) require a deployed
+app, actual capture and distinct restore, matching weight identity and a valid fresh
+output. They can increase host RAM demand and fail for a particular runtime. D execution
+is intentionally blocked in this pilot. [Images](https://modal.com/docs/guide/images),
+[registry images](https://modal.com/docs/guide/existing-images), [billing](https://modal.com/docs/guide/billing).
+
 ## Safe rollout
 
 1. Run `uv run python -m unittest discover -s tests -q`.
-2. Build the native image in an ephemeral Modal app without replacing production.
+2. Try either candidate recipe in an isolated benchmark App without replacing production.
 3. Verify installed package versions, CUDA compatibility, engine health and
    real generation using the existing model cache. Compare against the pinned
    registry baseline using identical GPU, input and model fingerprint.
-4. Test a new GPU memory snapshot and subsequent restore before production
+4. If using GPU snapshots, test a new capture and subsequent restore before production
    rollout; do not reuse the old deployment's snapshot.
 5. Deploy one service at a time when no active remote work would be interrupted.
 
-If native installation cannot pass the required tests, retain the pinned
-registry baseline until the failure is understood and resolved.
+If either alternative fails, keep the working baseline. A snapshot is not a prerequisite
+for every release: test this separate optimization only when eligible and justified.
 
 ## Verified native builds (2026-11-24)
 

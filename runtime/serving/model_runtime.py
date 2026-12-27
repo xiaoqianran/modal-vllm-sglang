@@ -151,6 +151,9 @@ class ModelRuntime:
                 identity = snapshot_environment(spec)
                 self.engine_gpu_name = identity.get("gpu_name")
                 cache_env = client_kernel_cache_env(spec, identity)
+            if spec.get("environment_benchmark"):
+                from runtime.serving.environment_probe import configure
+                cache_env, self.bench_info, self.bench_cache = configure(spec, snapshot_environment(spec))
             if cache_env:
                 try:
                     for directory in set(cache_env.values()):
@@ -158,6 +161,8 @@ class ModelRuntime:
                 except OSError as exc:
                     print(json.dumps({"event": spec["service"] + "_kernel_cache_unavailable",
                                       "error": str(exc)}), flush=True)
+                    if spec.get("environment_benchmark"):
+                        raise
                     cache_env = {}
             if cache_env:
                 print(json.dumps({"event": spec["service"] + "_kernel_cache_configured",
@@ -395,7 +400,13 @@ class ModelRuntime:
         spec = self.spec
         volume_name = os.environ.get("MODEL_VOLUME_NAME", "model-store")
         gpu_snapshot = spec.get("memory_snapshot", "off") == "gpu"
+        observations = {}
+        if spec.get("environment_benchmark"):
+            from runtime.serving.environment_probe import has_files
+            observations["environment_observation"] = {**self.bench_info,
+                                                       "cache_has_files": has_files(self.bench_cache)}
         return {
+            **observations,
             "service": spec["service"],
             "container_id": os.environ.get("MODAL_TASK_ID"),
             "spec_hash": intent_digest(spec),
@@ -550,6 +561,8 @@ class ModelRuntime:
                     notify(event["id"], event["app"])
             except Exception as exc:
                 print("DELIVERY_EVENT_DEFERRED", type(exc).__name__, flush=True)
+        if spec.get("environment_benchmark"):
+            return {**record, "benchmark_container": os.environ.get("MODAL_TASK_ID")}
         return record
 
     def _preview_render(self, prompt, source, size, min_generation_area):
@@ -606,6 +619,19 @@ class ModelRuntime:
             for process in (getattr(self, "gateway", None), getattr(self, "process", None)):
                 if process is not None:
                     stop_process(process)
+
+
+class BenchModel(ModelRuntime):
+    """SDK-only isolated environment benchmark. No public web endpoint."""
+
+    @modal.method()
+    def commit_compiler_cache(self):
+        from runtime.serving.environment_probe import compiler_sample
+        if not self.spec["environment_benchmark"]["persistent"]:
+            raise ValueError("No persistent benchmark cache")
+        sample = compiler_sample(self.bench_cache)
+        self.volume.commit()
+        return {"container_id": os.environ.get("MODAL_TASK_ID"), "sample": sample}
 
 
 class WebModelRuntime(ModelRuntime):
@@ -684,15 +710,16 @@ def create_app(config_path):
     app = modal.App(spec.get("app_name", "modal-model-" + spec["service"]))
     deployment_version = os.environ.get("MODEL_DEPLOY_VERSION", "manual")
 
-    provision_image = (
-        modal.Image.debian_slim(python_version="3.12")
-        .env({
-            "MODEL_DEPLOY_VERSION": deployment_version,
-            "MODEL_VOLUME_NAME": volume_name,
-        })
-        .add_local_python_source("runtime")
-    )
-    register_probes(app, provision_image, deployment_version)
+    if not spec.get("environment_benchmark"):
+        provision_image = (
+            modal.Image.debian_slim(python_version="3.12")
+            .env({
+                "MODEL_DEPLOY_VERSION": deployment_version,
+                "MODEL_VOLUME_NAME": volume_name,
+            })
+            .add_local_python_source("runtime")
+        )
+        register_probes(app, provision_image, deployment_version)
 
     startup = spec.get("startup_timeout", 3600)
     proxy_port = spec.get("proxy_port", spec.get("port", 8000) + 1)
@@ -720,6 +747,10 @@ def create_app(config_path):
     if class_name not in RUNTIME_CLASSES:
         raise ValueError(f"Unknown modal_class {class_name!r}; register a module-level runtime class")
     runtime_cls = RUNTIME_CLASSES[class_name]
+    if spec.get("environment_benchmark"):
+        if gpu_snapshot:
+            raise ValueError("Benchmark snapshots require separate deployment and restore validation")
+        runtime_cls = BenchModel
     web_enabled = issubclass(runtime_cls, WebModelRuntime)
     if web_enabled:
         runtime_cls.serve = modal.web_server(
@@ -736,6 +767,8 @@ def create_app(config_path):
             env=runtime_env,
             serialized=False,
             gpu=spec.get("gpu", "RTX-PRO-6000"),
+            **({"region": spec["environment_benchmark"]["region"], "retries": 0}
+               if spec.get("environment_benchmark") else {}),
             cpu=spec.get("cpu", 4),
             memory=spec.get("memory", 32768),
             volumes=model_mounts(spec),

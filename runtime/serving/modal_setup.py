@@ -72,7 +72,7 @@ def model_mounts(spec):
 def runtime_image(base, *, env, files=(), commands=(), uv_packages=(), apt_packages=(),
                   python_version=None, uv_torch_backend=None,
                   uv_extra_index_url=None, uv_only_binary=False, uv_requirements=None):
-    """Prefer native Modal images; registry images remain an explicit alternative."""
+    """Build either a native wheel recipe or a pinned prebuilt runtime."""
     environment = dict(env)
     paths = environment.get("PYTHONPATH", "")
     environment["PYTHONPATH"] = ":".join(filter(None, (paths, "/opt")))

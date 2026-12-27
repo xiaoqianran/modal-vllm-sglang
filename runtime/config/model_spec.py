@@ -76,6 +76,9 @@ def validate(spec):
         raise ValueError(f"Model spec needs {sorted(required)}")
     json.dumps(spec, allow_nan=False)
     spec = copy.deepcopy(spec)
+    if "environment_benchmark" in spec:
+        from runtime.serving.environment_probe import validate_benchmark
+        validate_benchmark(spec)
     spec.setdefault("defaults", {})
     directory = spec.get("service_directory")
     if directory is not None and (not isinstance(directory, str)
