@@ -197,6 +197,66 @@ parallelizing dependent priming/restore steps. Record concurrent
 contention if it occurs; distinguish parallel throughput from standalone
 latency.
 
+## Optional named images and registry fast pull
+
+An existing Modal image can be reused as an immutable base:
+
+```json
+{"image": "modal:im-oGxoguWosXh998AsKCvuGJ"}
+```
+
+This is an account-scoped image ID, not a portable registry reference.
+The shared builder resolves it with `Image.from_id`; normal downstream
+dependency, environment and local-source layers still apply. When replacing
+the entire engine dependency recipe, remove only the install steps and
+environment overrides that were already provided by that base. Do not
+publish an image with private model weights, application secrets or user data.
+A named tag can be overwritten by Modal's publish API; a deployment must
+pin the immutable ID, not a mutable name or `:latest`. Keep the original
+digest/lock recipe so the image can be reconstructed.
+
+The tool below publishes **only** a new private tag for an already-built ID.
+It performs no build or registry upload and defaults to an offline plan.
+Use a unique versioned name; existing names are refused. The server does
+not provide a compare-and-swap on publish, so never run two writers to the
+same name concurrently. Verify the tag after publication.
+
+```bash
+python -m tools.publish_named_image im-oGxoguWosXh998AsKCvuGJ \
+  --name envbench-flux-oci-20261227-29d77930:v1 \
+  --profile zhangchenzer --environment main
+# Use --execute only to publish a new name. Use --verify to read back a
+# previously published tag and validate its ID.
+```
+
+Actual named-image verification, 2026-12-27: the official OCI base from
+experiment A (`im-oGxoguWosXh998AsKCvuGJ`, verified in the original
+266.45 s base-build log against the exact source digest) was privately
+named `envbench-flux-oci-20261227-29d77930:v1` in zhangchenzer/main.
+New-name preflight took 2.011 s, publication 1.827 s, exact tag/ID
+readback 2.432 s. No base rebuild, image upload, model download or GPU
+was requested. These control-plane times are not a cold-container
+startup benchmark. All production specs retain their current image recipes.
+
+[eStargz fast pull](https://modal.com/docs/guide/fast-pull-from-registry)
+requires OCI layers encoded at the source registry; naming an existing
+gzip image does not convert it. For a matching-content candidate, use a
+FROM-only Dockerfile and Buildx direct registry output with eStargz
+compression. Verify registry permissions, redistribution rights, budget,
+target digest and layer/content equivalence before a real comparison.
+
+```bash
+# Offline instructions only: does not push or contact Modal.
+python -m tools.compare_registry_imports --repack-target docker.io/your-org/omni:estargz-v1
+```
+
+No converted FLUX-sized image has been published or tested. Do not
+conflate a cached named-image lookup, registry image import, CPU import
+readiness, GPU engine initialization, or billing. Reports must retain
+actual eStargz activation evidence (the documented importer log marker);
+otherwise label it unknown. Use the same source image, engine versions,
+hardware/workload and cache conditions for causal speed comparisons.
+
 ## Safe rollout
 
 1. Run `uv run python -m unittest discover -s tests -q`.

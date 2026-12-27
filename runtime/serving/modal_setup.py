@@ -3,6 +3,7 @@ from pathlib import Path
 import re
 
 import modal
+from runtime.config.image_source import modal_image_id
 from runtime.config.storage import VOLUME_MOUNT, VOLUME_VERSION, VOLUME_SUB_PATH, runtime_volume_name
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -76,7 +77,10 @@ def runtime_image(base, *, env, files=(), commands=(), uv_packages=(), apt_packa
     environment = dict(env)
     paths = environment.get("PYTHONPATH", "")
     environment["PYTHONPATH"] = ":".join(filter(None, (paths, "/opt")))
-    if base == "debian_slim":
+    existing_id = modal_image_id(base)
+    if existing_id:
+        image = modal.Image.from_id(existing_id).entrypoint([])
+    elif base == "debian_slim":
         image = modal.Image.debian_slim(python_version=python_version)
     else:
         image = modal.Image.from_registry(base).entrypoint([])

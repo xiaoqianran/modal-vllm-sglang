@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from runtime.utils.files import read_json
+from runtime.config.image_source import modal_image_id
 
 ROOT = Path(__file__).resolve().parents[2]
 IDENTIFIER = re.compile(r"[a-z][a-z0-9_-]*")
@@ -258,6 +259,7 @@ def validate(spec):
             or not all(isinstance(v, str) and v.strip() and not v.startswith("-")
                        for v in spec.get("uv_packages", []))):
         raise ValueError("uv_packages must be a list of nonempty package requirements")
+    modal_image_id(spec["image"])
     if spec["image"] == "debian_slim":
         version = spec.get("python_version")
         if not isinstance(version, str) or not re.fullmatch(r"3\.\d{1,2}", version):
