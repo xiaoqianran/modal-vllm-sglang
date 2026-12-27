@@ -1,0 +1,168 @@
+{
+  "vllm034-oci": {
+    "description": "vLLM text/core, official CUDA 13.0 base; previous digest imported in this account",
+    "image": "docker.io/vllm/vllm-openai@sha256:cf5b2fdd087eb4f6d261736967cc5cde974bd22ff4df50365f8fa419b6b4c484",
+    "audit": {
+      "python": "3.12",
+      "cuda": "13.0",
+      "packages": {
+        "torch": "2.14.0",
+        "vllm": "0.34.0",
+        "flashinfer-python": "0.7.3",
+        "torchvision": "0.29.0",
+        "torchaudio": "2.11.0"
+      },
+      "imports": [
+        "torch",
+        "vllm"
+      ]
+    }
+  },
+  "vllm034-wheel": {
+    "description": "vLLM text/core, direct pinned wheel requirements; not Omni transitive lock",
+    "image": "debian_slim",
+    "python_version": "3.12",
+    "uv_packages": [
+      "vllm==0.34.0",
+      "torch==2.14.0+cu130",
+      "flashinfer-python==0.7.3",
+      "torchvision==0.29.0+cu130",
+      "torchaudio==2.11.0+cu130"
+    ],
+    "uv_torch_backend": "cu130",
+    "uv_only_binary": [
+      "vllm",
+      "torch",
+      "torchvision",
+      "torchaudio",
+      "flashinfer-python",
+      "triton"
+    ],
+    "audit": {
+      "python": "3.12",
+      "cuda": "13.0",
+      "packages": {
+        "torch": "2.14.0",
+        "vllm": "0.34.0",
+        "flashinfer-python": "0.7.3",
+        "torchvision": "0.29.0",
+        "torchaudio": "2.11.0"
+      },
+      "imports": [
+        "torch",
+        "vllm"
+      ]
+    }
+  },
+  "sglang101-oci": {
+    "description": "SGLang official full CUDA image; audit text/core only, no diffusion-parity claim",
+    "image": "docker.io/lmsysorg/sglang@sha256:23692ebf12789ecc8e6378349fae61e87dbf23478900699e74b899ec4eb113cc",
+    "audit": {
+      "python": "3.12",
+      "cuda": "13.4",
+      "packages": {
+        "torch": "2.15.0",
+        "sglang": "1.0.1",
+        "flashinfer-python": "0.7.7",
+        "torchvision": "0.29.2",
+        "torchaudio": "2.11.1"
+      },
+      "imports": [
+        "torch",
+        "sglang"
+      ]
+    }
+  },
+  "sglang101-wheel": {
+    "description": "SGLang text/core hash-locked wheel environment, not full diffusion extras",
+    "image": "debian_slim",
+    "python_version": "3.12",
+    "uv_packages": [
+      "sglang==1.0.1",
+      "torch==2.15.0+cu134"
+    ],
+    "uv_torch_backend": "cu134",
+    "uv_requirements": "sglang-1.0.1-cu134.txt",
+    "uv_only_binary": true,
+    "audit": {
+      "python": "3.12",
+      "cuda": "13.4",
+      "packages": {
+        "torch": "2.15.0",
+        "sglang": "1.0.1",
+        "flashinfer-python": "0.7.7",
+        "torchvision": "0.29.2",
+        "torchaudio": "2.11.1"
+      },
+      "imports": [
+        "torch",
+        "sglang"
+      ]
+    }
+  },
+  "torch271-oci": {
+    "description": "Official torch CUDA12.8 runtime plus identical Diffusers/accelerate/numpy overlay",
+    "image": "docker.io/pytorch/pytorch@sha256:c16f4c749e2d9e96878875cdf6cc45cddda1d1a36fddd371dd6f2360f1b6e2a2",
+    "uv_packages": [
+      "diffusers==0.33.1",
+      "accelerate==1.6.0",
+      "numpy==1.26.4"
+    ],
+    "uv_only_binary": true,
+    "audit": {
+      "python": "3.11",
+      "cuda": "12.8",
+      "packages": {
+        "torch": "2.7.1",
+        "torchvision": "0.22.1",
+        "torchaudio": "2.7.1",
+        "diffusers": "0.33.1",
+        "accelerate": "1.6.0",
+        "numpy": "1.26.4"
+      },
+      "imports": [
+        "torch",
+        "torchvision",
+        "torchaudio",
+        "diffusers",
+        "accelerate",
+        "numpy"
+      ]
+    }
+  },
+  "torch271-wheel": {
+    "description": "Slim Python3.11, torch CUDA12.8 wheel trio and same ordinary Diffusers/accelerate/numpy overlay",
+    "image": "debian_slim",
+    "python_version": "3.11",
+    "uv_packages": [
+      "torch==2.7.1",
+      "torchvision==0.22.1",
+      "torchaudio==2.7.1",
+      "diffusers==0.33.1",
+      "accelerate==1.6.0",
+      "numpy==1.26.4"
+    ],
+    "uv_torch_backend": "cu128",
+    "uv_only_binary": true,
+    "audit": {
+      "python": "3.11",
+      "cuda": "12.8",
+      "packages": {
+        "torch": "2.7.1",
+        "torchvision": "0.22.1",
+        "torchaudio": "2.7.1",
+        "diffusers": "0.33.1",
+        "accelerate": "1.6.0",
+        "numpy": "1.26.4"
+      },
+      "imports": [
+        "torch",
+        "torchvision",
+        "torchaudio",
+        "diffusers",
+        "accelerate",
+        "numpy"
+      ]
+    }
+  }
+}
