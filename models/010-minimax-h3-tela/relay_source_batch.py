@@ -1,4 +1,4 @@
-"""One bounded, private Tela/Pika source batch for RelayVSR A/B; CPU plan first."""
+"""One private Tela/Pika FL2VA text-to-video semantic sample; CPU plan first."""
 from pathlib import Path
 import argparse
 import hashlib
@@ -15,11 +15,30 @@ SOURCE = Path(__file__).with_name("app.py") if modal.is_local() else Path("/opt/
 loader = importlib.util.spec_from_file_location("tela_support", SOURCE)
 h3 = importlib.util.module_from_spec(loader)
 loader.loader.exec_module(h3)
-IMAGE = h3.IMAGE.add_local_file(str(SOURCE), "/opt/tela_support.py") if modal.is_local() else h3.IMAGE
-app = modal.App("relayvsr-ab-1228-pika-source")
-OUTPUT = Path("/volume/inference/model-results/relayvsr-ab-1228/source")
+VERSION = "v0.6.1"
+RELEASE_SHA = "f98abb5fc3c8865473b71198e2b5e3337b21c600a2b50ee260498bc363d81b42"
+RELEASE = f"https://github.com/sfumato-ai/tela/releases/download/{VERSION}/tela-linux-x86_64-cu134.tar.gz"
+IMAGE = (
+    modal.Image.from_registry("python:3.12-slim-trixie")
+    .apt_install("curl", "ca-certificates", "ffmpeg", "libstdc++6", "libgcc-s1", "libgomp1", "libnuma1",
+                 "libatomic1", "libcurl4t64", "libssl3t64", "zlib1g", "libzstd1")
+    .pip_install("modal==1.7.1")
+    .run_commands(
+        "mkdir -p /opt/tela", f"curl -fL --retry 3 -o /tmp/tela.tar.gz {RELEASE}",
+        f"echo '{RELEASE_SHA}  /tmp/tela.tar.gz' | sha256sum -c -",
+        "tar -xzf /tmp/tela.tar.gz -C /opt/tela",
+        'TELA_BIN=$(find /opt/tela -type f -name tela | head -1); test -n "$TELA_BIN"; chmod +x "$TELA_BIN"; ln -sf "$TELA_BIN" /usr/local/bin/tela',
+        "rm /tmp/tela.tar.gz",
+    ).env({"PATH": "/opt/tela/bin:/usr/local/nvidia/bin:/usr/local/cuda/bin:/usr/local/bin:/usr/bin:/bin",
+           "LD_LIBRARY_PATH": "/opt/tela/lib:/opt/tela/lib64:/usr/local/cuda/lib64:/usr/local/nvidia/lib64"})
+)
+if modal.is_local():
+    IMAGE = IMAGE.add_local_file(str(SOURCE), "/opt/tela_support.py")
+app = modal.App("relayvsr-pika-fl2va-semantic-sample")
+RESULT_DIR = "/inference/model-results/relayvsr-ab-1228/source-pika-t2va-sample"
+OUTPUT = Path("/volume" + RESULT_DIR)
 WIDTH, HEIGHT, FRAMES, FPS = 1344, 768, 124, 24
-SECONDS_LIMIT = 1800
+SECONDS_LIMIT = 600
 FIXED = "Authentic photorealistic travel nature cinematography, slow stabilized camera, consistent physical movement, finely resolved natural textures, realistic daylight and color, no people, no animals in foreground, no text or watermark. Silent visual scene, no voice, no music, no soundtrack."
 PLACES = [
     ("is-iceland", "Iceland", "Iceland Reynisfjara black volcanic beach, jagged basalt columns, white ocean surf rolling onto glittering black sand below coastal cliffs, slow lateral movement under overcast silver daylight."),
@@ -36,10 +55,14 @@ PLACES = [
 SHOTS = [
     {"index": i, "filename": f"{i:02}-{slug}.mp4", "country": country,
      "prompt": prompt + " " + FIXED, "seed": 31000+i}
-    for i, (slug,country,prompt) in enumerate(PLACES,1)
+    for i, (slug,country,prompt) in enumerate(PLACES[:1],1)
 ]
-SPEC = dict(kind="video", operation="shots", prompt="", size=f"{WIDTH}x{HEIGHT}",seed=31001,
-            frames=FRAMES, shots=[{"prompt":"initialization","frames":FRAMES}],
+for shot in SHOTS:
+    shot["prompt"] = ("integrated_multimodal_description: [Shot 1] " + shot["prompt"] +
+                      "\n\noverall_soundscape: Natural ocean and wind ambience only. No speech." +
+                      "\n\nnon_diegetic_music: N/A")
+SPEC = dict(kind="video", operation="generate", prompt=SHOTS[0]["prompt"], size=f"{WIDTH}x{HEIGHT}",seed=31001,
+            frames=FRAMES, shots=[],
             extend_frames=39,denoise=0.65,feather=12,plato="off",step_cache="off",
             spectral="off",spark=False,dit="auto",attention="auto",steps=0,
             image_vae="minimax",warm_benchmark=False)
@@ -50,12 +73,12 @@ def digest(value):
 
 
 def config(precision):
-    return {"engine":h3.TAG,"model_revision":h3.BASE_REV,"variant":"Pika Ref2VA",
+    return {"engine":VERSION,"release_sha256":RELEASE_SHA,"model_revision":h3.BASE_REV,"variant":"Pika FL2VA t2va",
             "dit_precision":precision,"dit_pruned":precision=="int8",
             "text_precision":"bf16","adapter_precision":"bf16","video_vae_precision":"fp16",
             "sampler":"lcm","knots":h3.P_SPEC,"steps":6,"cfg":1.0,"spark":False,
             "width":WIDTH,"height":HEIGHT,"frames":FRAMES,"fps":FPS,
-            "audio":"none","crf":12,"codec":"libx264","native_resolution":True}
+            "audio":"silent delivery", "native_audio":"generate","crf":12,"codec":"libx264","native_resolution":True}
 
 
 def full_bf16_layout(path):
@@ -69,16 +92,16 @@ def full_bf16_layout(path):
         raise ValueError("BF16 candidate contains quantized/pruned tensors")
     for i in range(50):
         for suffix,shape in (("adaln_proj.linear.weight",[96768,2688]),("attn.qkv_proj.weight",[21504,5376])):
-            key=f"model.diffusion_model.blocks.{i}.{suffix}"
-            if tensors.get(key,{}).get("shape")!=shape:
+            key=f"blocks.{i}.{suffix}"
+            if tensors.get(key,tensors.get("model.diffusion_model."+key,{})).get("shape")!=shape:
                 raise ValueError("Missing complete BF16 block: "+key)
     return len(tensors)
 
 
 ASSET_SIZES = {
-    "diffusion_models/minimax_h3_ref2va_bf16.safetensors":66280487368,
-    "diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors":20970379616,
-    "loras/pika_h3_flex_ref2va_v1_bf16.safetensors":1956172304,
+    "diffusion_models/minimax_h3_fl2va_bf16.safetensors":66280487368,
+    "diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors":20970379616,
+    "loras/pika_h3_flex_fl2va_v1_bf16.safetensors":1956172304,
     "vae/minimax_h3_audio_vae_fp32.safetensors":605254808,
     "vae/minimax_h3_video_vae_fp16.safetensors":5207808496,
     "text_encoders/qwen3vl_32b_minimax_h3_bf16.safetensors":51506295256,
@@ -106,11 +129,12 @@ def cached_asset(item):
 
 
 def resolve_assets():
-    _,files=h3.advanced_assets(SPEC)
+    _,files=h3.advanced_assets(dict(SPEC,dit="int8"))
+    files["lora"]=(h3.BASE,h3.BASE_REV,"loras/pika_h3_flex_fl2va_v1_bf16.safetensors","","model","")
     paths={}
     precision="int8"
-    reason="Verified Tela Pika Ref2VA pruned INT8 ConvRot checkpoint"
-    item=(h3.BASE,h3.BASE_REV,"diffusion_models/minimax_h3_ref2va_bf16.safetensors","","model","")
+    reason="Matched Pika FL2VA pruned INT8 ConvRot candidate (not GPU-verified)"
+    item=(h3.BASE,h3.BASE_REV,"diffusion_models/minimax_h3_fl2va_bf16.safetensors","","model","")
     try:
         candidate=cached_asset(item)
         full_bf16_layout(candidate)
@@ -119,7 +143,7 @@ def resolve_assets():
     else:
         precision="bf16"
         paths["checkpoint"]=candidate
-        reason="Exact pinned full unpruned BF16 Ref2VA candidate in cache; native BF16 H3 support (Pika combination not previously GPU-verified)"
+        reason="Exact pinned full unpruned BF16 FL2VA candidate in cache (Pika combination not GPU-verified)"
     missing=[]
     for k,item in files.items():
         if k in paths:
@@ -135,6 +159,7 @@ def resolve_assets():
     if missing:
         print("SOURCE_CACHE_MISSING",json.dumps({"missing":missing,"present":{k:str(v) for k,v in paths.items()},"precision":precision,"reason":reason}),flush=True)
         raise FileNotFoundError("Required immutable source assets missing: "+json.dumps(missing))
+    validate_lora_layout(paths["checkpoint"],paths["lora"])
     inventory={}
     for k,p in paths.items():
         files=[p] if p.is_file() else sorted(x for x in p.iterdir() if x.is_file())
@@ -143,15 +168,40 @@ def resolve_assets():
         inventory[k]=[{"path":str(x),"bytes":x.stat().st_size,"mtime_ns":x.stat().st_mtime_ns} for x in files]
     return precision,reason,paths,inventory
 
-def serve_command(paths,precision,workdir):
-    cli=h3.advanced_command(SPEC,paths,"unused.mp4","unused.txt",storyboard="unused.json")
-    cmd=["tela","serve","--listen","127.0.0.1:8765"]
-    opts=cli[2:cli.index("--size")]
-    for i in range(0,len(opts),2):
-        if opts[i]=="--seed":
+def validate_lora_layout(checkpoint, adapter):
+    with checkpoint.open("rb") as base_file, adapter.open("rb") as lora_file:
+        _,base=h3.read_singularity_header(base_file)
+        _,lora=h3.read_singularity_header(lora_file)
+    meta=lora.pop("__metadata__",{})
+    if meta.get("converted_layout")!="comfyui_minimax_h3" or meta.get("baked_scale")!="1.0":
+        raise ValueError("Wrong converted Pika adapter layout")
+    targets=[]
+    for key,a in lora.items():
+        if not key.endswith(".lora_A.weight"):
             continue
-        cmd += [opts[i], ("dit="+precision) if opts[i+1]=="dit=int8" else opts[i+1]]
-    return cmd+["--preload-codecs","on","--work-dir",str(workdir),"--max-queue","1"]
+        b=lora[key.replace(".lora_A.weight",".lora_B.weight")]
+        target=key.removeprefix("diffusion_model.").replace(".lora_A.weight",".weight")
+        rank,inp=a["shape"]
+        out,rk=b["shape"]
+        if rank!=rk or base.get(target,{}).get("shape")!=[out,inp] or a["dtype"]!="BF16" or b["dtype"]!="BF16":
+            raise ValueError("Pika FL2VA adapter/checkpoint matrix mismatch: "+target)
+        targets.append(target)
+    if len(lora)!=416 or len(set(targets))!=208:
+        raise ValueError("Incomplete Pika FL2VA adapter")
+
+
+def serve_command(paths,precision,workdir):
+    if "fl2va" not in paths["checkpoint"].name or paths["lora"].name!="pika_h3_flex_fl2va_v1_bf16.safetensors":
+        raise ValueError("T2VA requires both the FL2VA checkpoint and FL2VA Pika adapter")
+    return ["tela","serve","--listen","127.0.0.1:8765",
+            "--checkpoint",str(paths["checkpoint"]),"--text-encoder",str(paths["encoder"]),
+            "--quant","dit="+precision,"--quant","text=bf16","--preview","off",
+            "--lora","none","--lora",str(paths["lora"])+":1.0:fold",
+            "--video-vae",str(paths["video_vae"]),"--video-vae-decode",str(paths["video_vae"]),
+            "--audio-vae",str(paths["audio_vae"]),"--quant","vae-video-dec=fp16",
+            "--quant","vae-video-enc=fp16","--sampler","lcm","--shift","12/3",
+            "--cfg","1.0","--knots",h3.P_SPEC,"--spark","off","--preload-codecs","on",
+            "--work-dir",str(workdir),"--max-queue","1"]
 
 
 def silence_if_needed(path):
@@ -243,13 +293,17 @@ def generate(expected):
                     raise TimeoutError("Batch budget exhausted")
                 t=time.perf_counter()
                 job=h3.request("/v1/videos",dict(prompt=shot["prompt"],size=f"{WIDTH}x{HEIGHT}",
-                    seed=shot["seed"],frames=FRAMES,audio="none",preview=False,crf=12,video_codec="libx264"),timeout=40)
+                    seed=shot["seed"],frames=FRAMES,audio="generate",preview=False,crf=12,video_codec="libx264"),timeout=40)
+                if job.get("prompt")!=shot["prompt"] or not job.get("id"):
+                    raise RuntimeError("Tela prompt echo or job identity mismatch")
                 path="/v1/videos/"+job["id"]
                 try:
                     while time.perf_counter()-t<240 and time.perf_counter()-start<SECONDS_LIMIT-60:
                         if proc.poll() is not None: raise RuntimeError("Tela exited during render")
                         status=h3.request(path,timeout=15)
                         if status["status"]=="completed":
+                            if status.get("prompt")!=shot["prompt"] or status.get("id")!=job["id"]:
+                                raise RuntimeError("Tela completed job prompt/id mismatch")
                             raw=h3.request(path+"/content",binary=True,timeout=45)
                             break
                         if status["status"] in {"failed","error","cancelled","canceled"}:
@@ -264,7 +318,7 @@ def generate(expected):
                     raw=staged.read_bytes()
                     dest=OUTPUT/shot["filename"]
                     with dest.open("xb") as out: out.write(raw)
-                    result=dict(shot,path="/inference/model-results/relayvsr-ab-1228/source/"+shot["filename"],
+                    result=dict(shot,path=RESULT_DIR+"/"+shot["filename"], job_id=job["id"], prompt_sha256=hashlib.sha256(shot["prompt"].encode()).hexdigest(),
                                 bytes=len(raw),sha256=hashlib.sha256(raw).hexdigest(),render_seconds=time.perf_counter()-t,
                                 request_wall_seconds=request_seconds,native_audio_stripped=audio_stripped,**meta)
                     results.append(result)
@@ -278,18 +332,18 @@ def generate(expected):
             try: proc.wait(10)
             except subprocess.TimeoutExpired: proc.kill(); proc.wait()
         stop.set(); thread.join(10)
-        manifest={"schema_version":1,"status":"passed","configuration":config(precision),"files":results,
+        manifest={"schema_version":1,"status":"visual_review_required","configuration":config(precision),"files":results,
                   "gpu":gpu,"startup_seconds":startup,"total_seconds":time.perf_counter()-start,
                   "sampled_peak_vram_mib":max(samples) if samples else None,"gpu_samples":len(samples),
                   "cache_fingerprint":expected["fingerprint"],"request_digest":expected["request_digest"]}
-        if len(results)!=10: raise RuntimeError("Expected ten complete outputs")
+        if len(results)!=1: raise RuntimeError("Expected exactly one semantic sample")
         temporary_manifest=OUTPUT/"manifest.json.part"
         with temporary_manifest.open("x",encoding="utf-8") as f:
             json.dump(manifest,f,indent=2,ensure_ascii=False)
             f.flush(); os.fsync(f.fileno())
         os.replace(temporary_manifest,OUTPUT/"manifest.json")
         h3.VOLUME.commit()
-        return {"status":"passed","manifest_path":"/inference/model-results/relayvsr-ab-1228/source/manifest.json",
+        return {"status":"visual_review_required","manifest_path":RESULT_DIR+"/manifest.json",
                 "manifest_sha256":h3.file_sha(OUTPUT/"manifest.json"),"files":results,
                 "gpu":gpu,"startup_seconds":startup,"total_seconds":manifest["total_seconds"],
                 "sampled_peak_vram_mib":manifest["sampled_peak_vram_mib"],"configuration":manifest["configuration"]}
