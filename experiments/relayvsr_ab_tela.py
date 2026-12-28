@@ -30,8 +30,8 @@ FLASH = MODEL_DIR / "flash.safetensors"
 DERIVED = MODEL_DIR / "tela-relayvsr-x4-bf16.safetensors"
 RECEIPT = MODEL_DIR / "tela-relayvsr-x4-bf16.json"
 RUN = ROOT / "inference/model-results/relayvsr-ab-1228"
-SRC = RUN / "source"
-DEST = RUN / "tela"
+SRC = RUN / "source-pika-t2va-encoder50-corrected"
+DEST = RUN / "tela-encoder50-corrected"
 FILTER = "crop=5376:3024:0:24,scale=3840:2160:flags=lanczos"
 ENV = {
     "PATH": "/opt/tela/bin:/usr/local/nvidia/bin:/usr/local/cuda/bin:/usr/local/bin:/usr/bin:/bin",
@@ -52,7 +52,7 @@ IMAGE = (
         "rm /tmp/tela.tar.gz",
     ).env(ENV)
 )
-app = modal.App("relayvsr-ab-1228-tela")
+app = modal.App("relayvsr-ab-1228-tela-encoder50-corrected")
 
 
 def sha(path):
@@ -376,7 +376,7 @@ def native_batch(jobs,gpu_info,records):
                     os.killpg(proc.pid,signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-        watchdog=threading.Timer(2100,stop_native)
+        watchdog=threading.Timer(450,stop_native)
         watchdog.start()
         def reader():
             try:
@@ -448,14 +448,16 @@ def native_batch(jobs,gpu_info,records):
 
 
 @app.function(image=IMAGE,gpu="RTX-PRO-6000",cpu=16,memory=65536,
-              timeout=2700,startup_timeout=600,retries=0,max_containers=1,min_containers=0,
+              timeout=540,startup_timeout=180,retries=0,max_containers=1,min_containers=0,
               buffer_containers=0,scaledown_window=10,single_use_containers=True,
               volumes={"/volume":VOLUME})
-def upscale_batch():
+def upscale_batch(expected_source_sha: str):
     VOLUME.reload()
+    if not re.fullmatch(r"[0-9a-f]{64}", expected_source_sha) or sha(SRC/"manifest.json") != expected_source_sha:
+        raise RuntimeError("source manifest differs from visually approved batch")
     original=json.loads((SRC/"manifest.json").read_text(encoding="utf-8"))
     files=original["files"]
-    if original["status"]!="passed" or len(files)!=10 or sorted(x["index"] for x in files)!=list(range(1,11)):
+    if original["status"] not in {"passed","visual_review_required"} or len(files)!=10 or sorted(x["index"] for x in files)!=list(range(1,11)):
         raise RuntimeError("source batch not completely validated")
     prep=json.loads(RECEIPT.read_text(encoding="utf-8"))
     if prep["batch_dry_run_returncode"]!=0 or prep["original_sha256"]!=ORIGINAL_SHA or prep["tela_release_sha256"]!=RELEASE_SHA:
@@ -484,7 +486,7 @@ def upscale_batch():
         native_metrics=native_batch(jobs,gpu_info,records)
         manifest={"schema_version":1,"status":"passed","backend":"Tela",
             "tela_version":VERSION,"tela_release_sha256":RELEASE_SHA,"gpu":gpu_info,
-            "checkpoint_receipt":prep,"output_filter":FILTER,"native_codec":"libx264 CRF0 yuv420p ultrafast",
+            "source_manifest_sha256":expected_source_sha,"checkpoint_receipt":prep,"output_filter":FILTER,"native_codec":"libx264 CRF0 yuv420p ultrafast",
             "delivery_codec":"libx264 CRF18 yuv420p fast","files":sorted(records,key=lambda x:x["index"]),
             "native_batch_metrics":native_metrics,
             "batch_seconds":round(time.perf_counter()-start,3)}
@@ -499,13 +501,15 @@ def upscale_batch():
 
 
 @app.local_entrypoint()
-def main(stage:str="prepare"):
+def main(stage:str="prepare", expected_source_sha:str=""):
     if stage=="prepare":
         result=prepare.remote()
     elif stage=="prepare-batch":
         result=prepare_batch.remote()
     elif stage=="batch":
-        result=upscale_batch.remote()
+        if not re.fullmatch(r"[0-9a-f]{64}", expected_source_sha):
+            raise ValueError("Explicit SHA-256 of visually approved ten-source manifest required")
+        result=upscale_batch.remote(expected_source_sha)
     else:
         raise ValueError("stage must be prepare, prepare-batch or batch")
     print(json.dumps(result),flush=True)
