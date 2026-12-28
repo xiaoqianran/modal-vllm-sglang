@@ -367,3 +367,7 @@ profiles (pass, probe/plan signal/refusal/timeout, malformed plan and
 unloaded server), assert no continuation after failure, and confirm a stale
 or mismatched CUDA13.0.2 binary receipt is rejected before spawn.
 No further GPU authorized or started.
+
+The merged-PR ancestry, two standard packs' section hashes, real CPU metadata
+check, and the no-rebuild [native trace procedure](UPSTREAM_DIAGNOSTIC.md#next-decision-one-bounded-native-trace-not-another-blind-retry)
+are recorded separately. GPU inference is still unverified.
