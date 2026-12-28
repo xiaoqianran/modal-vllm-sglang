@@ -7,7 +7,7 @@ from runtime.engines.profiles import engine_name
 from runtime.utils.files import read_json
 
 _FIELDS = ("service", "kind", "operation", "model", "revision", "app_name",
-           "gpu", "region", "min_containers", "max_containers", "scaledown_window",
+           "gpu", "region", "routing_region", "min_containers", "max_containers", "scaledown_window",
            "memory_snapshot", "model_storage", "deployment_profile")
 
 

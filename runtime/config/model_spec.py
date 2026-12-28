@@ -148,6 +148,19 @@ def validate(spec):
         raise ValueError("Custom client modules are currently supported for audio only")
     if spec["kind"] == "llm" and spec["operation"] != "chat":
         raise ValueError("LLM only supports chat")
+    # Modal Function routing is immutable after initial deployment; only
+    # standalone HTTP LLM services avoid the async SDK spawn-based media path.
+    if "routing_region" in spec:
+        route = spec["routing_region"]
+        if spec["kind"] != "llm" or not active_deployment(spec):
+            raise ValueError("routing_region is supported only by active standalone HTTP LLM services")
+        if route not in ("us-east", "us-west", "eu-west", "ap-south"):
+            raise ValueError("Invalid Function routing_region; choose us-east, us-west, eu-west or ap-south")
+        if route != "us-east":
+            for key in ("app_name", "endpoint_label"):
+                value = spec.get(key)
+                if not isinstance(value, str) or not value.endswith("-" + route):
+                    raise ValueError(f"Regional routing requires a new {key} ending in -{route}")
     if "health_requires_loaded" in spec and (spec["kind"] != "llm" or type(spec["health_requires_loaded"]) is not bool):
         raise ValueError("health_requires_loaded must be boolean for LLM services")
     for key in ("model", "revision", "image"):
