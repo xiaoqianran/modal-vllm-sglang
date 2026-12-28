@@ -2,6 +2,7 @@
 from pathlib import Path
 import argparse
 import hashlib
+import gzip
 import importlib.util
 import json
 import os
@@ -15,6 +16,11 @@ SOURCE = Path(__file__).with_name("app.py") if modal.is_local() else Path("/opt/
 loader = importlib.util.spec_from_file_location("tela_support", SOURCE)
 h3 = importlib.util.module_from_spec(loader)
 loader.loader.exec_module(h3)
+ENCODER_SOURCE = Path(__file__).with_name("pika_encoder50.py") if modal.is_local() else Path("/opt/pika_encoder50.py")
+ENCODER_REF = Path(__file__).with_name("pika_encoder50.reference.json.gz") if modal.is_local() else Path("/opt/pika_encoder50.reference.json.gz")
+encoder_loader = importlib.util.spec_from_file_location("pika_encoder50",ENCODER_SOURCE)
+encoder50 = importlib.util.module_from_spec(encoder_loader)
+encoder_loader.loader.exec_module(encoder50)
 VERSION = "v0.6.1"
 RELEASE_SHA = "f98abb5fc3c8865473b71198e2b5e3337b21c600a2b50ee260498bc363d81b42"
 RELEASE = f"https://github.com/sfumato-ai/tela/releases/download/{VERSION}/tela-linux-x86_64-cu134.tar.gz"
@@ -33,9 +39,11 @@ IMAGE = (
            "LD_LIBRARY_PATH": "/opt/tela/lib:/opt/tela/lib64:/usr/local/cuda/lib64:/usr/local/nvidia/lib64"})
 )
 if modal.is_local():
-    IMAGE = IMAGE.add_local_file(str(SOURCE), "/opt/tela_support.py")
-app = modal.App("relayvsr-pika-fl2va-semantic-sample")
-RESULT_DIR = "/inference/model-results/relayvsr-ab-1228/source-pika-t2va-sample"
+    IMAGE = (IMAGE.add_local_file(str(SOURCE), "/opt/tela_support.py")
+             .add_local_file(str(ENCODER_SOURCE), "/opt/pika_encoder50.py")
+             .add_local_file(str(ENCODER_REF), "/opt/pika_encoder50.reference.json.gz"))
+app = modal.App("relayvsr-pika-fl2va-encoder50-sample")
+RESULT_DIR = "/inference/model-results/relayvsr-ab-1228/source-pika-t2va-encoder50-sample"
 OUTPUT = Path("/volume" + RESULT_DIR)
 WIDTH, HEIGHT, FRAMES, FPS = 1344, 768, 124, 24
 SECONDS_LIMIT = 600
@@ -73,7 +81,7 @@ def digest(value):
 
 
 def config(precision):
-    return {"engine":VERSION,"release_sha256":RELEASE_SHA,"model_revision":h3.BASE_REV,"variant":"Pika FL2VA t2va",
+    return {"engine":VERSION,"release_sha256":RELEASE_SHA,"model_revision":h3.BASE_REV,"variant":"Pika FL2VA t2va","encoder_layers":50,"encoder_canonical_sha256":encoder50.REF_FILE_SHA,
             "dit_precision":precision,"dit_pruned":precision=="int8",
             "text_precision":"bf16","adapter_precision":"bf16","video_vae_precision":"fp16",
             "sampler":"lcm","knots":h3.P_SPEC,"steps":6,"cfg":1.0,"spark":False,
@@ -150,12 +158,9 @@ def resolve_assets():
             continue
         try: paths[k]=cached_asset(item)
         except FileNotFoundError: missing.append({"role":k,"repo":item[0],"revision":item[1],"file":item[2]})
-    try:
-        paths["encoder"]=h3.advanced_encoder(SPEC)
-    except FileNotFoundError:
-        item=(h3.BASE,h3.BASE_REV,"text_encoders/qwen3vl_32b_minimax_h3_bf16.safetensors","","model","")
-        try: paths["encoder"]=cached_asset(item)
-        except FileNotFoundError: missing.append({"role":"encoder","repo":item[0],"revision":item[1],"file":item[2]})
+    # No fallback to the 64-layer full HF text encoder. H3 requires layer 50
+    # pre-norm, and Tela's regular encoder runs every physically visible layer.
+    paths["encoder"]=encoder50.open_view(encoder50.SOURCE,encoder50.DEST,encoder50.VIEW)
     if missing:
         print("SOURCE_CACHE_MISSING",json.dumps({"missing":missing,"present":{k:str(v) for k,v in paths.items()},"precision":precision,"reason":reason}),flush=True)
         raise FileNotFoundError("Required immutable source assets missing: "+json.dumps(missing))
@@ -231,6 +236,19 @@ def probe(path):
             "codec":v["codec_name"],"audio":False}
 
 
+@app.function(image=IMAGE,volumes={"/volume":h3.VOLUME},cpu=4,memory=8192,timeout=1200,
+              startup_timeout=300,min_containers=0,max_containers=1,buffer_containers=0,
+              retries=0,scaledown_window=2,single_use_containers=True)
+def prepare_encoder():
+    result=encoder50.prepare(encoder50.SOURCE,encoder50.DEST,gzip.decompress(ENCODER_REF.read_bytes()))
+    h3.VOLUME.commit()
+    view=encoder50.open_view(encoder50.SOURCE,encoder50.DEST,encoder50.VIEW)
+    print("ENCODER50_PREPARED",json.dumps({k:v for k,v in result.items() if k!="slice_sha256"}),flush=True)
+    return {"status":"passed","physical_layers":50,"physical_tensors":902,"canonical_sha256":result["canonical_file_sha256"],
+            "copied_tensor_bytes":result["copied_tensor_bytes"],"seconds":result["seconds"],
+            "manifest_sha256":h3.file_sha(encoder50.DEST/"manifest.json")}
+
+
 @app.function(image=IMAGE,volumes={"/volume":h3.VOLUME},cpu=2,memory=4096,timeout=240,
               startup_timeout=300,min_containers=0,max_containers=1,buffer_containers=0,
               retries=0,scaledown_window=2,single_use_containers=True)
@@ -240,6 +258,24 @@ def preflight():
     precision,reason,paths,inventory=resolve_assets()
     command=serve_command(paths,precision,"/tmp/tela-source")
     subprocess.run(["tela","--help"],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.STDOUT,timeout=30)
+    # Native dry-run checks the exact corrected route without allocating a GPU.
+    opts=command[4:command.index("--preload-codecs")]
+    dry=["tela","render",*opts,"--size",f"{WIDTH}x{HEIGHT}","--frames",str(FRAMES),
+         "--audio","generate","--prompt",SHOTS[0]["prompt"],"--dry-run"]
+    dry += ["--seed",str(SHOTS[0]["seed"])]
+    result=subprocess.run(dry,check=True,capture_output=True,text=True,timeout=90)
+    plan=json.loads(result.stdout)
+    if (plan.get("dry_run"), plan.get("preset_auto"), plan.get("seed"),plan.get("prompt"),
+        plan.get("width"),plan.get("height"),plan.get("frames"),plan.get("refs"),plan.get("shots_count")) != (
+        True,False,SHOTS[0]["seed"],SHOTS[0]["prompt"],WIDTH,HEIGHT,FRAMES,[],0):
+        raise RuntimeError("Native dry-run differs from intended semantic sample")
+    if "text-encoder="+str(paths["encoder"]) not in plan["options"]:
+        raise RuntimeError("Native dry-run did not select verified 50-layer encoder")
+    encoder_manifest=json.loads((encoder50.DEST/"manifest.json").read_text())
+    for name,ident in encoder_manifest["derived_files"].items():
+        if h3.file_sha(encoder50.DEST/name)!=ident["sha256"]:
+            raise RuntimeError("Independent readback SHA mismatch: "+name)
+    print("NATIVE_DRY_RUN",json.dumps(plan),flush=True)
     subprocess.run(["ffprobe","-version"],check=True,stdout=subprocess.DEVNULL,timeout=30)
     result={"status":"passed","precision":precision,"reason":reason,"configuration":config(precision),
             "fingerprint":digest(inventory),"request_digest":digest(SHOTS),"asset_inventory":inventory,
@@ -362,7 +398,7 @@ def generate(expected):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--phase",choices=("preflight","gpu"),required=True)
+    p.add_argument("--phase",choices=("encoder-prepare","preflight","gpu"),required=True)
     p.add_argument("--receipt",type=Path,required=True)
     p.add_argument("--execute",action="store_true")
     args=p.parse_args()
@@ -379,13 +415,13 @@ def main():
         raise RuntimeError("CPU preflight must pass")
     with modal.enable_output(),app.run(environment_name="main"):
         print("APP_ID",app.app_id,flush=True)
-        call=generate.spawn(expected) if args.phase=="gpu" else preflight.spawn()
+        call=generate.spawn(expected) if args.phase=="gpu" else (prepare_encoder.spawn() if args.phase=="encoder-prepare" else preflight.spawn())
         print("CALL_ID",call.object_id,flush=True)
-        try: result=call.get(timeout=SECONDS_LIMIT+180 if args.phase=="gpu" else 300)
+        try: result=call.get(timeout=SECONDS_LIMIT+180 if args.phase=="gpu" else (1500 if args.phase=="encoder-prepare" else 300))
         except BaseException:
             call.cancel(terminate_containers=True); raise
     result.update(app_id=app.app_id,call_id=call.object_id)
-    if args.phase=="preflight":
+    if args.phase in {"encoder-prepare","preflight"}:
         with args.receipt.open("x",encoding="utf-8") as f: json.dump(result,f,indent=2)
     print("RESULT",json.dumps(result,ensure_ascii=False),flush=True)
 
