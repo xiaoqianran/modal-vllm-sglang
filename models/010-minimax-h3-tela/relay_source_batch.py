@@ -1,4 +1,4 @@
-"""One private Tela/Pika FL2VA text-to-video semantic sample; CPU plan first."""
+"""Corrected ten-country source set: reuse the accepted Iceland sample, render nine new videos."""
 from pathlib import Path
 import argparse
 import hashlib
@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import tempfile
+import shutil
 import threading
 import time
 import modal
@@ -42,11 +43,14 @@ if modal.is_local():
     IMAGE = (IMAGE.add_local_file(str(SOURCE), "/opt/tela_support.py")
              .add_local_file(str(ENCODER_SOURCE), "/opt/pika_encoder50.py")
              .add_local_file(str(ENCODER_REF), "/opt/pika_encoder50.reference.json.gz"))
-app = modal.App("relayvsr-pika-fl2va-encoder50-sample")
-RESULT_DIR = "/inference/model-results/relayvsr-ab-1228/source-pika-t2va-encoder50-sample"
+app = modal.App("relayvsr-pika-fl2va-encoder50-corrected")
+RESULT_DIR = "/inference/model-results/relayvsr-ab-1228/source-pika-t2va-encoder50-corrected"
 OUTPUT = Path("/volume" + RESULT_DIR)
 WIDTH, HEIGHT, FRAMES, FPS = 1344, 768, 124, 24
-SECONDS_LIMIT = 600
+SECONDS_LIMIT = 720
+ACCEPTED = Path("/volume/inference/model-results/relayvsr-ab-1228/source-pika-t2va-encoder50-sample")
+ACCEPTED_MANIFEST_SHA = "20e8b4288458ce742b778e1c154a10ac3da6af22a459277dd3913668c1d1d0df"
+ACCEPTED_VIDEO_SHA = "f209e43c72808cc87daa6022c6f7fec50d59b9be328f3cfda36d3a16eeaaad60"
 FIXED = "Authentic photorealistic travel nature cinematography, slow stabilized camera, consistent physical movement, finely resolved natural textures, realistic daylight and color, no people, no animals in foreground, no text or watermark. Silent visual scene, no voice, no music, no soundtrack."
 PLACES = [
     ("is-iceland", "Iceland", "Iceland Reynisfjara black volcanic beach, jagged basalt columns, white ocean surf rolling onto glittering black sand below coastal cliffs, slow lateral movement under overcast silver daylight."),
@@ -63,11 +67,16 @@ PLACES = [
 SHOTS = [
     {"index": i, "filename": f"{i:02}-{slug}.mp4", "country": country,
      "prompt": prompt + " " + FIXED, "seed": 31000+i}
-    for i, (slug,country,prompt) in enumerate(PLACES[:1],1)
+    for i, (slug,country,prompt) in enumerate(PLACES,1)
 ]
-for shot in SHOTS:
+AMBIENCE = ("Natural ocean and wind ambience only.", "Natural forest wind and leaf rustle only.",
+            "Natural gentle water ripples and alpine wind only.", "Natural waterfall and fjord ambience only.",
+            "Natural coastal wind and ocean ambience only.", "Natural quiet desert wind only.",
+            "Natural desert wind and sand movement only.", "Natural lake and forest wind ambience only.",
+            "Natural tropical coastal waves and breeze only.", "Natural flowing river and canyon wind only.")
+for shot, ambience in zip(SHOTS, AMBIENCE):
     shot["prompt"] = ("integrated_multimodal_description: [Shot 1] " + shot["prompt"] +
-                      "\n\noverall_soundscape: Natural ocean and wind ambience only. No speech." +
+                      "\n\noverall_soundscape: " + ambience + " No speech." +
                       "\n\nnon_diegetic_music: N/A")
 SPEC = dict(kind="video", operation="generate", prompt=SHOTS[0]["prompt"], size=f"{WIDTH}x{HEIGHT}",seed=31001,
             frames=FRAMES, shots=[],
@@ -249,12 +258,49 @@ def prepare_encoder():
             "manifest_sha256":h3.file_sha(encoder50.DEST/"manifest.json")}
 
 
+def existing_ice():
+    manifest=OUTPUT/"ice-receipt.json"
+    if not manifest.is_file() or {p.name for p in OUTPUT.iterdir()}!={"01-is-iceland.mp4","ice-receipt.json"}:
+        raise RuntimeError("Expected only the verified reused Iceland video")
+    rec=json.loads(manifest.read_text())
+    if (rec["sha256"]!=ACCEPTED_VIDEO_SHA or rec["prompt"]!=SHOTS[0]["prompt"] or
+            rec["seed"]!=SHOTS[0]["seed"] or h3.file_sha(OUTPUT/rec["filename"])!=ACCEPTED_VIDEO_SHA):
+        raise RuntimeError("Accepted Iceland sample identity changed")
+    return rec
+
+
+@app.function(image=IMAGE,volumes={"/volume":h3.VOLUME},cpu=2,memory=4096,timeout=180,
+              startup_timeout=300,min_containers=0,max_containers=1,buffer_containers=0,
+              retries=0,scaledown_window=2,single_use_containers=True)
+def reuse_ice():
+    if OUTPUT.exists() and any(OUTPUT.iterdir()):
+        raise FileExistsError("Corrected output directory already exists")
+    if h3.file_sha(ACCEPTED/"manifest.json")!=ACCEPTED_MANIFEST_SHA:
+        raise RuntimeError("Accepted source manifest changed")
+    old=json.loads((ACCEPTED/"manifest.json").read_text())
+    rec=old["files"][0]
+    if len(old["files"])!=1 or rec["prompt"]!=SHOTS[0]["prompt"] or rec["seed"]!=SHOTS[0]["seed"]:
+        raise RuntimeError("Accepted Iceland is not exactly the same planned source")
+    src=ACCEPTED/rec["filename"]
+    if h3.file_sha(src)!=ACCEPTED_VIDEO_SHA or probe(src)["audio"]:
+        raise RuntimeError("Accepted Iceland payload changed")
+    OUTPUT.mkdir(parents=True,exist_ok=True)
+    with src.open("rb") as inp, (OUTPUT/rec["filename"]).open("xb") as out:
+        shutil.copyfileobj(inp,out,8*1024*1024)
+    rec=dict(rec,path=RESULT_DIR+"/"+rec["filename"],reused_visual_sample=True)
+    with (OUTPUT/"ice-receipt.json").open("x",encoding="utf-8") as f:
+        json.dump(rec,f,indent=2)
+    existing_ice()
+    h3.VOLUME.commit()
+    return {"status":"passed","reused_sha256":rec["sha256"],"bytes":rec["bytes"],
+            "transferred_by_cpu":True,"path":rec["path"]}
+
+
 @app.function(image=IMAGE,volumes={"/volume":h3.VOLUME},cpu=2,memory=4096,timeout=240,
               startup_timeout=300,min_containers=0,max_containers=1,buffer_containers=0,
               retries=0,scaledown_window=2,single_use_containers=True)
 def preflight():
-    if OUTPUT.exists() and any(OUTPUT.iterdir()):
-        raise FileExistsError("Source batch already exists")
+    existing_ice()
     precision,reason,paths,inventory=resolve_assets()
     command=serve_command(paths,precision,"/tmp/tela-source")
     subprocess.run(["tela","--help"],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.STDOUT,timeout=30)
@@ -295,10 +341,7 @@ def generate(expected):
     gpu=subprocess.check_output(["nvidia-smi","--query-gpu=name,memory.total,driver_version","--format=csv,noheader,nounits"],text=True).strip()
     if "\n" in gpu or "RTX PRO 6000" not in gpu:
         raise RuntimeError("Unexpected GPU "+gpu)
-    OUTPUT.mkdir(parents=True,exist_ok=True)
-    if any(OUTPUT.iterdir()):
-        raise FileExistsError("Source directory not empty")
-    results=[]; samples=[]; stop=threading.Event()
+    results=[existing_ice()]; samples=[]; stop=threading.Event()
     def monitor():
         while not stop.is_set():
             try:
@@ -324,7 +367,7 @@ def generate(expected):
             else: raise TimeoutError("Tela startup deadline")
             startup=time.perf_counter()-start
             print("SOURCE_READY",json.dumps({"gpu":gpu,"precision":precision,"seconds":startup}),flush=True)
-            for shot in SHOTS:
+            for shot in SHOTS[1:]:
                 if time.perf_counter()-start>SECONDS_LIMIT-90:
                     raise TimeoutError("Batch budget exhausted")
                 t=time.perf_counter()
@@ -372,15 +415,15 @@ def generate(expected):
                   "gpu":gpu,"startup_seconds":startup,"total_seconds":time.perf_counter()-start,
                   "sampled_peak_vram_mib":max(samples) if samples else None,"gpu_samples":len(samples),
                   "cache_fingerprint":expected["fingerprint"],"request_digest":expected["request_digest"]}
-        if len(results)!=1: raise RuntimeError("Expected exactly one semantic sample")
-        temporary_manifest=OUTPUT/"manifest.json.part"
+        if len(results)!=10: raise RuntimeError("Expected accepted Iceland and nine new outputs")
+        temporary_manifest=OUTPUT/"candidate-manifest.json.part"
         with temporary_manifest.open("x",encoding="utf-8") as f:
             json.dump(manifest,f,indent=2,ensure_ascii=False)
             f.flush(); os.fsync(f.fileno())
-        os.replace(temporary_manifest,OUTPUT/"manifest.json")
+        os.replace(temporary_manifest,OUTPUT/"candidate-manifest.json")
         h3.VOLUME.commit()
-        return {"status":"visual_review_required","manifest_path":RESULT_DIR+"/manifest.json",
-                "manifest_sha256":h3.file_sha(OUTPUT/"manifest.json"),"files":results,
+        return {"status":"visual_review_required","manifest_path":RESULT_DIR+"/candidate-manifest.json",
+                "manifest_sha256":h3.file_sha(OUTPUT/"candidate-manifest.json"),"files":results,
                 "gpu":gpu,"startup_seconds":startup,"total_seconds":manifest["total_seconds"],
                 "sampled_peak_vram_mib":manifest["sampled_peak_vram_mib"],"configuration":manifest["configuration"]}
     except BaseException as exc:
@@ -398,7 +441,7 @@ def generate(expected):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--phase",choices=("encoder-prepare","preflight","gpu"),required=True)
+    p.add_argument("--phase",choices=("reuse-ice","preflight","gpu","encoder-prepare"),required=True)
     p.add_argument("--receipt",type=Path,required=True)
     p.add_argument("--execute",action="store_true")
     args=p.parse_args()
@@ -415,13 +458,13 @@ def main():
         raise RuntimeError("CPU preflight must pass")
     with modal.enable_output(),app.run(environment_name="main"):
         print("APP_ID",app.app_id,flush=True)
-        call=generate.spawn(expected) if args.phase=="gpu" else (prepare_encoder.spawn() if args.phase=="encoder-prepare" else preflight.spawn())
+        call=generate.spawn(expected) if args.phase=="gpu" else (prepare_encoder.spawn() if args.phase=="encoder-prepare" else (reuse_ice.spawn() if args.phase=="reuse-ice" else preflight.spawn()))
         print("CALL_ID",call.object_id,flush=True)
         try: result=call.get(timeout=SECONDS_LIMIT+180 if args.phase=="gpu" else (1500 if args.phase=="encoder-prepare" else 300))
         except BaseException:
             call.cancel(terminate_containers=True); raise
     result.update(app_id=app.app_id,call_id=call.object_id)
-    if args.phase in {"encoder-prepare","preflight"}:
+    if args.phase in {"encoder-prepare","preflight","reuse-ice"}:
         with args.receipt.open("x",encoding="utf-8") as f: json.dump(result,f,indent=2)
     print("RESULT",json.dumps(result,ensure_ascii=False),flush=True)
 
