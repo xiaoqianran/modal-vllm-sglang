@@ -246,8 +246,9 @@ NVIDIA Linux AMD64 manifest is the official
 It changes only the base image and acceptance-profile environment marker;
 model, cache namespace, exact native flags and build commands are unchanged.
 Production `model.json` remains pinned to the previous 13.4 environment.
-The new profile rejects GPU acceptance at both local and remote entrypoints
-and registers no GPU requirement. It does not deploy any service.
+The new profile defaults to CPU-only at both local and remote entrypoints
+and registers no GPU requirement unless explicitly authorized for a bounded
+one-shot diagnostic. It does not deploy any service.
 
 CPU-only commands on PowerShell (use existing, authorized Modal profile):
 
@@ -264,8 +265,8 @@ the payload again. The variant checks the exact native source/version, CUDA
 release, GCC/glibc, dynamic cuBLAS ABI loading, binary SHA/symbol table,
 official pack metadata, native argument parser and CPU-only control/exit
 fixtures. It does not establish that the prior SIGSEGV is repaired; a later
-GPU acceptance would require a separate explicit authorization and deliberate
-removal of the CPU-only guard.
+GPU acceptance requires separate explicit authorization and a matching
+CPU-verification receipt. No service uses the alternate environment by default.
 
 ### Actual CPU-only acceptance, 2026-12-28
 
@@ -307,3 +308,62 @@ account containers empty; the validated 158.76GB pack remains in model-store.
 No new GPU test, real model load, or throughput was performed. This establishes
 a reproducible CPU-built alternative but not a fix for the earlier native
 startup SIGSEGV. The previous production profile remains unchanged.
+
+### One separately authorized GPU comparison on CUDA13.0.2, 2026-12-28
+
+The owner subsequently authorized a single bounded diagnostic GPU call.
+The opt-in gate additionally verifies the exact CPU-proven native binary SHA
+on the actual remote worker; absent the explicit one-shot approval marker
+the alternate profile still has no GPU reservation and refuses GPU calls.
+Default production `model.json` was not changed. No model re-download,
+large-image rebuild, persistent service or automatic retry occurred.
+
+App `ap-uswekdnEKofu14zm4TJ1p1`, call
+`fc-01MAY34391RTFDG996QF0DJKVR`, 18:28:41–18:28:58 CST. Same standard
+NVFP4 pack and fingerprint, same pinned source, same PRO6000 Blackwell
+Server Edition 97,887 MiB/driver620.70.10, 8192 FP16 KV, slot1, spec8,
+suffix-draft0, RAM PLE; rebuilt official-release toolkit13.0.2 compared
+with the earlier toolkit13.4.3 recipe.
+
+| Observation | CUDA13.4.92 | CUDA13.0.88 (13.0.2 toolkit) |
+| --- | ---: | ---: |
+| Basic CUDA context + 64B mapped allocation probe | PASS, 0.302s | PASS, 0.223s |
+| Native GPU memory plan | PASS, 2.281s | PASS, 1.076s |
+| Planned VRAM bytes / expert count | 92,068,497,572 / 20,992 | identical |
+| Planned Engram host bytes | 63,360,615,936 | identical |
+| Native engine child | SIGSEGV (-11), before READY | SIGSEGV (-11), before READY |
+| Function elapsed | 5.401s | 5.602s |
+| Peak sampled VRAM | 559MiB | 559MiB |
+| Peak sampled cgroup RAM | 1153MiB | 1124MiB |
+| Actual generation or speed | Not available | Not available |
+
+Both native logs contain only Linux CUDA version and detected GPU lines.
+The CUDA13.0.2 HTTP server exposed loaded=false and the diagnostic stopped
+without sending an inference request; no child auto-restart. GPU allocation
+was released after one call, app stopped/tasks0, owned and account containers
+empty. Neither native log contains a useful backtrace or program counter,
+and no core was saved. A native stack cannot be recovered from the now-stopped
+container.
+
+**Conclusion:** matching the official release toolkit did not fix this
+reproducible fault. It rules out a simple switch from 13.4 to 13.0.2 as a
+sufficient remedy, not every possible driver/engine interaction. Native plan
+and simple CUDA calls remain healthy; the unresolved fault is after GPU
+detection and before the first model weight-loading log. The previous source
+boundary analysis in this document still applies. The precise future diagnosis
+would be targeted native symbols and markers before/after
+`wait_abort_try_init`, memory watchdog preparation, GGUF validation and
+`Loader::prepare`'s CUDA stream/event calls, then individual Hy4 planning
+stages. It needs a new separately authorized test; we do not recompile or
+start another GPU here.
+
+Result JSON SHA-256:
+`3a094d4b68ecc20d1e063ccb23575592ec968fbc73d132ae2552fb9bd4b5d660`.
+Raw log SHA-256:
+`2a784a223dafe3d2abe7e50acc34653d8eeace3b1b168699edb7be8cb455d730`.
+
+Offline entrypoint regression: the native control-flow fixtures run both
+profiles (pass, probe/plan signal/refusal/timeout, malformed plan and
+unloaded server), assert no continuation after failure, and confirm a stale
+or mismatched CUDA13.0.2 binary receipt is rejected before spawn.
+No further GPU authorized or started.

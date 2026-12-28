@@ -52,3 +52,21 @@ No claim is made that CUDA13.4 or host memlock is the direct cause.
 No model-specific source modification was applied; only diagnostic
 logging of the existing native startup exit status and argv was added
 to the Python server.
+
+## Follow-up: official release CUDA13.0.2 also reproduces
+
+Same pinned Basalt source and model-only build flags, NVIDIA official
+CUDA13.0.2 devel Ubuntu24.04 base, actual nvcc13.0.88 and driver620.70.10.
+The same physical GPU model and standard pack verified, actual binary SHA
+9f9684be887c93c20216d123ba69517a69df90022d5011f90362ba350ec30cf4.
+
+Basic CUDA probe passed (0.223s); native memory plan also passed (1.076s),
+identical 20,992 experts and planned GPU/Engram sizes. The actual native
+engine still exited -11 immediately following Linux CUDA driver13.5 /
+runtime13.0 and GPU detection, without READY or any weight-loading progress.
+Peak observed GPU usage559MiB, cgroup RAM1124MiB, entire invocation5.602s.
+The strict HTTP acceptance saw loaded=false and stopped the server without
+any inference requests. No stack or core available. Both toolkits therefore
+show the same failure boundary. An actual fault instruction and a targeted
+native diagnostic are still needed; changing to the official toolkit is
+not sufficient. No further test was performed.

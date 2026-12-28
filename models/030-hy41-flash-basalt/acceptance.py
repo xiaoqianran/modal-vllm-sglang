@@ -29,6 +29,7 @@ if not CONFIG.is_file():
     CONFIG = Path(__file__).with_name("model.json")
 BASE_SPEC = validate(json.loads(CONFIG.read_text(encoding="utf-8")))
 PROFILE = os.environ.get("HY41_CUDA_PROFILE","default")
+CUDA1302_GPU_APPROVED = os.environ.get("HY41_CUDA_GPU_APPROVED")=="1"
 if PROFILE not in ("default","cuda1302"):
     raise ValueError("HY41_CUDA_PROFILE must be default or cuda1302")
 VARIANT = Path("/opt/hy41-cuda1302.json")
@@ -48,7 +49,9 @@ SIZE = 158758767345
 SHA = "42674d2f959a6d58eefc5b0c3e20f8ebad08a1a5c901623c761bf328befe44eb"
 COMMIT = "45e8a619fe1e4af994dc02286d91049dcde74857"
 ENGINE = "/opt/basalt/bin/basalt"
-app = modal.App("030-hy41-flash-basalt-" + ("cuda1302-cpu" if PROFILE=="cuda1302" else "acceptance"))
+app = modal.App("030-hy41-flash-basalt-" + (
+    ("cuda1302-gpu-diagnostic" if CUDA1302_GPU_APPROVED else "cuda1302-cpu")
+    if PROFILE=="cuda1302" else "acceptance"))
 probe_path = Path("/opt/hy41-cuda-probe.cu")
 if not probe_path.is_file(): probe_path = Path(__file__).with_name("cuda_probe.cu")
 probe_source = base64.b64encode(probe_path.read_bytes().replace(b"\r\n",b"\n")).decode("ascii")
@@ -245,12 +248,25 @@ def plan_native_argv(path):
             "--max-context","8192","--max-running","1","--spec","8","--suffix-draft","0","--ple-io","ram","--gpu-plan"]
 
 
-@app.function(image=image,volumes=model_mounts(SPEC),gpu=None if PROFILE=="cuda1302" else "RTX-PRO-6000",cpu=8,memory=131072,
+def require_gpu_permission(pre):
+    if PROFILE!="cuda1302": return
+    if not CUDA1302_GPU_APPROVED:
+        raise RuntimeError("CUDA13.0.2 acceptance profile is CPU-only without explicit one-shot approval")
+    abi=pre.get("abi",{})
+    if pre.get("cuda_profile")!="cuda1302" or abi.get("base_image")!=SPEC["image"] or abi.get("native_sha256")!="9f9684be887c93c20216d123ba69517a69df90022d5011f90362ba350ec30cf4":
+        raise ValueError("Use the exact CUDA13.0.2 CPU-verified binary receipt")
+
+@app.function(image=image,volumes=model_mounts(SPEC),
+              gpu=None if PROFILE=="cuda1302" and not CUDA1302_GPU_APPROVED else "RTX-PRO-6000",
+              env={"HY41_CUDA_GPU_APPROVED":"1"} if PROFILE=="cuda1302" and CUDA1302_GPU_APPROVED else {},
+              cpu=8,memory=131072,
               timeout=570,startup_timeout=30,min_containers=0,max_containers=1,buffer_containers=0,
               retries=0,single_use_containers=True,scaledown_window=2)
 def gpu_test(pre):
-    if PROFILE=="cuda1302": raise RuntimeError("CUDA13.0.2 acceptance profile is CPU-only")
+    require_gpu_permission(pre)
     started=time.monotonic(); deadline=started+550
+    if PROFILE=="cuda1302":
+        assert shell("sha256sum",ENGINE).split()[0]==pre["abi"]["native_sha256"],"CUDA13.0.2 native binary changed"
     assert pre["sha256"]==SHA and pre["source_commit"]==COMMIT
     assert "native startup exit: 42" in pre["native_failure_fixture"] and pre.get("cuda_probe_compiled") is True and pre.get("control_fixture_passed") is True, "Run fresh CPU diagnostics first"
     paths,fp=verify_cache(SPEC,phase="engine_start")
@@ -349,9 +365,10 @@ def main(stage:str="build", receipt:str="", cache_receipt:str=""):
         prior=json.loads(Path(cache_receipt).read_text(encoding="utf8"))
         x=preflight.remote(prior)
     elif stage=="gpu":
-        if PROFILE=="cuda1302": raise RuntimeError("CUDA13.0.2 acceptance profile is CPU-only")
+        if PROFILE=="cuda1302" and not CUDA1302_GPU_APPROVED: raise RuntimeError("CUDA13.0.2 acceptance profile is CPU-only without explicit one-shot approval")
         assert receipt,"Pass exact prior CPU receipt"
         prior=json.loads(Path(receipt).read_text(encoding="utf8"))
+        require_gpu_permission(prior)
         assert prior["sha256"]==SHA and prior["source_commit"]==COMMIT
         assert "native startup exit: 42" in prior["native_failure_fixture"] and prior.get("cuda_probe_compiled") is True and prior.get("control_fixture_passed") is True, "Run fresh CPU diagnostics first"
         call=gpu_test.spawn(prior); print("GPU_CALL",call.object_id,flush=True)
