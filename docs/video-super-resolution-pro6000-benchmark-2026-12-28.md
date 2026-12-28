@@ -1,0 +1,50 @@
+# PRO 6000 RelayVSR X4 双引擎基准（2026-12-28）
+
+本次是一次有界 A/B 实验，不是生产默认配置，也没有部署长期 GPU 服务。实现与原始提交单独归档于 [benchmark/relayvsr-ab-1228](https://github.com/xiaoqianran/modal-vllm-sglang/tree/benchmark/relayvsr-ab-1228)，[固定版本 2a85006](https://github.com/xiaoqianran/modal-vllm-sglang/tree/2a850068fac359d4fc6604a7dca86f3499ecc452)。
+
+## 条件
+
+- 源片：Tela v0.5.26 + Pika H3 Flex Ref2VA，已验证的 pruned INT8 DiT、BF16 文本编码器/LoRA、FP16 视频 VAE；LCM 6 步、CFG 1、固定 seed 31001–31010。并非 BF16 源片生成；两路超分才同为 BF16。
+- 10 国不同自然景观（冰岛、日本、瑞士、新西兰、挪威、智利、纳米比亚、加拿大、印度尼西亚、美国），均原生 1344×768、124 帧、24 FPS、5.166667 秒、静音 H.264 CRF12。
+- 两路使用相同十个源文件及同一 RelayVSR 原始 X4 权重 [kopper/RelayVSR@751954d](https://huggingface.co/kopper/RelayVSR/tree/751954dc8adf34aa1d636a39fc548b9089703c85)，BF16 Wan、FP32 Flash；Tela 834 个张量仅重命名和去除单维形状，原 tensor payload SHA-256 不变。两路 seed 42，不保证不同引擎的随机数/内核完全一致。
+- 原生 X4 5376×3072，统一 H.264 CRF0 yuv420p ultrafast 中间视频（相对 YUV420 表示无损）；中心裁 5376×3024（16:9），Lanczos 缩至 3840×2160，H.264 CRF18 fast yuv420p。无先插值至1080p再超分。
+- 各路实际 GPU：单张 NVIDIA RTX PRO 6000 Blackwell Server Edition（97,887 MiB，驱动 620.70.10）；Modal SDK 1.7.1，独立容器并行对照，不宣称同一物理 GPU。
+- Tela v0.6.1 cu134（归档 [runner](https://github.com/xiaoqianran/modal-vllm-sglang/blob/2a850068fac359d4fc6604a7dca86f3499ecc452/experiments/relayvsr_ab_tela.py)）；LightX2V 源码 a013679eae617b47e5db207b253d8f018297e172、PyTorch 2.11.0+cu130（[runner](https://github.com/xiaoqianran/modal-vllm-sglang/blob/2a850068fac359d4fc6604a7dca86f3499ecc452/models/012-lightx2v-relayvsr-x2-l40s/relayvsr_x4_ab.py)）。
+- 模型源 SHA-256：Wan `638acb6a27c17ba87b2e66a1770f17e61a99ad87cfff6fa3d3e05c2d57f2eb98`；Flash `7b8b8c99275fd5c4501b0589cc7b4c4506456a5df83160ef4e207e147b30f714`。Tela 重封装原 tensor payload SHA-256 `b28169bd7501f7411a7db1f29c7ed8531fe2b27b8b3674eb2108bb8e72fdaaf8`。
+
+## 实测
+
+| 指标 | Pika H3 源片 | Tela RelayVSR X4 | LightX2V RelayVSR X4 |
+|---|---:|---:|---:|
+| 已验证片数 | 10/10 | 10/10 | 10/10 |
+| 首片单次生成/原生渲染 | 41.698 s | 12.861 s | 40.335 s |
+| 热片第 2–10 片中位 | 41.234 s | **12.951 s** | 18.373 s |
+| 全部 10 片渲染合计 | 413.596 s | 129.155 s | 205.689 s |
+| 4K 后处理/编码中位（10片） | — | 7.983 s | 8.411 s |
+| 函数内部批次 wall | 509.444 s | 154.940 s | 491.661 s |
+| App 创建至停止 wall | 530 s | 184 s | 518 s |
+| nvidia-smi 峰值显存 | 26,604 MiB | 22,516 MiB | 37,459 MiB |
+| 最终视频字节总量 | 81,775,192 | 208,299,085 | 207,193,603 |
+| GPU-only 按 App wall 粗估 | $0.499 | $0.173 | $0.488 |
+
+计时边界：
+
+- 源片函数进入至服务器 ready 65.305 s，单片时间含请求、取回及本地检查，批次 wall 至服务器退出、最终 manifest 提交前。
+- Tela 单一原生进程 `--guides`，首片含启动阶段 21.742 s，最后原生片于 CLI 启动后 138.037 s 完成；全部 30 层常驻（streamed_blocks=0/30），CUDA Graph 因 dynamic layout 未启用。DiT / Flash 解码中位分别 5.584 / 6.988 s，resize 与下一片原生推理重叠。函数内部批次 wall 不含前置源文件验签；单次本地 Modal CLI 调用总 195.005 s。
+- LightX2V 模型常驻初始化 26.835 s（权重及源校验之后），首片含首次延迟编译，后续复用 runner；配置 use_compile=true、warmup=false、clip_len=16、queue_size=8、CPU offload=false。函数内部批次 wall 含权重和源验证、模型启动、各片顺序渲染/探针/4K编码/哈希/提交及 runner 关闭，最终 manifest 提交前。
+- 本次热片中位 Tela / LightX2V = 12.951 / 18.373 s，观察到约 **1.42 倍**原生处理速度差，峰值显存少 14,943 MiB（约 14.59 GiB）。两路的批次计时边界、编译、后处理重叠、GPU 物理容器均不同，不能把批次 wall 比值当作纯引擎加速比。
+- 费用按 [Modal 公示价格](https://modal.com/pricing) RTX PRO 6000 $0.000942/s × App 生命周期 wall 的 GPU-only 粗估，合计约 $1.16；非实际 GPU 计费秒数或账单，CPU、内存、权重准备、存储、网络费用另计。
+
+## 验收证据与释放
+
+全部最终视频保持124帧、24 FPS、静音，分别通过输出探针及 manifest 的尺寸、字节数和 SHA-256 校验。以下均为现有 Modal model-store V2 中的私有实验产物，不将媒体或权重提交 Git。
+
+| manifest 路径（相对 Volume） | SHA-256 |
+|---|---|
+| `inference/model-results/relayvsr-ab-1228/source/manifest.json` | `631a9c662cbb051629a735f43eab862b446b804ca70ba32098a8a9911c15eaca` |
+| `inference/model-results/relayvsr-ab-1228/tela/manifest.json` | `5d29fd3b677f25a85ecfcc6b0a38d66005a68f85169440d2198281408dbeceb2` |
+| `inference/model-results/relayvsr-ab-1228/lightx2v/manifest.json` | `2d104664942369c5a0cc95ed87575bfaea0580fc5b97f395b246eb4345436e66` |
+
+三次用户授权短命 GPU App 均独立复核 stopped，各自容器列表为空，账号容器列表亦为空：源 `ap-v1S9PNtiDEmaMH7rqYWIdk`，Tela `ap-96BzCpJekUftLCv1jbNrVs`，LightX2V `ap-zfeLP5yYEoDQOOjR2Ya64j`。无额外 GPU 重试、无长期部署，保留权重缓存和三组视频。
+
+本记录仅证明所列输入和配置的真实工程验收及性能差异。没有对应高清真值或独立视觉质量评测，不能据速度、显存、文件大小或同源权重推断画质优劣；画质对照另行记录。
