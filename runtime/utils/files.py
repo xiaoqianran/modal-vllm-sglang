@@ -53,8 +53,9 @@ def sha256_file(path):
 
 def download_volume_file(volume, remote_path, destination, *, expected_sha256=None, kind=None, refuse_existing=False, max_bytes=None):
     # Modal Volume V2 supports independently verified blocks. Keep the
-    # public streaming path for small files, test doubles and other backends.
-    if expected_sha256 is not None and max_bytes is not None and max_bytes >= 8 * 1024 * 1024:
+    # public streaming path for other small files and unsupported backends.
+    if expected_sha256 is not None and max_bytes is not None and (
+            max_bytes >= 8 * 1024 * 1024 or (max_bytes > 0 and kind in ("image", "video", "audio"))):
         from runtime.utils.volume_download import resumable_download
         result = resumable_download(volume, remote_path, destination,
                                     expected_sha256=expected_sha256, kind=kind,

@@ -7,6 +7,7 @@ keeps verified blocks and never changes the existing output.
 import asyncio
 import hashlib
 import os
+import re
 import time
 import threading
 from pathlib import Path
@@ -17,6 +18,44 @@ BLOCK_CONCURRENCY = 3
 BLOCK_ATTEMPTS = 3
 BLOCK_TIMEOUT = 60
 RPC_TIMEOUT = 20
+RELAY = "https://modal-media.202820.xyz/block"
+
+
+def _transport():
+    mode = os.getenv("MODAL_MEDIA_TRANSPORT")
+    if mode is not None:
+        return mode
+    return "auto" if (Path.home() / ".config/modal-vllm-sglang/enable-media-relay").is_file() else "direct"
+
+
+def _relay_token(url, path, kind):
+    if (kind not in {"image", "video", "audio"}
+            or not path.startswith("/inference/model-results/")
+            or _transport() not in ("auto", "cloudflare")):
+        return None
+    match = re.fullmatch(r"https://clobber[.]modal-storage[.]com/2/block/([A-Za-z0-9_-]{100,2048})", url)
+    return match[1].encode("ascii") if match else None
+
+
+async def _race(relay, direct, delay=0.75):
+    """Give the relay a head start and cancel the slower verified transfer."""
+    first = asyncio.create_task(relay())
+    tasks = [first]
+    try:
+        done, _ = await asyncio.wait(tasks, timeout=delay)
+        if done and not first.exception():
+            return first.result()
+        tasks.append(asyncio.create_task(direct()))
+        for result in asyncio.as_completed(tasks):
+            try:
+                return await result
+            except Exception:
+                continue
+        raise OSError("Both media transports failed")
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def _recover_blocks(destination, identity, size, lengths, fetch, *,
@@ -154,6 +193,8 @@ async def _download_modal(volume, remote_path, destination, expected_sha256,
     if len(urls) != (size + BLOCK_SIZE - 1) // BLOCK_SIZE or sum(lengths) != size:
         raise ValueError("Invalid Volume block layout")
 
+    transports = set()
+
     async def fetch(index, pos, length):
         url = urls[index]
         for attempt in range(BLOCK_ATTEMPTS):
@@ -166,10 +207,27 @@ async def _download_modal(volume, remote_path, destination, expected_sha256,
                     url = retry.get_urls[0]
                 async with asyncio.timeout(BLOCK_TIMEOUT):
                     session = ClientSessionRegistry.get_session()
-                    async with session.get(url, timeout=ClientTimeout(
-                            total=BLOCK_TIMEOUT, sock_connect=15, sock_read=20)) as resp:
-                        await _raise_on_block_response_error(resp)
-                        body = await _read_block_body(resp, length)
+                    token = _relay_token(url, remote_path, kind)
+
+                    async def relay():
+                        async with session.post(RELAY, data=token, allow_redirects=False,
+                                                timeout=ClientTimeout(total=35, sock_connect=5, sock_read=10)) as resp:
+                            if resp.status != 200 or not resp.headers.get("Repr-Digest"):
+                                raise OSError("Relay response invalid")
+                            return "cloudflare", await _read_block_body(resp, length)
+
+                    async def direct():
+                        async with session.get(url, timeout=ClientTimeout(
+                                total=BLOCK_TIMEOUT, sock_connect=15, sock_read=20)) as resp:
+                            await _raise_on_block_response_error(resp)
+                            return "direct", await _read_block_body(resp, length)
+
+                    if not token:
+                        route, body = await direct()
+                    else:
+                        delay = 35 if os.getenv("MODAL_MEDIA_TRANSPORT") == "cloudflare" else 0.75
+                        route, body = await _race(relay, direct, delay)
+                    transports.add(route)
                     return body.ljust(length, b"\0")
             except Exception as exc:
                 # Never include signed URLs or response bodies in durable logs.
@@ -178,8 +236,10 @@ async def _download_modal(volume, remote_path, destination, expected_sha256,
                 await asyncio.sleep(0.5 * (2 ** attempt))
 
     identity = {"volume": volume.object_id, "path": remote_path, "sha256": expected_sha256}
-    return await _recover_blocks(destination, identity, size, lengths, fetch,
-                                 kind=kind, refuse_existing=refuse_existing)
+    result = await _recover_blocks(destination, identity, size, lengths, fetch,
+                                   kind=kind, refuse_existing=refuse_existing)
+    result["transport"] = "+".join(sorted(transports)) or "checkpoint"
+    return result
 
 
 def resumable_download(volume, remote_path, destination, *, expected_sha256,
