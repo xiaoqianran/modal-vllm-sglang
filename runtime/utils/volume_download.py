@@ -21,6 +21,35 @@ RPC_TIMEOUT = 20
 RELAY = "https://modal-media.202820.xyz/block"
 
 
+PROFILE = Path.home() / ".config/modal-vllm-sglang"
+
+
+def _policy(kind):
+    try:
+        record = read_json(PROFILE / f"routes-{kind}.json")
+        if 0 <= time.time() - record["time"] < 1800 and type(record["width"]) is int and record["width"] in (1, 2, 4, 8, 16):
+            return record["width"], record["route"] == "direct"
+    except (OSError, TypeError, KeyError, ValueError):
+        pass
+    return 8, False
+
+
+def _width(width, speed, failed):
+    if failed or speed < 1:
+        return max(1, width // 2)
+    return min(16, width * 2) if speed > 3 else width
+
+
+def _cache_headers(sha, index):
+    try:
+        key = (PROFILE / "relay-cache.key").read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
+        return {}
+    if not re.fullmatch("[0-9A-Fa-f]{64}", key):
+        return {}
+    return {"Authorization": "Bearer " + key, "X-Media-Block": f"{sha}-{index}"}
+
+
 def _transport():
     mode = os.getenv("MODAL_MEDIA_TRANSPORT")
     if mode is not None:
@@ -37,12 +66,15 @@ def _relay_token(url, path, kind):
     return match[1].encode("ascii") if match else None
 
 
-async def _race(relay, direct, delay=0.75):
+async def _race(relay, direct, delay=0.75, receiving=None):
     """Give the relay a head start and cancel the slower verified transfer."""
     first = asyncio.create_task(relay())
     tasks = [first]
     try:
         done, _ = await asyncio.wait(tasks, timeout=delay)
+        if not done and receiving is not None and receiving.is_set():
+            # A healthy response is already streaming. Hedge only a straggler.
+            done, _ = await asyncio.wait(tasks, timeout=5)
         if done and not first.exception():
             return first.result()
         tasks.append(asyncio.create_task(direct()))
@@ -170,6 +202,7 @@ async def _download_modal(volume, remote_path, destination, expected_sha256,
     from modal._utils.http_utils import ClientSessionRegistry
     from modal_proto import api_pb2
 
+    started = time.perf_counter()
     async def manifest(start=0, length=0):
         request = api_pb2.VolumeGetFile2Request(
             volume_id=volume.object_id, path=remote_path, start=start, len=length,
@@ -193,9 +226,17 @@ async def _download_modal(volume, remote_path, destination, expected_sha256,
     if len(urls) != (size + BLOCK_SIZE - 1) // BLOCK_SIZE or sum(lengths) != size:
         raise ValueError("Invalid Volume block layout")
 
+    manifest_ms = round((time.perf_counter() - started) * 1000)
+    eligible = bool(_relay_token(urls[0], remote_path, kind))
+    width, prefer_direct = _policy(kind) if eligible else (BLOCK_CONCURRENCY, False)
+    # Modal owns and closes this pooled aiohttp session. Never create a session per block.
+    session = ClientSessionRegistry.get_session()
+    samples = []
+    retries = 0
     transports = set()
 
     async def fetch(index, pos, length):
+        nonlocal retries
         url = urls[index]
         for attempt in range(BLOCK_ATTEMPTS):
             try:
@@ -206,30 +247,43 @@ async def _download_modal(volume, remote_path, destination, expected_sha256,
                         raise ValueError("Invalid Volume retry range")
                     url = retry.get_urls[0]
                 async with asyncio.timeout(BLOCK_TIMEOUT):
-                    session = ClientSessionRegistry.get_session()
+                    receiving = asyncio.Event()
                     token = _relay_token(url, remote_path, kind)
 
+                    async def read(resp, route):
+                        await _raise_on_block_response_error(resp)
+                        receiving.set()
+                        headers_ms = round((time.perf_counter() - started) * 1000)
+                        body = await _read_block_body(resp, length)
+                        samples.append((route, headers_ms, resp.headers.get("X-Media-Cache"),
+                                        resp.headers.get("Server-Timing"), resp.headers.get("X-Media-Colo")))
+                        return route, body
+
                     async def relay():
-                        async with session.post(RELAY, data=token, allow_redirects=False,
+                        headers = {} if attempt else _cache_headers(expected_sha256, index)
+                        async with session.post(RELAY, data=token, headers=headers, allow_redirects=False,
                                                 timeout=ClientTimeout(total=35, sock_connect=5, sock_read=10)) as resp:
                             if resp.status != 200 or not resp.headers.get("Repr-Digest"):
                                 raise OSError("Relay response invalid")
-                            return "cloudflare", await _read_block_body(resp, length)
+                            return await read(resp, "cloudflare")
 
                     async def direct():
                         async with session.get(url, timeout=ClientTimeout(
                                 total=BLOCK_TIMEOUT, sock_connect=15, sock_read=20)) as resp:
-                            await _raise_on_block_response_error(resp)
-                            return "direct", await _read_block_body(resp, length)
+                            return await read(resp, "direct")
 
                     if not token:
                         route, body = await direct()
+                    elif _transport() == "cloudflare":
+                        route, body = await _race(relay, direct, 35)
+                    elif prefer_direct:
+                        route, body = await _race(direct, relay, 1.25, receiving)
                     else:
-                        delay = 35 if os.getenv("MODAL_MEDIA_TRANSPORT") == "cloudflare" else 0.75
-                        route, body = await _race(relay, direct, delay)
+                        route, body = await _race(relay, direct, 1.25, receiving)
                     transports.add(route)
                     return body.ljust(length, b"\0")
             except Exception as exc:
+                retries += 1
                 # Never include signed URLs or response bodies in durable logs.
                 if attempt + 1 == BLOCK_ATTEMPTS:
                     raise OSError(f"Volume block {index} failed: {type(exc).__name__}") from None
@@ -237,8 +291,25 @@ async def _download_modal(volume, remote_path, destination, expected_sha256,
 
     identity = {"volume": volume.object_id, "path": remote_path, "sha256": expected_sha256}
     result = await _recover_blocks(destination, identity, size, lengths, fetch,
-                                   kind=kind, refuse_existing=refuse_existing)
+                                   kind=kind, refuse_existing=refuse_existing, concurrency=width)
     result["transport"] = "+".join(sorted(transports)) or "checkpoint"
+    result.update(total_ms=round((time.perf_counter() - started) * 1000),
+                  manifest_ms=manifest_ms, concurrency=min(width, len(lengths)), retries=retries,
+                  headers_ms=min((x[1] for x in samples), default=None),
+                  cache_hits=sum(x[2] == "hit" for x in samples),
+                  cache_misses=sum(x[2] == "miss" for x in samples),
+                  edge=sorted({x[4] for x in samples if x[4]}),
+                  server_timing=[x[3] for x in samples if x[3]][:16])
+    if eligible and samples and _transport() == "auto":
+        wins = sum(x[0] == "direct" for x in samples)
+        next_width = _width(width, result["mib_per_second"], retries) if len(lengths) > 1 else width
+        try:
+            atomic_json(PROFILE / f"routes-{kind}.json",
+                        {"time": time.time(), "width": next_width,
+                         "route": "direct" if wins * 2 > len(samples) else "cloudflare",
+                         "mib_s": result["mib_per_second"]})
+        except OSError:
+            pass
     return result
 
 

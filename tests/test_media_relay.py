@@ -33,3 +33,43 @@ def test_race():
     assert stopped
     with pytest.raises(OSError):
         asyncio.run(_race(bad, bad))
+
+
+def test_profile_expiry_and_bounds(monkeypatch, tmp_path):
+    from runtime.utils import volume_download as v
+    monkeypatch.setattr(v, "PROFILE", tmp_path)
+    assert v._policy("video") == (8, False)
+    path = tmp_path / "routes-video.json"
+    v.atomic_json(path, {"time": v.time.time(), "width": 2, "route": "direct"})
+    assert v._policy("video") == (2, True)
+    v.atomic_json(path, {"time": v.time.time() - 1801, "width": 2, "route": "direct"})
+    assert v._policy("video") == (8, False)
+    path.write_text("{bad")
+    assert v._policy("video") == (8, False)
+    assert [v._width(n, 5, False) for n in (1, 2, 4, 8, 16)] == [2, 4, 8, 16, 16]
+    assert v._width(8, 5, True) == 4
+    assert v._width(1, 0.1, False) == 1
+
+
+def test_cache_requires_local_key(monkeypatch, tmp_path):
+    from runtime.utils import volume_download as v
+    monkeypatch.setattr(v, "PROFILE", tmp_path)
+    assert not v._cache_headers("f"*64, 0)
+    path = tmp_path / "relay-cache.key"
+    path.write_text("invalid")
+    assert not v._cache_headers("f"*64, 0)
+    path.write_text("a"*64)
+    assert v._cache_headers("f"*64, 2)["X-Media-Block"] == "f"*64 + "-2"
+
+
+def test_streaming_prevents_redundant_transfer():
+    async def run():
+        receiving = asyncio.Event()
+        async def first():
+            receiving.set()
+            await asyncio.sleep(0.03)
+            return "ok"
+        async def backup():
+            pytest.fail("unnecessary parallel download")
+        return await _race(first, backup, 0.005, receiving)
+    assert asyncio.run(run()) == "ok"
