@@ -1,0 +1,73 @@
+{
+  "service": "worldcrafter-shared",
+  "service_directory": "029-worldcrafter",
+  "app_name": "029-worldcrafter-shared",
+  "model": "TencentARC/WorldCrafter-Fast",
+  "revision": "d2ac12a654f8cafde4cb2e0ae7d5127ce2624939",
+  "model_storage": "shared",
+  "volume_name": "model-store",
+  "cache_directory": "/data/models/029-worldcrafter-shared",
+  "hf_secret_name": "huggingface-secret",
+  "gpu": "RTX-PRO-6000",
+  "cpu": 8,
+  "memory": 131072,
+  "timeout": 1800,
+  "startup_timeout": 300,
+  "scaledown_window": 2,
+  "max_containers": 1,
+  "memory_snapshot": "off",
+  "kind": "video",
+  "operation": "i2v",
+  "command": [
+    "worldcrafter",
+    "--model-type",
+    "fast"
+  ],
+  "image": "debian_slim",
+  "python_version": "3.11",
+  "uv_packages": [
+    "uv"
+  ],
+  "research_only": true,
+  "cache": {
+    "mode": "hf",
+    "allow_patterns": [
+      "repencoder/config.json",
+      "repencoder/manifest.json",
+      "repencoder/model.safetensors",
+      "scheduler/scheduler_config.json",
+      "text_encoder/config.json",
+      "text_encoder/model-00001-of-00005.safetensors",
+      "text_encoder/model-00002-of-00005.safetensors",
+      "text_encoder/model-00003-of-00005.safetensors",
+      "text_encoder/model-00004-of-00005.safetensors",
+      "text_encoder/model-00005-of-00005.safetensors",
+      "text_encoder/model.safetensors.index.json",
+      "tokenizer/special_tokens_map.json",
+      "tokenizer/spiece.model",
+      "tokenizer/tokenizer.json",
+      "tokenizer/tokenizer_config.json",
+      "vae/config.json",
+      "vae/diffusion_pytorch_model.safetensors"
+    ],
+    "required_files": [
+      "repencoder/config.json",
+      "repencoder/manifest.json",
+      "repencoder/model.safetensors",
+      "scheduler/scheduler_config.json",
+      "text_encoder/config.json",
+      "text_encoder/model-00001-of-00005.safetensors",
+      "text_encoder/model-00002-of-00005.safetensors",
+      "text_encoder/model-00003-of-00005.safetensors",
+      "text_encoder/model-00004-of-00005.safetensors",
+      "text_encoder/model-00005-of-00005.safetensors",
+      "text_encoder/model.safetensors.index.json",
+      "tokenizer/special_tokens_map.json",
+      "tokenizer/spiece.model",
+      "tokenizer/tokenizer.json",
+      "tokenizer/tokenizer_config.json",
+      "vae/config.json",
+      "vae/diffusion_pytorch_model.safetensors"
+    ]
+  }
+}

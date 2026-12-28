@@ -6,6 +6,8 @@
 
 [022 Muse Glimmer 1.5 30B · Basalt](models/022-muse-glimmer-15-basalt/README.md)：单 RTX PRO 6000，原生 NVFP4 + DFlash 2，多模态理解（真实单卡验收通过，未持久部署）。
 
+[029 WorldCrafter Base/Fast](models/029-worldcrafter/README.md)：原生单卡离线世界模型（仅限学术研究，候选，尚未完成 GPU 验收）。
+
 ### 统一管理命令
 
 在仓库根目录执行 `uv sync`。以下示例只查询本地配置或预览操作。
