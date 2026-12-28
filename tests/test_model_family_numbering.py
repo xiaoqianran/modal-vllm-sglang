@@ -53,8 +53,9 @@ def test_numeric_defaults_and_independent_candidate_boundaries():
     for selector in ("018", "021", "010", "011"):
         with pytest.raises(ValueError):
             catalog(selector)
-    assert all(family_number(p.name) in LEGACY_GROUPS.values()
-               for p in (ROOT / "models").iterdir() if p.is_dir() and p.name != "__pycache__")
+    # The fixed legacy mapping covers historical families, never future IDs.
+    assert set(LEGACY_GROUPS.values()) <= {family_number(p.name)
+               for p in (ROOT / "models").iterdir() if p.is_dir() and p.name != "__pycache__"}
 
 
 def _write(root, directory, service, model, profile=None):

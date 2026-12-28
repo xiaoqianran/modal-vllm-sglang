@@ -1,0 +1,47 @@
+# Lumine2 · 官方 SASH（language-005）
+
+单独状态会话服务，使用 [官方 SASH 源码](https://github.com/LumineResearch/Lumine2/tree/0faaf2ad8dc688fd5b193726e64d4433900103c0/server) 和 [官方原始 checkpoint](https://huggingface.co/LumineResearch/Lumine2/tree/64536d015fde3c5b519b05b314ada4c64beb646f)，不是 vLLM/SGLang/通用聊天模型。Apache-2.0；基于 Qwen3.5-9B（约 9.65B），四个原始 safetensors 约19.31 GB，在引擎启动时由官方引擎执行 FP8 权重量化，FP8 KV、MTP 和两时间尺度记忆保持原生实现。
+
+## 默认配置
+
+- 单 RTX PRO 6000（SM120）；CUDA 13.0.2 devel 官方不可变 amd64 OCI、Python 3.13、PyTorch 2.12.0 cu130、torchvision 0.27.0，官方项目依赖使用 uv 安装。
+- 编译环境包含 SM120 和 Ada SM89 所需架构（FlashAttention SM80/SM120）；官方支持 Ada，但本仓库尚未在 L40S 测试，需明确修改 `gpu` 并单独验证，不自动切换。H100 官方 FA3 路线需要额外 hopper 安装，不作为自动回退；B200/B300 未验证。
+- 128K（131072 tokens），FP8 KV，TP=1，Adaptive Thinking，120 帧（约24秒），15 次思考历史，120 步强制思考，10 秒无请求后下一轮重置（官方 API 默认）。模型权重通过统一 modal-benchmark CPU 下载器写入共享 Volume V2；GPU 仅核验并离线加载。
+- min_containers=0、max_containers=1，60 秒不使用允许缩容；两 HTTP 输入槽只为并行 health/冲突请求，SASH 原生锁保证仅一个活跃推理。容器退出、服务重启、系统提示变化或 reset 都会丢失会话；不能承诺跨冷启动恢复。部署时先停客户端，新版本用 recreate。
+- 原生 Modal Proxy Auth 在容器启动前验证；不设置应用层低强度公共密码。**同一部署只能绑定一个可信游戏客户端/会话**；同一个 workspace token 下多个客户并不隔离。不要加入通用多用户语言网关、媒体队列或批量任务；未来合并该网关必须排除 `stateful_session: true`。若要多客户端，分别隔离服务部署，不共享缓存会话。
+
+## 操作（先计划，后显式执行）
+
+```powershell
+uv run python run.py inspect language-005
+uv run python run.py download language-005                         # 本地下载计划，无云端
+uv run python run.py deploy language-005 --dry-run                  # 本地部署计划
+# 仅在获准后构建同一镜像并进行纯 CPU imports-only（不加载模型）：
+uv run modal run models/language-005-lumine2-sash/preflight.py
+# 仅在获准后执行 CPU 下载：
+uv run python run.py download language-005 --execute
+# 仅在获准后构建部署；recreate 防止滚动升级双会话：
+uv run python run.py deploy language-005
+```
+
+镜像构建执行官方 `python -m sash.check_install --imports-only`，不访问 GPU。真机验收应单次授权后运行官方 `--smoke` 与两轮输入、reset、并发409、FP8架构/最大显存检查、实际请求 P50/P95；不把 CPU import 当真机验收。GPU 计时和图像输入质量均未测。本次代码接入不创建部署、不下载权重、不申请 GPU。
+
+## 官方客户端/API
+
+直接用自有 Modal HTTPS 服务 URL，保留官方三条路由：
+
+- GET `/health`：模式、最大上下文、GPU、cache；
+- POST `/reset`：重置唯一会话；
+- POST `/v1/chat/completions`：每轮 system prompt + 当前 base64 image_url；历史由服务端维护，过去 messages 被忽略；并发 409。SSE 仅在整轮回复通过原生动作格式校验后发送，不承诺 token 实时流。
+
+官方客户端的 `MODEL_API_KEY` 以 Authorization Bearer 发送，Modal 官方 Proxy Auth 接受组合格式 `<wk-ID>.<ws-secret>`。用自己预先创建且允许相应环境的 Proxy Token，通过安全的本地环境变量设置，不把实际密钥写入仓库、URL、代码或日志。
+
+```powershell
+$env:MODEL_API_URL = "https://<your-modal-web-endpoint>/v1/chat/completions"
+# MODEL_API_KEY 从现有安全环境载入，格式：<wk-ID>.<ws-secret>
+# 在用户批准的隔离测试环境运行官方 client；此仓库只接入推理，不自动操作本机键鼠。
+```
+
+原生返回动作文本，不当普通生成式聊天或执行任意键鼠命令；客户端按官方协议解析。作为游戏测试先在独立 VM/专用环境且保持人工监督。
+
+参考：[官方安装](https://github.com/LumineResearch/Lumine2/blob/0faaf2ad8dc688fd5b193726e64d4433900103c0/server/docs/INSTALL.md) · [API](https://github.com/LumineResearch/Lumine2/blob/0faaf2ad8dc688fd5b193726e64d4433900103c0/server/docs/API.md) · [Modal Proxy tokens](https://modal.com/docs/guide/webhook-proxy-auth)。
