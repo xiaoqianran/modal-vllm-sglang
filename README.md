@@ -266,9 +266,9 @@ Hugging Face 组件记录实际解析的 snapshot；分支引用首次准备后�
 需要替换已有模型快照时，应先核实原缓存与具体版本，再单独执行可恢复的 benchmark 下载；不可直接用旧 --refresh。
 模型下载统一交给 modal-benchmark 的可恢复 Writer 调度；Pika 保留 SGLang Overlay 物化过程。此项与
 图片/视频结果收集的 8 线程、以及 Xet 内部分块并发相互独立。
-下载依赖使用官方 PyPI 的 `modal-benchmark>=1.5.5,<2`；`uv sync --upgrade-package modal-benchmark` 可主动更新兼容版本，普通推理不自动升级。
+下载依赖使用官方 PyPI 的 `modal-benchmark>=1.5.6,<2`；`uv sync --upgrade-package modal-benchmark` 可主动更新兼容版本，普通推理不自动升级。
 
-下载进度默认转发到本地终端。Windows 若以 GBK 编码重定向日志，先设置 PYTHONIOENCODING=utf-8（PowerShell：` $env:PYTHONIOENCODING = 'utf-8' `），避免 Modal 的 Unicode 状态字符触发编码异常。
+下载进度默认转发到本地终端。1.5.6 自动兼容 Windows GBK 控制台及重定向日志，无需单独设置环境变量。
 公开模型默认匿名下载；只有在 model.json 显式声明 `hf_secret_name` 才绑定指定的 Modal Secret（必须包含 `HF_TOKEN`）。
 认证配置错误直接报错，不自动降级或切换身份。正在运行的下载容器不会热更新。
 Pika 使用引擎 Overlay 注册表物化基础组件，CPU 物化器与 GPU 推理镜像独立固定版本；二者必须保持权重布局兼容。
@@ -395,7 +395,7 @@ Modal 多云 Worker 模型准备入口见 [接入说明](docs/model-download.md)
 - 本仓库云端数据放在 Volume 的 `/inference/` 子树；GPU、CPU 物化、缓存维护和 HF 归档容器只将这一子树挂载在容器的 `/data`。
 - 容器内部模型仍在 `/data/models/<模型目录>`，结果在 `/data/model-results/`，不需要更改服务内业务路径。
 - SDK 直接访问 Volume 的原始路径时，统一通过 `runtime.config.storage.volume_key()` 补齐 `/inference` 前缀，避免误读 ComfyUI 数据。
-- `modal-benchmark>=1.5.5,<2` 已支持 `sub_path="/inference"`：下载 Worker、Coordinator 和业务发布容器均精确挂载该子树到 `/data`，不再由业务层转换下载路径。
+- `modal-benchmark>=1.5.6,<2` 已支持 `sub_path="/inference"`：下载 Worker、Coordinator 和业务发布容器均精确挂载该子树到 `/data`，不再由业务层转换下载路径。
 - 切换子树不是旧卷数据迁移，原 Volume 根目录下的旧数据不会自动移动；新配置要求在子树内重新下载/准备。
 
 
