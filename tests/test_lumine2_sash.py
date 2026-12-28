@@ -124,9 +124,43 @@ def test_cpu_preflight_has_no_gpu_or_volume():
 
     source = CONFIG.with_name("preflight.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
-    check = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "check")
-    function = check.decorator_list[0]
+    function = next(n for n in ast.walk(tree) if isinstance(n, ast.Call)
+                    and isinstance(n.func, ast.Attribute) and n.func.attr == "function"
+                    and isinstance(n.func.value, ast.Name) and n.func.value.id == "app")
     kwargs = {k.arg: k.value for k in function.keywords}
     assert "gpu" not in kwargs and "volumes" not in kwargs
     assert kwargs["serialized"].value is False
-    assert "--imports-only" in source
+    worker = (ROOT / "runtime/serving/lumine_preflight.py").read_text(encoding="utf-8")
+    assert "--imports-only" in worker and "torch.cuda.is_available()" in worker
+
+
+def test_packaging_profiles_share_weights_and_keep_session_boundaries():
+    from runtime.config.model_cache import component_specs, cache_directory
+    from runtime.serving.lumine_recipe import wheel_spec
+    defaults = catalog("language-005")
+    assert defaults["deployment_profile"] == "sash-portable"
+    assert {r["profile"] for r in defaults["profiles"]} == {
+        "sash-portable", "sash-source", "sash-wheels"}
+    configs = {}
+    for profile in ("sash-portable", "sash-source", "sash-wheels"):
+        row = catalog("language-005", profile=profile)
+        spec = validate(read_json(ROOT / "models" / row["directory"] / "model.json"))
+        configs[profile] = spec
+        assert row["engine"] == "sash" and row["stateful_session"]
+        assert spec["stateful_session"] and spec["max_containers"] == 1
+        assert requires_proxy_auth_for_spec(spec)
+        assert spec["service"] not in model_specs()
+        assert spec["service"] not in model_paths()
+        assert spec["env"]["KV_CACHE_DTYPE"] == "fp8"
+        assert (ROOT / "models" / row["directory"] / "app.py").is_file()
+    portable, source, wheels = (configs[p] for p in (
+        "sash-portable", "sash-source", "sash-wheels"))
+    assert portable["env"]["ATTENTION_BACKEND"] == "portable"
+    assert source["env"]["ATTENTION_BACKEND"] == "fa2"
+    assert "ATTENTION_BACKEND" not in wheels["env"]
+    assert "FLASH_ATTENTION_FORCE_BUILD=TRUE" in " ".join(source["build_commands"])
+    assert wheels["build_commands"] == wheel_spec(portable)["build_commands"]
+    assert all(component_specs(c) == component_specs(portable) and
+               cache_directory(c) == cache_directory(portable) for c in configs.values())
+    assert len({c["app_name"] for c in configs.values()}) == 3
+    assert len({c["endpoint_label"] for c in configs.values()}) == 3

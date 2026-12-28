@@ -40,6 +40,7 @@ FAMILY_DEFAULTS = {
     "image-002": "image-002-minimax-h3-image-sglang",
     "image-005": "image-005-qwen-image-21",
     "image-006": "image-006-flux-3-image-klein",
+    "language-005": "language-005-lumine2-sash",
 }
 
 CATEGORY_PATTERN = r"(?:image|video-enhance|video|audio|music|language|world)"

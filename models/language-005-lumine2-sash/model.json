@@ -25,8 +25,8 @@
     "set -e; nvcc --version | grep -F 'release 13.0,'; uv --version; python -c 'import sys,sysconfig; from pathlib import Path; assert sys.version_info[:2] == (3,13); assert (Path(sysconfig.get_path(\"include\")) / \"Python.h\").is_file()'",
     "set -e; mkdir -p /opt/lumine2; git -C /opt/lumine2 init; git -C /opt/lumine2 remote add origin https://github.com/LumineResearch/Lumine2.git; git -C /opt/lumine2 fetch --depth=1 origin 0faaf2ad8dc688fd5b193726e64d4433900103c0; git -C /opt/lumine2 checkout --detach FETCH_HEAD; test \"$(git -C /opt/lumine2 rev-parse HEAD)\" = 0faaf2ad8dc688fd5b193726e64d4433900103c0",
     "uv pip install --system --index-url https://download.pytorch.org/whl/cu130 torch==2.12.0 torchvision==0.27.0",
-    "CUDA_HOME=/usr/local/cuda TORCH_CUDA_ARCH_LIST='8.9;12.0' FLASH_ATTN_CUDA_ARCHS='80;120' MAX_JOBS=4 FLASH_ATTENTION_FORCE_BUILD=TRUE CAUSAL_CONV1D_FORCE_BUILD=TRUE uv pip install --system --no-build-isolation -e /opt/lumine2/server",
-    "python -c 'import sys,torch,torchvision; assert sys.version_info[:2] == (3,13); assert torch.__version__.split(\"+\")[0] == \"2.12.0\" and torch.version.cuda == \"13.0\"; assert torchvision.__version__.split(\"+\")[0] == \"0.27.0\"'; python -m sash.check_install --imports-only"
+    "python -c 'import tomllib; from pathlib import Path; from packaging.requirements import Requirement; r=tomllib.loads(Path(\"/opt/lumine2/server/pyproject.toml\").read_text())[\"project\"][\"dependencies\"]; skip={\"flash-attn\",\"causal-conv1d\"}; assert skip <= {Requirement(x).name for x in r}; Path(\"/tmp/lumine-portable-requirements.txt\").write_text(\"\\n\".join(x for x in r if Requirement(x).name not in skip)+\"\\n\")' && uv pip install --system --only-binary :all: -r /tmp/lumine-portable-requirements.txt && uv pip install --system --no-deps --no-build-isolation -e /opt/lumine2/server",
+    "python -c 'import sys,torch,torchvision; assert sys.version_info[:2] == (3,13); assert torch.__version__.split(\"+\")[0] == \"2.12.0\" and torch.version.cuda == \"13.0\"; assert torchvision.__version__.split(\"+\")[0] == \"0.27.0\"'; ATTENTION_BACKEND=portable python -m sash.check_install --imports-only"
   ],
   "env": {
     "MAX_LEN": "131072",
@@ -38,7 +38,12 @@
     "PYTHONUNBUFFERED": "1",
     "TRITON_CACHE_DIR": "/tmp/lumine2-triton",
     "TORCH_EXTENSIONS_DIR": "/tmp/lumine2-torch-extensions",
-    "CUDA_CACHE_PATH": "/tmp/lumine2-cuda"
+    "CUDA_CACHE_PATH": "/tmp/lumine2-cuda",
+    "ATTENTION_BACKEND": "portable",
+    "CC": "/usr/bin/gcc",
+    "CXX": "/usr/bin/g++",
+    "CUDAHOSTCXX": "/usr/bin/g++",
+    "CUDA_HOME": "/usr/local/cuda"
   },
   "gpu": "RTX-PRO-6000",
   "cpu": 4,
@@ -110,5 +115,6 @@
     "10",
     "--log-file",
     "/tmp/lumine2-server.jsonl"
-  ]
+  ],
+  "deployment_profile": "sash-portable"
 }
