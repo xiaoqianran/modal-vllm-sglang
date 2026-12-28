@@ -19,7 +19,7 @@
 | 010 | [MiniMax H3 Tela](../models/010-minimax-h3-tela/) | 保留既有图像/视频服务，独立实验高级生成与优化 |
 | 016 | [Ideogram 4.6 Dev](../models/016-ideogram-4.6-dev-tela/) | 生图、多参考编辑、蒙版编辑 |
 | 017 | [TaoMate-RefVSR](../models/017-taomate-refvsr-tela/) | H3 引导式潜空间视频细化与超分；不是普通像素超分 |
-| 018 | [SeedVR2 3B INT8](../models/018-seedvr2-3b-int8-tela/) | 视频像素超分，独立于已有 011 7B BF16 |
+| 011 | [SeedVR2 3B INT8](../models/011-seedvr2-3b-int8-tela/) | 视频像素超分，和 011 7B BF16 同家族编号、独立 checkpoint/入口（旧 018） |
 | 019 | [Viggle Remake](../models/019-viggle-remake-tela/) | 参考引导视频重制 |
 
 每个入口的 README 记录准确的准备/执行命令、支持的输入以及对应的局限。先验收独立原生路径，不将实验性算法作为已有模型的默认设置。
@@ -75,4 +75,4 @@
 
 实际 Tela 日志确认自动识别 TaoMate 潜空间上采样器（denoise=0.5、steps=2），内部将 864×480 补至 896×512、潜空间升至 1792×1024 后裁回 1728×960。实际应用已停止，owned / account-wide 容器列表均为空，源、参考、输出、日志、回执保留在同一共享卷。独立本地 SHA 和 FFprobe 验收通过。
 
-这不是与 018 同条件速度对照（输入尺寸、算法和任务不同）；不能据此比较真实画质。016 gated 权重未下载、019 与 010 高级功能尚未做 GPU 推理。离线合并验收：105 passed、46 subtests passed；本轮两条实际 GPU 烟测已完成。
+这不是与 011 SeedVR2 3B（旧 018）同条件速度对照（输入尺寸、算法和任务不同）；不能据此比较真实画质。016 gated 权重未下载、019 与 010 高级功能尚未做 GPU 推理。离线合并验收：105 passed、46 subtests passed；本轮两条实际 GPU 烟测已完成。

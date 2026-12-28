@@ -67,7 +67,7 @@ class ReadinessTests(unittest.TestCase):
             self.assertEqual(validate({**spec, key: 8})[key], 8)
 
     def test_target_inputs_validation(self):
-        spec = read_json(ROOT / "models/006-minimax-h3-image-vllm/model.json")
+        spec = read_json(ROOT / "models/005-minimax-h3-image-vllm/model.json")
         self.assertEqual(validate(spec)["target_inputs"], 1)
         for value in (0, -1, True, "1", 1.5, 3):
             with self.subTest(value=value), self.assertRaises(ValueError):

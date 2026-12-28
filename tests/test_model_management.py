@@ -27,7 +27,7 @@ class ManagementTests(unittest.TestCase):
     def test_dry_runs_are_local(self):
         with patch("subprocess.run") as execute:
             argv = json.loads(self.cli("deploy", "005", "--profile", "vllm", "--dry-run"))
-            self.assertIn("006-minimax-h3-image-vllm", argv[4])
+            self.assertIn("005-minimax-h3-image-vllm", argv[4])
             self.assertEqual(argv[-2:], ["--strategy", "rolling"])
             for action in ("info", "stop", "logs"):
                 cmd = json.loads(self.cli(action, "020", "--dry-run"))

@@ -11,7 +11,7 @@ from runtime.utils.files import read_json
 
 
 def spec():
-    return read_json(ROOT / "models/006-minimax-h3-image-vllm/model.json")
+    return read_json(ROOT / "models/005-minimax-h3-image-vllm/model.json")
 
 
 def fake_modal(*, runners=1, backlog=11, headroom=0, buffer=0):

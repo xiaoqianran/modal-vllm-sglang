@@ -167,7 +167,8 @@ def main(argv: list[str] | None = None):
                         help="Explicitly authorize downloading a model with download_policy=archived")
     args = parser.parse_args(argv)
 
-    spec = validate(read_json(args.model_spec))
+    from runtime.config.model_directories import resolve_model_file
+    spec = validate(read_json(resolve_model_file(args.model_spec, PROJECT_ROOT)))
     task = plan(spec, args.workers)
     action = "check" if args.check_only else "migrate" if args.migrate_only else "download"
     print("PLAN " + json.dumps({**task, "action": action, "execute": args.execute},

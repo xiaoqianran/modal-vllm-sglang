@@ -20,20 +20,20 @@ to maintain. Record any performance/cost exception based on real tests.
 The preference does not supersede the measured results below, nor
 authorize a wholesale migration of working production deployments.
 
-Inventory at Git source `51fd9b26306c9eeb1a3ab94099888b184c8191dc`:
+Inventory at Git source `51fd9b26306c9eeb1a3ab94099888b184c8191dc` (source directory labels translated to the current family numbering; original recipe count unchanged):
 
 | Current recipe category | Model-directory IDs | Count |
 | --- | --- | ---: |
-| Project-configured dependencies, including direct CUDA OS bases | 001, 002, 005, 006, 008, 009, 013, 020, 021, 023, 026, 027, 032, 033 | 14 |
-| Thin upstream Tela native binary/package integration | 010, 011, 016, 017, 018, 019 | 6 |
-| Heavy upstream engine OCI / external engine environment | 007, 012, 024, 025, 034 | 5 |
+| Project-configured dependencies, including direct CUDA OS bases | 001, 002, 005 (SGLang + vLLM), 008, 009, 013, 020, 010 (Singularity SGLang), 023, 026, 027, 024 (vLLM), 025 (vLLM) | 14 |
+| Thin upstream Tela native binary/package integration | 010 (Tela), 011 (7B + 3B), 016, 017, 019 | 6 |
+| Heavy upstream engine OCI / external engine environment | 007, 012, 024 (SGLang), 025 (Auto + Resident) | 5 |
 | Total |  | 25 |
 
 This counts repository directories by their current default or candidate
 recipe, not deployed services, independent model families, or completed
 GPU acceptance. A Debian/uv or thin native setup still produces a Modal
 Image. Recipe 013 starts from an NVIDIA CUDA base and configures its
-dependencies; it is not a full upstream inference server OCI. Recipe 021
+dependencies; it is not a full upstream inference server OCI. Recipe 010 Singularity SGLang (formerly 021)
 is a candidate, not evidence of production readiness. Recipe 007's
 current app delegates to the separate Qwen3.8 SGLang backend checkout;
 its archived `model.json` describes the older vLLM OCI configuration,
@@ -155,7 +155,7 @@ On engine upgrades, use a new lock filename and update both model configurations
 
 ## Reproducible environment benchmark
 
-The first workload is 033 FLUX.3 Klein, vLLM-Omni/vLLM 0.34.0, BF16, L40S,
+The first workload is 025 FLUX.3 Klein vLLM (legacy selector 033), vLLM-Omni/vLLM 0.34.0, BF16, L40S,
 1024x1024, 16 steps, seed 42, one prompt, one GPU/container. Keep region, profile,
 environment, model-ready fingerprint and repository revision fixed. A uses the pinned
 official linux/amd64 OCI, B the existing locked Slim + uv recipe, C the same B recipe
@@ -163,8 +163,8 @@ plus persistent compiler caches. Compare entire environments, not uv in isolatio
 D plans a separately approved snapshot of the measured A/B/C winner.
 
 ```bash
-python -m tools.compare_environments 033 --experiment flux-env --arm A
-python -m tools.compare_environments 033 --experiment flux-env --arm D --snapshot-base B
+python -m tools.compare_environments 025 --experiment flux-env --arm A
+python -m tools.compare_environments 025 --experiment flux-env --arm D --snapshot-base B
 python -m tools.environment_evidence A/report.json B/report.json C/report.json
 ```
 

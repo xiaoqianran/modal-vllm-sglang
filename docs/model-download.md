@@ -4,12 +4,12 @@
 
 本地源码目录不作为远端服务或缓存的身份。保留已发布的 SGLang App、准备服务名及权重路径，避免因移动源码目录而触发不必要的远端迁移。
 
-| 本地目录 / service_directory | 远端 app_name（download-/prepare- 使用此身份） | 权重缓存 |
+| 本地源码目录 | 远端 app_name（download-/prepare- 使用此身份） | 权重缓存 |
 | --- | --- | --- |
 | `005-minimax-h3-image-sglang` | `005-minimax-h3-image` | `/data/models/005-minimax-h3-image` |
-| `006-minimax-h3-image-vllm` | `006-minimax-h3-image-vllm` | `/data/models/005-minimax-h3-image` |
+| `005-minimax-h3-image-vllm` | `006-minimax-h3-image-vllm` | `/data/models/005-minimax-h3-image` |
 
-两种推理引擎的部署身份独立，权重路径共享。service_directory 对应源码目录；下载与维护 App 统一以 app_name 为命名基准，旧配置缺少 app_name 时依次回退到 service_directory、service。源码目录重命名不应修改已有 App、端点标签或缓存路径。
+两种推理引擎的部署身份独立，权重路径共享。已经部署的 service_directory 保持原值（它参与完整 spec_hash），真实源码目录以 catalog 的 directory 字段为准；下载与维护 App 统一以 app_name 为命名基准，旧配置缺少 app_name 时依次回退到 service_directory、service。源码目录重命名不应修改已有 App、端点标签或缓存路径。
 
 ## Pika 下载启动优化（2026-11-22）
 

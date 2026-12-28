@@ -8,6 +8,7 @@ from pathlib import Path
 
 from runtime.utils.files import read_json
 from runtime.config.image_source import modal_image_id
+from runtime.config.model_directories import require_current_directory
 
 ROOT = Path(__file__).resolve().parents[2]
 IDENTIFIER = re.compile(r"[a-z][a-z0-9_-]*")
@@ -390,6 +391,7 @@ def parameters(spec, supplied, operation=None):
 def discover(root=ROOT):
     result = {}
     for path in sorted(Path(root).glob("models/*/model.json")):
+        require_current_directory(path.parent.name)
         spec = validate(read_json(path))
         if not active_deployment(spec) or spec["kind"] in {"llm", "decision", "tts", "foley"}:
             continue

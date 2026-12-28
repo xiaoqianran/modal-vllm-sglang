@@ -151,7 +151,7 @@ class ImageBuildPolicyTests(unittest.TestCase):
 
     def test_omni_services_share_locked_binary_recipe(self):
         moss = spec_for("models/001-moss-image")
-        minimax = spec_for("models/006-minimax-h3-image-vllm")
+        minimax = spec_for("models/005-minimax-h3-image-vllm")
         for field in ("image", "python_version", "uv_packages", "uv_torch_backend",
                       "uv_only_binary", "uv_requirements", "apt_packages"):
             self.assertEqual(moss[field], minimax[field], field)
@@ -293,7 +293,7 @@ class ImageBuildPolicyTests(unittest.TestCase):
     def test_model_runtime_forwards_image_options(self):
         with patch("runtime.serving.modal_setup.runtime_image") as factory:
             for directory in ("models/001-moss-image", "models/002-pika-h3-flex",
-                              "models/005-minimax-h3-image-sglang", "models/006-minimax-h3-image-vllm"):
+                              "models/005-minimax-h3-image-sglang", "models/005-minimax-h3-image-vllm"):
                 with self.subTest(directory=directory):
                     spec = spec_for(directory)
                     build_image(spec, offline=True)
@@ -311,7 +311,7 @@ class ImageBuildPolicyTests(unittest.TestCase):
 
 
     def test_omni_defaults_use_compatible_shared_hash_lock(self):
-        for directory in ("models/001-moss-image", "models/006-minimax-h3-image-vllm"):
+        for directory in ("models/001-moss-image", "models/005-minimax-h3-image-vllm"):
             spec = validate(read_json(ROOT / directory / "model.json"))
             self.assertEqual(spec["uv_torch_backend"], "cu130")
             self.assertEqual(spec["uv_requirements"], "vllm-omni-0.34.0-cu130.txt")

@@ -8,18 +8,40 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from runtime.utils.outputs import validate_path_component
+from runtime.config.model_directories import require_current_directory
 
 
 def scaffold(directory, service, engine, kind, model, revision, image="debian_slim",
              *, python_version=None, uv_packages=None, uv_torch_backend=None,
              uv_extra_index_url=None, uv_only_binary=False):
     validate_path_component(directory)
+    require_current_directory(directory)
     validate_path_component(service)
     if engine not in {"vllm", "sglang"} or kind not in {"image", "video"}:
         raise ValueError("Expected vllm/sglang and image/video")
     target = ROOT / 'models' / directory
     if target.exists():
         raise FileExistsError(target)
+    number = directory.partition("-")[0]
+    if re.fullmatch(r"[0-9]{3}", number):
+        from runtime.engines.profiles import engine_name
+        for folder in (ROOT / "models").glob("*"):
+            if not folder.is_dir():
+                continue
+            other_number = folder.name.partition("-")[0]
+            manifest = folder / "model.json"
+            if not manifest.is_file():
+                if number == other_number:
+                    raise ValueError(f"Number {number} belongs to a standalone model family")
+                continue
+            existing = json.loads(manifest.read_text(encoding="utf-8"))
+            same_model = (existing.get("model"), existing.get("kind")) == (model, kind)
+            if same_model and number != other_number:
+                raise ValueError(f"Use existing model family number {other_number}")
+            if number == other_number and not same_model:
+                raise ValueError(f"Number {number} belongs to another model family")
+            if same_model and existing.get("deployment_profile", engine_name(existing)) == engine:
+                raise ValueError(f"Model family already contains profile {engine}")
     command = (["vllm", "serve", "{model_path}", "--served-model-name", "{model}", "--omni", "--enforce-eager"] if engine == "vllm"
                else ["sglang", "serve", "--model-path", "{model_path}"])
     command += ["--host", "0.0.0.0", "--port", "{port}"]

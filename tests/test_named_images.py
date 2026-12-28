@@ -23,7 +23,7 @@ class NamedImageTests(unittest.TestCase):
         self.assertEqual(modal_image_id("modal:" + ID), ID)
         self.assertIsNone(modal_image_id("debian_slim"))
         self.assertIsNone(modal_image_id("example/base@sha256:" + "e" * 64))
-        spec = json.loads((ROOT / "models/033-flux-3-image-klein-vllm/model.json").read_text())
+        spec = json.loads((ROOT / "models/025-flux-3-image-klein-vllm/model.json").read_text())
         spec.pop("python_version")
         self.assertEqual(validate({**spec, "image": "modal:" + ID})["image"], "modal:" + ID)
         for invalid in ["modal:latest", "modal:name:v1", "modal://im-123", "modal:im-123/other", "modal:"]:

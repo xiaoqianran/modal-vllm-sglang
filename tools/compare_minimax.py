@@ -16,7 +16,7 @@ from runtime.tasks.task_spec import prepare, result_prefix
 
 def paired_specs():
     specs = []
-    for folder in ("005-minimax-h3-image-sglang", "006-minimax-h3-image-vllm"):
+    for folder in ("005-minimax-h3-image-sglang", "005-minimax-h3-image-vllm"):
         spec = json.loads((ROOT / "models" / folder / "model.json").read_text("utf8"))
         spec.update(max_inputs=2, target_inputs=1, max_containers=1, buffer_containers=0,
                     scaledown_window=15, timeout=600, startup_timeout=900,

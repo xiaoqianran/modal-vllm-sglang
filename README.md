@@ -24,7 +24,7 @@ uv run python run.py stop 023 --dry-run
 ```
 
 - 可使用三位编号、目录名或服务名。目录扫描仅识别 model.json 和 decision.json。一次性实验沿用原入口。
-- 默认选择指定服务。可选的 `--profile` 按模型来源和类型匹配已有引擎服务。005 的 vllm 方案指向 006，沿用 006 的完整权重版本、镜像、缓存和应用身份。请先 inspect 核对目标。匹配不唯一、目标归档或方案不存在都会报错。
+- 三位编号表示模型家族，默认方案不变；可用 `--profile` 精确选择同模型的现有引擎，例如 `inspect 005 --profile vllm`。源码目录可调整，原服务、App、端点、缓存和完整配置哈希保持不变。匹配不唯一、目标归档或方案不存在都会报错。
 - download 加 `--execute` 才调用云端，配合 `--check-only` 可检查缓存。deploy 去掉 `--dry-run` 后对目标 app.py 执行 Modal rolling 部署。info、logs 和 stop 直接调用 Modal CLI，stop 保留原生确认。
 - 上述 deploy 是单服务手动部署入口。受版本管理的分镜服务继续使用下文的 prepare 和 check-deployment。status 仍用于本地任务目录。
 - 旧 pipeline 导入与单模型脚本继续可用。工作流实现位于 orchestration，job_state 负责校验任务快照及写入状态。模型容器依赖仍由各自镜像和独立锁文件控制。
@@ -176,7 +176,7 @@ uv run python run.py telemetry report outputs/006-moss-pika-demo/001-main
 models/001-moss-image/          MOSS：model.json + 两个薄入口
 models/002-pika-h3-flex/        Pika：同上，含文生视频与首尾帧能力
 models/005-minimax-h3-image-sglang/    MiniMax SGLang
-models/006-minimax-h3-image-vllm/      MiniMax vLLM-Omni (candidate)
+models/005-minimax-h3-image-vllm/      MiniMax vLLM-Omni (candidate)
 models/007-qwen38-pi/                 Qwen Pi
 cli/                     本地模型管理命令
 runtime/                 推理、缓存和遥测
@@ -210,6 +210,28 @@ README.md               模型使用说明
 由 validator_module 声明并由任务与引擎请求共同使用。
 Pika 的 SGLang Overlay 放在 model_impl/；容器内首尾帧转换和 MiniMax 双组件缓存则使用公共基础设施。
 
+### 模型家族编号约定
+
+同一基础模型家族共享一个三位源码目录编号，不同引擎、尺寸或运行配置保留独立后缀和入口：
+
+| 家族 | 当前源码目录 | 原编号 / 名称 |
+| --- | --- | --- |
+| MiniMax H3 Image | `005-minimax-h3-image-sglang`、`005-minimax-h3-image-vllm` | 006 vLLM |
+| MiniMax H3 / Singularity V3 | `010-minimax-h3-tela`、`010-singularity-v3-sglang` | 021 SGLang 候选 |
+| SeedVR2 | `011-seedvr2-7b-bf16-l40s`、`011-seedvr2-3b-int8-tela` | 018 3B |
+| Qwen Image 2.1 | `024-qwen-image-21`、`024-qwen-image-21-vllm` | 032 vLLM |
+| FLUX.3 Image Klein | `025-flux-3-image-klein`、`025-flux-3-image-klein-vllm`、`025-flux-3-image-klein-resident` | 033 vLLM、034 Resident |
+
+```powershell
+uv run python run.py inspect 025
+uv run python run.py inspect 025 --profile vllm
+uv run python run.py inspect 025 --profile sglang-resident
+```
+
+旧的 006、032、033、034 数字和完整目录选择器保留为原服务的 CLI 别名，不再分配给新模型。010/011 的独立候选并未因此进入通用生产 catalog：原 021/018 直接运行脚本请改用新的源码目录。通用下载工具接受历史模型清单路径别名；直接执行 Python/Modal 文件路径也请更新为实际目录。既有任务 JSON 名称和基准记录保留历史编号。
+
+已部署的 `model.json` 完整内容（包括历史 `service_directory`）原样保留，以免改变部署 `spec_hash`、任务身份和缓存路径；**实际源码目录请使用 catalog 的 `directory`，不要据 `service_directory` 拼接本地文件路径。** 现有已发布服务可按原 spec_hash 继续使用，无需因本轮目录重命名而主动部署或迁移 Volume；显式 prepare 仍会按其原有源码版本规则判断是否滚动发布。
+
 ## 2. 准备与部署
 
 以下命令均在仓库根目录执行，先确保本地已登录 Modal：
@@ -234,7 +256,7 @@ Pika、MiniMax 替换目录名执行同样命令。普通任务无需重复 Depl
 没有任务时允许缩容至零，下次调用仍可能需要加载模型。
 
 三个模型的新缓存目录统一为：/data/models/001-moss-image、/data/models/002-pika-h3-flex、/data/models/005-minimax-h3-image。旧目录 007-moss-image、009-pika-h3-flex、003-minimax-h3-image 不会自动迁移或删除。
-新模型默认 models/<service>/。所在 Volume 统一为 model-store（Volume V2）。
+新模型源码目录采用 models/<三位家族号>-<模型名>-<可选引擎或配置>/。所在 Volume 统一为 model-store（Volume V2）。
 新盘为空时先运行普通 CPU 准备命令；旧 modal-forge Volume 不会自动复制到新盘。
 只有同一盘已有旧清单时才用 --execute --migrate-only，它只校验并转换，不下载权重。
 --check-only 和 --migrate-only 互斥；统一 benchmark 入口不提供旧版 --refresh，GPU 只接受已准备好的新清单。

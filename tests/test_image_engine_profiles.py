@@ -32,7 +32,7 @@ def test_native_profiles_reuse_ready_cache_and_support_both_operations(selector,
     assert "nvidia-cudnn-cu13==9.25.1.1" in omni["build_commands"][1]
     assert "--require-hashes" in omni["build_commands"][1]
     assert "torch.backends.cudnn.version() == 92501" in omni["build_commands"][2]
-    app = importlib.import_module("models." + omni["service_directory"] + ".app")
+    app = importlib.import_module("models." + catalog(alternate)["directory"] + ".app")
     assert app.app.name == omni["app_name"]
     for op in ("t2i", "i2i"):
         payload = parameters(omni, {}, op)

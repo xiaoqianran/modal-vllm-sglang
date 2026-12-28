@@ -2,6 +2,7 @@
 from pathlib import Path
 
 from runtime.config.model_spec import ROOT, active_deployment
+from runtime.config.model_directories import (FAMILY_DEFAULTS, canonical_selector, require_current_directory)
 from runtime.engines.profiles import engine_name
 from runtime.utils.files import read_json
 
@@ -15,6 +16,7 @@ def catalog(selector=None, *, root=ROOT, profile=None):
     for path in sorted((Path(root) / "models").glob("*/*.json")):
         if path.name not in {"model.json", "decision.json"}:
             continue
+        require_current_directory(path.parent.name)
         spec = read_json(path)
         row = {"directory": path.parent.name, "manifest": path.name,
                "archived": not active_deployment(spec), "engine": engine_name(spec)}
@@ -23,8 +25,19 @@ def catalog(selector=None, *, root=ROOT, profile=None):
         rows.append(row)
     if selector is None:
         return rows
-    matches = [r for r in rows if selector in (
+    resolved = canonical_selector(selector)
+    matches = [r for r in rows if resolved in (
         r["directory"].partition("-")[0], r["directory"], r["service"])]
+    if len(matches) > 1:
+        identities = {(r.get("model"), r.get("kind")) for r in matches}
+        if (not resolved.isdigit() or len(identities) != 1
+                or not matches[0].get("model") or not matches[0].get("kind")):
+            raise ValueError(f"Ambiguous model family {selector!r}")
+        if profile is None:
+            matches = [r for r in matches if r["directory"] == FAMILY_DEFAULTS.get(resolved)]
+        else:
+            matches = [r for r in matches if not r["archived"]
+                       and r.get("deployment_profile", r["engine"]) == profile]
     if len(matches) != 1:
         raise ValueError(f"Expected one model for {selector!r}, found {len(matches)}")
     chosen = matches[0]
@@ -32,6 +45,9 @@ def catalog(selector=None, *, root=ROOT, profile=None):
     # engine's image or cache with another deployment's weights or credentials.
     variants = [r for r in rows if chosen.get("model") and not r["archived"]
                 and r.get("model") == chosen["model"] and r.get("kind") == chosen.get("kind")]
+    names = [r.get("deployment_profile", r["engine"]) for r in variants]
+    if len(names) != len(set(names)):
+        raise ValueError(f"Duplicate deployment profile for {selector!r}")
     if profile is not None:
         selected = [r for r in variants if r.get("deployment_profile", r["engine"]) == profile]
         if chosen["archived"] or len(selected) != 1:

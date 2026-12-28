@@ -3,7 +3,7 @@
 Independent x2 video SR app, analogous to the existing 011 7B BF16 path, but uses the released native prequantized 3B checkpoint rather than on-the-fly quantization of 7B. [Pinned Tela CLI](https://github.com/sfumato-ai/tela/blob/v0.5.26/skills/tela/tasks/upscale.md) documents standalone -i + --upscaler with x2, INT8 and explicit VAE. [Pinned weights](https://huggingface.co/Comfy-Org/SeedVR2/tree/a31b4bb015e3c4c5e0f518cfbe071c808e3929ce).
 
 ```powershell
-.venv/Scripts/modal.exe run models/018-seedvr2-3b-int8-tela/app.py --input-path "D:/videos/input.mp4" --output-path "D:/videos/output_x2.mp4"
+.venv/Scripts/modal.exe run models/011-seedvr2-3b-int8-tela/app.py --input-path "D:/videos/input.mp4" --output-path "D:/videos/output_x2.mp4"
 ```
 
 - L40S single GPU; source video (MP4/MOV/MKV/WebM) with no more than one audio track. x2 MP4 only; existing 011 remains unchanged.

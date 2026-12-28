@@ -303,7 +303,7 @@ class DownloadCliTests(TestCase):
         expected = {"models/001-moss-image": "auto",
                     "models/005-minimax-h3-image-sglang": "auto",
                     "models/002-pika-h3-flex": "auto",
-                    "models/006-minimax-h3-image-vllm": "auto",
+                    "models/005-minimax-h3-image-vllm": "auto",
                     "models/007-qwen38-pi": 2}
         for folder, workers in expected.items():
             with self.subTest(folder=folder):
@@ -340,12 +340,12 @@ class DownloadCliTests(TestCase):
             ("001-moss-image", "001-moss-image", "001-moss-image"),
             ("002-pika-h3-flex", "002-pika-h3-flex", "002-pika-h3-flex"),
             ("005-minimax-h3-image-sglang", "005-minimax-h3-image", "005-minimax-h3-image"),
-            ("006-minimax-h3-image-vllm", "006-minimax-h3-image-vllm", "005-minimax-h3-image"),
+            ("005-minimax-h3-image-vllm", "006-minimax-h3-image-vllm", "005-minimax-h3-image"),
         )
         for folder, app, cache in identities:
             with self.subTest(folder=folder):
                 spec = self.spec("models/" + folder)
-                self.assertEqual(spec["service_directory"], folder)
+                self.assertEqual(spec["service_directory"], app if folder == "005-minimax-h3-image-vllm" else folder)
                 from tools.download_models import preparation_app_name
                 self.assertEqual(preparation_app_name(spec, "download"), "download-" + app)
                 self.assertEqual(preparation_app_name(spec, "prepare"), "prepare-" + app)

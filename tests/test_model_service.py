@@ -93,7 +93,7 @@ class ModelServiceTests(unittest.TestCase):
         import runpy
         from tools import new_model
         with tempfile.TemporaryDirectory() as directory, patch.object(new_model, "ROOT", Path(directory)):
-            target = new_model.scaffold("006-example", "example", "sglang", "image",
+            target = new_model.scaffold("035-example", "example", "sglang", "image",
                                         "org/model", "a" * 40, "example/image:tag")
             self.assertIn("example.t2i", discover(directory))
             self.assertIn("Model", runpy.run_path(str(target / "app.py")))
@@ -106,19 +106,19 @@ class ModelServiceTests(unittest.TestCase):
             capabilities = {key: {"service": spec["service"], "required": spec["inputs"], "output": spec["kind"]}
                             for key, spec in specs.items()}
             with patch("pipeline.s01_build_plan.ROOT", Path(directory)), patch.dict(adapters.MODEL_SPECS, specs, clear=True), patch.dict(adapters.CAPABILITIES, capabilities, clear=True):
-                plan = runner.build_plan(target / "006-example.json", root=Path(directory))
+                plan = runner.build_plan(target / "035-example.json", root=Path(directory))
             self.assertEqual(plan["jobs"][0]["uses"], "example.t2i")
             with self.assertRaises(FileExistsError):
-                new_model.scaffold("006-example", "example", "sglang", "image",
+                new_model.scaffold("035-example", "example", "sglang", "image",
                                    "org/model", "a" * 40, "example/image:tag")
 
     def test_scaffold_defaults_to_native_modal_image(self):
         from tools import new_model
         with tempfile.TemporaryDirectory() as directory, patch.object(new_model, "ROOT", Path(directory)):
             with self.assertRaises(ValueError):
-                new_model.scaffold("006-invalid", "invalid", "vllm", "image", "org/model", "main")
-            self.assertFalse((Path(directory) / "models/006-invalid").exists())
-            target = new_model.scaffold("006-native", "native", "vllm", "image", "org/model", "main",
+                new_model.scaffold("035-invalid", "invalid", "vllm", "image", "org/model", "main")
+            self.assertFalse((Path(directory) / "models/035-invalid").exists())
+            target = new_model.scaffold("035-native", "native", "vllm", "image", "org/model", "main",
                                         uv_packages=["vllm==0.32.0", "vllm-omni==0.32.0"],
                                         uv_torch_backend="cu130")
             spec = discover(directory)["native.t2i"]

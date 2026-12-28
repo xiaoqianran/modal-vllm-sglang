@@ -47,7 +47,7 @@ applicable territory restrictions before weight preparation or usage.
 First inspect the free download plan:
 
 ```bash
-python tools/download_models.py models/021-singularity-v3-sglang/model.candidate.json
+python tools/download_models.py models/010-singularity-v3-sglang/model.candidate.json
 ```
 
 Then, only with explicitly authorized compute/storage and compatible territory,
@@ -56,7 +56,7 @@ metadata; existing verified shared files are reused and any corrupt existing
 file fails closed. Only the coordinated shared-cache writer should run at once.
 
 ```bash
-SINGULARITY_REGION=ap-southeast uv run modal run models/021-singularity-v3-sglang/prepare.py --prepare-only --execute
+SINGULARITY_REGION=ap-southeast uv run modal run models/010-singularity-v3-sglang/prepare.py --prepare-only --execute
 ```
 
 The physical Volume path under the common /inference mount is
@@ -69,7 +69,7 @@ After CPU prep, explicit one-shot GPU command (the shared fixture is produced
 by the comparison coordinator):
 
 ```bash
-SINGULARITY_REGION=ap-southeast uv run modal run models/021-singularity-v3-sglang/app.py \
+SINGULARITY_REGION=ap-southeast uv run modal run models/010-singularity-v3-sglang/app.py \
   --reference /path/to/reference.png --prompt-file /path/to/prompt.txt \
   --output /path/to/results/sglang --run-id sv3-sglang-r01 --execute
 ```
@@ -114,7 +114,7 @@ Optional, only after cache prep, run the cached CPU probe using the same
 engine image (zero GPU, no weight redownload, max 180 seconds):
 
 ```bash
-SINGULARITY_REGION=ap-southeast uv run modal run models/021-singularity-v3-sglang/preflight.py --execute
+SINGULARITY_REGION=ap-southeast uv run modal run models/010-singularity-v3-sglang/preflight.py --execute
 ```
 
 It reads the installed wheel's exact filesystem validator and hybrid mapper,

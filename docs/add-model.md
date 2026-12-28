@@ -1,5 +1,7 @@
 # 新增模型
 
+> 三位目录号是模型家族编号。同一模型不同引擎沿用现有编号；退役编号 006/018/021/032/033/034 已保留用于历史兼容，不再复用。新增独立模型应选择未占用编号。若给新家族新增第二种引擎，使用 --profile 明确选择；仅当指定默认方案后才允许纯数字默认路由。
+
 使用统一 Task/Studio 的标准模型已迁移到公共模板，可直接参考它们的 model.json。独立 Tela 原生实验入口见 [Tela 模型与验收](tela-native-models.md)，不能使用占位配置假装支持生产协议。
 标准模型只需新增配置，不需要复制推理或缓存代码，也不需要修改编排器分支。
 
@@ -8,10 +10,10 @@
 从仓库根目录执行，将仓库、版本和镜像替换为真实值：
 
 ```powershell
-uv run python tools/new_model.py --directory 006-example-image --service example --engine vllm --kind image --model org/model --revision <commit> --uv-package "vllm==0.32.0" --uv-package "vllm-omni==0.32.0" --uv-torch-backend cu130
+uv run python tools/new_model.py --directory 035-example-image --service example --engine vllm --kind image --model org/model --revision <commit> --uv-package "vllm==0.32.0" --uv-package "vllm-omni==0.32.0" --uv-torch-backend cu130
 ```
 
-生成 model.json、app.py、download_model.py、006-example-image.json、pyproject.toml 和 README.md，
+生成 model.json、app.py、download_model.py、035-example-image.json、pyproject.toml 和 README.md，
 同时生成 workflows/example-t2i.json；不再生成模型级 run.py。
 生成器读取 [配置模板](../templates/standard-model/model.json)，拒绝覆盖已有目录。
 模板的占位值不能直接部署。
@@ -55,12 +57,12 @@ GPU 架构、PyTorch CUDA backend、CUDA 内核和模型实际推理必须匹配
 
 ```powershell
 uv sync
-uv run python run.py plan 006-example-image/006-example-image.json
-uv run python 006-example-image/download_model.py --execute
-uv run python -m modal deploy 006-example-image/app.py
+uv run python run.py plan models/035-example-image/035-example-image.json
+uv run python models/035-example-image/download_model.py --execute
+uv run python -m modal deploy models/035-example-image/app.py
 uv run python run.py worker
 # 另一个终端登记任务
-uv run python run.py run 006-example-image/006-example-image.json
+uv run python run.py run models/035-example-image/035-example-image.json
 ```
 
 日常业务 task 保存到根目录 tasks/，素材放 inputs/，输出放 outputs/。
