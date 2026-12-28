@@ -66,7 +66,16 @@ def _relay_token(url, path, kind):
     return match[1].encode("ascii") if match else None
 
 
-async def _race(relay, direct, delay=0.75, receiving=None):
+_closing = set()
+
+
+def _drained(task):
+    _closing.discard(task)
+    if not task.cancelled():
+        task.exception()
+
+
+async def _race(relay, direct, delay=0.75, receiving=None, progress=None):
     """Give the relay a head start and cancel the slower verified transfer."""
     first = asyncio.create_task(relay())
     tasks = [first]
@@ -74,7 +83,9 @@ async def _race(relay, direct, delay=0.75, receiving=None):
         done, _ = await asyncio.wait(tasks, timeout=delay)
         if not done and receiving is not None and receiving.is_set():
             # A healthy response is already streaming. Hedge only a straggler.
-            done, _ = await asyncio.wait(tasks, timeout=5)
+            done, _ = await asyncio.wait(tasks, timeout=0.5 if progress else 5)
+            if not done and progress and progress() >= 0.65:
+                done, _ = await asyncio.wait(tasks, timeout=1.0)
         if done and not first.exception():
             return first.result()
         tasks.append(asyncio.create_task(direct()))
@@ -87,7 +98,15 @@ async def _race(relay, direct, delay=0.75, receiving=None):
     finally:
         for task in tasks:
             task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        # A cancelled connect can still be draining its proxy/TLS transport.
+        # Keep ownership without blocking verified data on the losing socket.
+        _, pending = await asyncio.wait(tasks, timeout=0.05)
+        for task in tasks:
+            if task in pending:
+                _closing.add(task)
+                task.add_done_callback(_drained)
+            else:
+                _drained(task)
 
 
 async def _recover_blocks(destination, identity, size, lengths, fetch, *,
@@ -250,13 +269,21 @@ async def _download_modal(volume, remote_path, destination, expected_sha256,
                     receiving = asyncio.Event()
                     token = _relay_token(url, remote_path, kind)
 
+                    stream = None
+
+                    def progress():
+                        return stream.total_bytes / length if stream is not None else 0
+
                     async def read(resp, route):
+                        nonlocal stream
                         await _raise_on_block_response_error(resp)
+                        stream = resp.content
                         receiving.set()
                         headers_ms = round((time.perf_counter() - started) * 1000)
                         body = await _read_block_body(resp, length)
                         samples.append((route, headers_ms, resp.headers.get("X-Media-Cache"),
-                                        resp.headers.get("Server-Timing"), resp.headers.get("X-Media-Colo")))
+                                        resp.headers.get("Server-Timing"), resp.headers.get("X-Media-Colo"),
+                                        index, round((time.perf_counter() - started) * 1000)))
                         return route, body
 
                     async def relay():
@@ -272,14 +299,15 @@ async def _download_modal(volume, remote_path, destination, expected_sha256,
                                 total=BLOCK_TIMEOUT, sock_connect=15, sock_read=20)) as resp:
                             return await read(resp, "direct")
 
+                    measure = progress if len(lengths) > 1 else None
                     if not token:
                         route, body = await direct()
                     elif _transport() == "cloudflare":
                         route, body = await _race(relay, direct, 35)
                     elif prefer_direct:
-                        route, body = await _race(direct, relay, 1.25, receiving)
+                        route, body = await _race(direct, relay, 1.25, receiving, measure)
                     else:
-                        route, body = await _race(relay, direct, 1.25, receiving)
+                        route, body = await _race(relay, direct, 1.25, receiving, measure)
                     transports.add(route)
                     return body.ljust(length, b"\0")
             except Exception as exc:
@@ -293,11 +321,16 @@ async def _download_modal(volume, remote_path, destination, expected_sha256,
     result = await _recover_blocks(destination, identity, size, lengths, fetch,
                                    kind=kind, refuse_existing=refuse_existing, concurrency=width)
     result["transport"] = "+".join(sorted(transports)) or "checkpoint"
-    result.update(total_ms=round((time.perf_counter() - started) * 1000),
+    result.update(last_verified_ms=max((x[6] for x in samples), default=None),
+                  total_ms=round((time.perf_counter() - started) * 1000),
                   manifest_ms=manifest_ms, concurrency=min(width, len(lengths)), retries=retries,
                   headers_ms=min((x[1] for x in samples), default=None),
                   cache_hits=sum(x[2] == "hit" for x in samples),
                   cache_misses=sum(x[2] == "miss" for x in samples),
+                  slowest_blocks=sorted(
+                      ({"block": x[5], "route": x[0], "headers_ms": x[1], "done_ms": x[6],
+                        "body_ms": x[6] - x[1]} for x in samples),
+                      key=lambda x: x["body_ms"], reverse=True)[:3],
                   edge=sorted({x[4] for x in samples if x[4]}),
                   server_timing=[x[3] for x in samples if x[3]][:16])
     if eligible and samples and _transport() == "auto":

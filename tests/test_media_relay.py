@@ -73,3 +73,48 @@ def test_streaming_prevents_redundant_transfer():
             pytest.fail("unnecessary parallel download")
         return await _race(first, backup, 0.005, receiving)
     assert asyncio.run(run()) == "ok"
+
+
+def test_cancelled_socket_does_not_block_verified_result():
+    from runtime.utils.volume_download import _closing
+
+    async def run():
+        release = asyncio.Event()
+
+        async def stalled():
+            try:
+                await asyncio.sleep(30)
+            finally:
+                await release.wait()
+                raise OSError("late transport error")
+
+        async def verified():
+            return b"ok"
+
+        try:
+            assert await asyncio.wait_for(_race(stalled, verified, 0.01), 1) == b"ok"
+            assert _closing
+        finally:
+            release.set()
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert not _closing
+    asyncio.run(run())
+
+
+def test_progress_discriminates_stalled_and_nearly_complete_blocks():
+    async def run(fraction):
+        receiving = asyncio.Event()
+
+        async def primary():
+            receiving.set()
+            await asyncio.sleep(0.8)
+            return "primary"
+
+        async def backup():
+            return "backup"
+
+        return await _race(primary, backup, 0.01, receiving, lambda: fraction)
+
+    assert asyncio.run(run(0.1)) == "backup"
+    assert asyncio.run(run(0.9)) == "primary"
