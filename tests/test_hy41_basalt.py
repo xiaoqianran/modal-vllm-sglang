@@ -64,7 +64,7 @@ def test_native_loaded_health_fails_closed():
     with pytest.raises(ValueError,match="health_requires_loaded"):
         validate({**spec,"health_requires_loaded":"true"})
 
-@pytest.mark.parametrize("profile",["default","cuda1302"])
+@pytest.mark.parametrize("profile",["default","cuda1302","stdio1302"])
 @pytest.mark.parametrize("outcome", ["passed", "cuda_signal", "plan_refused", "plan_signal", "timeout", "malformed_plan", "server_failed"])
 def test_acceptance_entrypoint_control_flow_cpu_fixture(monkeypatch,tmp_path,capsys,outcome,profile):
     """Actual Modal local function and real diagnostic/stream parsing; all GPU and HTTP I/O mocked."""
@@ -76,17 +76,19 @@ def test_acceptance_entrypoint_control_flow_cpu_fixture(monkeypatch,tmp_path,cap
     (tmp_path/mod.PACK).write_bytes(b"fixture")
     monkeypatch.setattr(mod,"SIZE",7)
     monkeypatch.setattr(mod,"PROFILE",profile)
-    monkeypatch.setattr(mod,"CUDA1302_GPU_APPROVED",profile=="cuda1302")
-    if profile=="cuda1302":
+    monkeypatch.setattr(mod,"STDIO",profile=="stdio1302")
+    monkeypatch.setattr(mod,"CUDA1302_GPU_APPROVED",profile!="default")
+    if profile!="default":
         monkeypatch.setattr(mod,"SPEC",mod.acceptance_spec(mod.BASE_SPEC,profile,read_json(MODEL.with_name("cuda1302.json"))))
+    binary=mod.STDIO_BINARY_SHA if profile=="stdio1302" else "9f9684be887c93c20216d123ba69517a69df90022d5011f90362ba350ec30cf4"
     fp="fixture-cache"
     receipt={"sha256":mod.SHA,"source_commit":mod.COMMIT,"fingerprint":fp,
              "native_failure_fixture":"native startup exit: 42","cuda_probe_compiled":True,"control_fixture_passed":True,
-             "cuda_profile":profile,"abi":{"base_image":mod.SPEC["image"],"native_sha256":"9f9684be887c93c20216d123ba69517a69df90022d5011f90362ba350ec30cf4"}}
+             "cuda_profile":profile,"abi":{"base_image":mod.STDIO_IMAGE if profile=="stdio1302" else mod.SPEC["image"],"native_sha256":binary,"memory_stdio_comparison_sha256":mod.STDIO_COMPARE_SHA}}
     monkeypatch.setattr(mod,"verify_cache",lambda spec,phase:({"model":tmp_path},fp))
     monkeypatch.setattr(mod,"host_environment",lambda:{"fixture":True})
     monkeypatch.setattr(mod,"cgroup_memory",lambda:99)
-    monkeypatch.setattr(mod,"shell",lambda *a,**kw: "9f9684be887c93c20216d123ba69517a69df90022d5011f90362ba350ec30cf4  basalt" if a[0]=="sha256sum" else ("PRO 6000, 97887 MiB, 620.70.10, 12.0" if "--query-gpu=name,memory.total,driver_version,compute_cap" in a else "5"))
+    monkeypatch.setattr(mod,"shell",lambda *a,**kw: binary+"  basalt" if a[0]=="sha256sum" else ("PRO 6000, 97887 MiB, 620.70.10, 12.0" if "--query-gpu=name,memory.total,driver_version,compute_cap" in a else "5"))
     monkeypatch.setattr(mod,"auth_command",lambda argv,key,owner:list(argv))
     calls=[]
     def fake_run(argv,**kwargs):
@@ -230,3 +232,19 @@ def test_cuda1302_gpu_gate_exact_verified_receipt(monkeypatch,tmp_path):
     with pytest.raises(ValueError,match="CPU-verified"):
         mod.main(stage="gpu",receipt=str(p))
     assert spawn.call_count==1
+
+
+def test_stdio1302_gpu_gate_requires_differential_receipt(monkeypatch):
+    import importlib
+    mod=importlib.import_module("models.language-004-hy41-flash-basalt.acceptance")
+    monkeypatch.setattr(mod,"PROFILE","stdio1302")
+    monkeypatch.setattr(mod,"STDIO",True)
+    monkeypatch.setattr(mod,"CUDA1302_GPU_APPROVED",True)
+    prior={"cuda_profile":"stdio1302","abi":{"base_image":mod.STDIO_IMAGE,"native_sha256":mod.STDIO_BINARY_SHA}}
+    with pytest.raises(ValueError,match="differential receipt"):
+        mod.require_gpu_permission(prior)
+    prior["abi"]["memory_stdio_comparison_sha256"]=mod.STDIO_COMPARE_SHA
+    mod.require_gpu_permission(prior)
+    monkeypatch.setattr(mod,"CUDA1302_GPU_APPROVED",False)
+    with pytest.raises(RuntimeError,match="explicit one-shot approval"):
+        mod.require_gpu_permission(prior)

@@ -96,3 +96,83 @@ python native_trace.py --image-id <retained-cuda1302-image-id>
 CPU preflight registered all six breakpoints on the exact binary. Independent native fixtures verified (1) stop before a guarded function executes, (2) capture an intentionally signalled process's instruction, stack and final signal, (3) a handled signal is **not** labelled a terminal crash, (4) a missing mandatory breakpoint refuses to run. No GPU was requested.
 
 Only with new, specific approval may the caller add `--approved-gpu-trace`. That runs one GPU function, no retries, on the existing pack mounted read-only, with the recorded native arguments. It stops at entry to `Hy4Model::plan`, before weight placement; at most four signal stops, 30 s per debugger session and a 90 s function timeout. Read the last `HY41_STAGE`, the **first relevant** faulting PC/function/stack, and the terminal signal together. A signal the program handles is not a root cause. Hitting the planning guard without a terminal signal means the earlier failure was not reproduced under this observation; it does not mean the model loaded. If the debugger cannot run, no untraced retry is attempted.
+
+## Addendum: reproducible native startup failure without a debugger
+
+**Observed on:** RTX PRO 6000 Blackwell Server Edition, 97,887 MiB,
+SM120, NVIDIA driver 620.70.10 / CUDA driver 13.5, native CUDA runtime
+13.0 (also 13.4 earlier), Ubuntu 24.04, GCC 13.3, glibc 2.39,
+Modal GPU container. Basalt commit 45e8a619fe1e4af994dc02286d91049dcde74857,
+hy4flash-only SM120 Release build. Standard pack
+`jesdga/Hy4.1-flash-Basalt@1386b3f246767544392aa8f3c6ee0312dfd8689a`,
+`Hy4.1-flash-NVFP4.basalt`, SHA-256
+42674d2f959a6d58eefc5b0c3e20f8ebad08a1a5c901623c761bf328befe44eb.
+Native argv (local model pathname substituted):
+
+```sh
+basalt --serve --model /path/Hy4.1-flash-NVFP4.basalt --kv fp16 --max-context 8192 --spec 8 --suffix-draft 0 --ple-io ram --max-running 1 --gpu 0 --grammar on
+```
+
+CUDA context and mapped abort-word initialization succeed, and native
+`--gpu-plan` returns fits for all experts. The native child crashes before
+loading weights, with SIGSEGV(-11). Ordinary source phase logging
+isolated the boundary: ModelFile initial metadata successfully reads
+and parses 4,360,945 bytes before CUDA. After CUDA device and abort-word
+initialization, the first background RAM watchdog enters
+`read_host_available_memory` in `src/platform/memory_available.cpp`.
+A diagnostic handshake waits for the original first memory check
+(with existing hard-exit predicates), excluding concurrent second
+model metadata loading. The process still crashes before completing
+the first `std::ifstream info(meminfo)` construction/open. A narrow C
+stdio reader candidate successfully opens the same `/proc/meminfo`, but
+the process subsequently crashes before the first sample finishes.
+A CPU differential fixture verified identical output on 14 input
+cases and 17 fields, including cgroup limits; CPU metadata with the
+original background watchdog passed. No production guard bypass, no
+root-cause claim, and no successful inference or OOM observed.
+This indicates the native failure window, but not whether its underlying
+cause is process state or a particular runtime/driver issue.
+
+**Expected:** first watchdog reading completes normally while preserving
+all RAM/commit failure guards, then model loader continues to READY.
+**Actual:** SIGSEGV during first watchdog memory reading after CUDA. A
+different toolchain alone and a C stdio substitution do not resolve it.
+**Suggested upstream investigation:** minimal standalone native
+initialization plus the identical original watchdog on the affected
+environment, preserving all memory checks. No public issue has been
+submitted. Further GPU experiments should wait for a new causal
+hypothesis. See README for source-level reproducer and exact receipts.
+
+### Official alternative entrypoints and successful PR comparison
+
+Read-only pinned source inspection:
+
+- `src/program/engine_session.cpp:105` constructs the child process
+  as the native Basalt executable followed by `--serve`.
+  `basalt-bench` therefore uses the same startup watchdog and model
+  loader, not a second engine or independent protected load path.
+- `src/program/generate/configure.cpp:28-36` selects GPUs, runs
+  `prepare_model_process`, then reaches `run_session_model`.
+  The public non-serve generate mode shares the same loader but
+  `src/program/cli/startup.cpp:226` explicitly enables the startup RAM
+  watchdog only for serve mode. It is not a fix for the server, and we
+  did not use it to load around that guard.
+- The stdio experiment's last marker is after successful file open;
+  subsequent operations include C stdio input, appending to a C++
+  string, and the original C++ string-stream token parser. Because
+  none individually has a failing pure CPU reproduction and asynchronous
+  effects from CUDA process initialization remain possible, no specific
+  locale, string, allocator or driver fault is established.
+
+The merged [PR #4492](https://github.com/jesdga95/basalt/pull/4492)
+describes actual standard-pack inference using a 5090 + 5060 Ti.
+The detailed single 96GB test from Chris Purcell was a PRO 6000
+Workstation Edition (600W), driver 620.73.04, context 8316, spec 6/8,
+and a modified L3Digital target with Tencent drafter. Our Modal
+Server Edition uses driver 620.70.10, context 8192, spec 8 and the
+unmodified standard pack. Successful PR logs include CUDA13.0.88
+and 13.4.92 builds, and a first-window latency difference was discussed;
+that is not an explanation for the present early native SIGSEGV.
+The GPU variant, driver/environment and build commits are distinct.
+No direct performance or causation conclusion can be drawn.
+No further GPU allocation was made for this comparison.

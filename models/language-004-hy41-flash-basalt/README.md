@@ -371,3 +371,153 @@ No further GPU authorized or started.
 The merged-PR ancestry, two standard packs' section hashes, real CPU metadata
 check, and the no-rebuild [native trace procedure](UPSTREAM_DIAGNOSTIC.md#next-decision-one-bounded-native-trace-not-another-blind-retry)
 are recorded separately. GPU inference is still unverified.
+
+### Ordinary source phase diagnosis, 19:32 CST
+
+Instrumented a separate copy of pinned Basalt source with ordinary
+stderr/flush stage markers, preserving the same native settings and
+CUDA13.0.2. Reused prior CMake intermediates from
+`im-Yl4H9xmCu5QRcKP77KYjka`; 23 incremental compile/link steps took
+19.32s. Original source, production configuration, model cache unchanged.
+CPU metadata/exit42 fixture passed; seven offline control-flow tests passed.
+
+One bounded native launch, app `ap-k4Hcdaj6Zw2oSzUz74hGmy`,
+19:32:27–19:33:04, child duration13.732s, SIGSEGV(-11).
+All CUDA attributes, get/set device, mapped abort-word alloc/write/device
+alias and restore succeeded. RAM-watchdog start and stdio conversion
+completed, driver adapter/session entered; last line `session.begin`,
+before `session.gguf.begin`, before Loader or weight allocation.
+
+Result SHA-256 `43ad73f5ff353497cf4f4aa75a71212e2820a69ab3a4fcb671a976d5f12dfda4`,
+log SHA `47cc0c5f89afe4f9056af8eff2ef70acf18849d0b7daedfddd1d94f24ef16fa5`.
+App stopped/tasks0, owned/account containers empty.
+
+An independent CPU harness linked to the same original platform/model_file/
+artifact libraries opened the exact cached model, parsed metadata and
+registered/constructed its GGUF view three times without watchdog and
+three times with actual watchdog, all exit0 (0.716s / 0.586s).
+ModelFile=240B, Json=136B, CPU stack rlimit unlimited, compiler
+`-fstack-usage` on original translation unit reports
+run_session_model=2272B dynamic,bounded. CPU result SHA
+`cb79e24628e04f694c7c1de80c857846975f207f208e5c8c85ef3892db61068a`.
+CPU app `ap-foCYcGo03Uj2TJi2i72XUx` stopped19:35:28/tasks0.
+This narrows the unresolved failure to the first native model metadata
+calls after successful CUDA initialization or asynchronous work in that
+time window; it does not establish object stack overflow, corrupt model
+metadata or watchdog causation. A second specifically authorized bounded
+source-marker run will distinguish the individual calls and first watchdog
+sample. No production change.
+
+### Detailed native startup diagnosis, 19:39 CST
+
+A second bounded run added individual ModelFile construct/open/load_meta/
+register_gguf_view markers and first watchdog memory-sampling markers.
+Incremental CPU build (10 steps, 13.69s) and nine isolated control-flow
+tests passed. CPU receipt SHA-256
+`c9509c599e86baddfca1cc7e044e88515eb2aacf6e5ab5b49b1bd54fd85ba1b9`.
+GPU app `ap-osnV44uhneYatrd17R59dq`, 19:39:26–19:39:37,
+single native child SIGSEGV (-11) after 0.910s; no READY/no inference.
+ModelFile construction and open succeeded. The last observed main-thread
+marker was `session.meta.begin`; the background watchdog concurrently
+reached `watchdog.meminfo.begin`. Neither returned. This cannot by
+itself establish which thread faulted. Both pure CPU operations had
+independently passed in the earlier harness. GPU initialization and pinned
+abort word setup again succeeded. No model-weight loader or CUDA allocation
+was reached. App stopped/tasks0, own/account containers empty.
+Result SHA-256
+`cb5ea043a869da7f89cdfc895d9c072e00a64d7dcc58e7f59b86bfa2360f471e`;
+raw log SHA-256
+`2b9ccf85ede09712457e0c338e7c103f2fb0607ae5de9bbef9efb2e52af87aea`.
+The first watchdog sample handshake variant is diagnostic only:
+it preserves every original RAM/commit guard and subsequent 100ms period,
+and waits for its first completed check before entering ModelFile.
+Production remains unchanged.
+
+### First-sample isolation and stdio experiment, 19:43–19:48 CST
+
+A diagnostic build waits for the original watchdog to complete its first
+RAM/commit check before allowing model loading. No watchdog predicate is
+disabled, and subsequent 100ms checks remain unchanged. CPU harness
+completed three cycles and three metadata/GGUF reads in 0.616s; metadata
+section size 4,360,945 bytes. Incremental build 31.15s. CPU receipt SHA-256
+`c3ab04c00283e4cd6b1b7035392b922137a84fbeb0a27cde7cbfe469d6b1a5bb`.
+
+The isolated GPU run ap-PR8SBhtWTCg0QqMrKvFGzE (19:43:30–19:43:40)
+read and parsed the exact metadata before CUDA initialization. CUDA and
+mapped abort word setup succeeded. With the main thread now waiting for
+the first watchdog check, native SIGSEGV(-11) after 1.110s occurred after
+`watchdog.meminfo.begin` but before the `std::ifstream` constructor/open
+returned, with no second model metadata access. This proves the fault
+window is the first watchdog memory reader after CUDA initialization,
+not overlapping metadata loading or a weights/VRAM allocation failure.
+It still does not establish the precise corrupted state or library
+implementation fault. Result SHA-256
+`b4ee4ea9e1012ed4ffcb41fec2b3ac06dd851a81783bb2004798342adda27231`,
+log SHA-256
+`130533b0701a393215ab263e476395748bc0bd3ce7433a7f935c1dae163bf915`.
+
+A narrow diagnostic candidate substitutes the upstream platform
+`open_file_utf8`/C stdio line reader for the single observed ifstream
+reader. Original C++ token parsing, missing/overflow handling, CMA,
+cgroup, guard predicates and 100ms monitoring remain unchanged. CPU
+differential test compared 17 fields (including success and RAM usability)
+on 14 cases: real meminfo snapshot, capped/uncapped, missing, malformed,
+overflow, wrong units, zero, repeated, tabs/CRLF, nonterminated line and
+100,000-character irrelevant line. All 238 output fields matched;
+the 48GiB limit with 8GiB usage remained 40GiB available.
+Comparison SHA-256
+`6f8936b1579de2e970df4633d2de30e186d30d42f4136e62e729ce50b31690df`.
+Binary SHA
+`53b9c87547e0dfd3109a5a5f6523e69ed25b8d052fc635a0fe6d9443e11130c5`,
+immutable native image im-xcmiGcv0IgQ130aSsPEOOs.
+A separate opt-in acceptance profile `stdio1302` reused that binary,
+verified CUDA 13.0.88/GCC 13.3/glibc 2.39/ABI and exact model cache.
+CPU acceptance receipt SHA-256
+`db5557a6d3df57a3ee330fbdb342601211bdac5b0107f1840f46b6d1a190d0a0`.
+39 offline tests passed, including all three profiles' full entrypoint
+control-flow fixtures and explicit approval/receipt guards.
+
+The single authorized private full-model acceptance
+ap-MEx8vagDd1M3DHaJqPLMt5 (19:48:12–19:48:25) failed.
+CUDA context probe 0.236s, native GPU plan 1.887s, both passed; all
+20,992 experts fit per plan. The original and stdio paths are
+differential-equivalent on CPU, but stdio only moved the crash boundary:
+`watchdog.meminfo.open.end ok=1` then native SIGSEGV(-11), before
+the first memory sample completed, before second metadata or Loader.
+Peak VRAM 3 MiB, process cgroup RAM sample peak 1,126 MiB, function
+5.246s. No model READY, no token generation, no throughput result.
+Result SHA-256
+`197c01381eebf64a761bf37e63d3ddbe4710a7941bc73d03ff22a8996dd8f011`,
+raw log SHA-256
+`c6ff13ca113b0d620ef08643e967be68635f962452f41f4ee9cf1d48ade76cc2`.
+
+All diagnostic/CPU apps stopped with zero tasks, owned and account
+container lists empty; no production deployment, no weight redownload.
+The stdio candidate is **not a fix** and is not the production default.
+Do not continue blind paid GPU retries. The next useful path is upstream
+minimal reproduction of the first native watchdog reader after actual
+CUDA initialization on this environment or a separate supported inference
+engine. An upstream report draft is maintained in UPSTREAM_DIAGNOSTIC.md; no external issue
+was posted.
+
+### 19:27–19:48 diagnostic resource close-out
+
+Four one-shot GPU apps; each independently stopped, zero remaining tasks
+and no owned/account GPU containers. No allocation or automatic retry
+after the final stdio acceptance.
+
+| App | Beijing app lifetime | App wall | Native / remote function time | Outcome |
+| --- | --- | ---: | ---: | --- |
+| ap-k4Hcdaj6Zw2oSzUz74hGmy | 19:32:27–19:33:04 | 37s | native 13.732s | SIGSEGV |
+| ap-osnV44uhneYatrd17R59dq | 19:39:26–19:39:37 | 11s | native 0.910s | SIGSEGV |
+| ap-PR8SBhtWTCg0QqMrKvFGzE | 19:43:30–19:43:40 | 10s | native 1.110s | SIGSEGV |
+| ap-MEx8vagDd1M3DHaJqPLMt5 | 19:48:12–19:48:25 | 13s | function 5.246s | SIGSEGV |
+
+Total app wall 71s. At the earlier estimated PRO 6000 GPU-only rate
+of USD 3.42/hour, using the full app lifetime as a conservative GPU-only
+time proxy yields approximately USD 0.0675; actual billed GPU time is
+not available here. This excludes CPU/RAM, CPU-only build/preflight and
+storage; it is not an invoice or exact whole-task cost.
+Production model.json, default engine profile and cached weights remain
+unchanged. The archived stdio profile is a failed diagnostic experiment,
+explicitly gated and never selected by default.
