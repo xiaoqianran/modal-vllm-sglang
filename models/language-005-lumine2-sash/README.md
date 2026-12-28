@@ -5,7 +5,7 @@
 ## 默认配置
 
 - 单 RTX PRO 6000（SM120）；CUDA 13.0.2 devel 官方不可变 amd64 OCI、Python 3.13、PyTorch 2.12.0 cu130、torchvision 0.27.0，官方项目依赖使用 uv 安装。
-- 默认 `sash-portable` 使用上游原生 portable SDPA/Triton 与 causal-conv1d Triton 路径，不构建两个 Linux C++ 扩展；SM120 CuTeDSL FP8 paged attention 保留并已通过 GPU 验收。另有 `sash-wheels`（SHA 固定预编译扩展，CPU 导入通过）和 `sash-source`（官方默认 FA2/causal 源码编译）。官方支持 Ada，但本仓库尚未在 L40S 测试，需明确修改 `gpu` 并单独验证，不自动切换。H100 官方 FA3 路线需要额外 hopper 安装，不作为自动回退；B200/B300 未验证。
+- 默认 `sash-portable` 使用上游原生 portable SDPA/Triton 与 causal-conv1d Triton 路径，不构建两个 Linux C++ 扩展；SM120 CuTeDSL FP8 paged attention 保留并已通过 GPU 验收。另有 `sash-wheels`（SHA 固定预编译扩展，CPU 和单 PRO6000 真机通过，新部署推荐）和 `sash-source`（官方默认 FA2/causal 源码编译）。官方支持 Ada，但本仓库尚未在 L40S 测试，需明确修改 `gpu` 并单独验证，不自动切换。H100 官方 FA3 路线需要额外 hopper 安装，不作为自动回退；B200/B300 未验证。
 - 128K（131072 tokens），FP8 KV，TP=1，Adaptive Thinking，120 帧（约24秒），15 次思考历史，120 步强制思考，10 秒无请求后下一轮重置（官方 API 默认）。模型权重通过统一 modal-benchmark CPU 下载器写入共享 Volume V2；GPU 仅核验并离线加载。
 - min_containers=0、max_containers=1，60 秒不使用允许缩容；两 HTTP 输入槽只为并行 health/冲突请求，SASH 原生锁保证仅一个活跃推理。容器退出、服务重启、系统提示变化或 reset 都会丢失会话；不能承诺跨冷启动恢复。部署时先停客户端，新版本用 recreate。
 - 原生 Modal Proxy Auth 在容器启动前验证；不设置应用层低强度公共密码。**同一部署只能绑定一个可信游戏客户端/会话**；同一个 workspace token 下多个客户并不隔离。不要加入通用多用户语言网关、媒体队列或批量任务；未来合并该网关必须排除 `stateful_session: true`。若要多客户端，分别隔离服务部署，不共享缓存会话。
@@ -27,7 +27,7 @@ uv run python run.py download language-005 --execute
 uv run python run.py deploy language-005
 ```
 
-镜像构建执行官方 `python -m sash.check_install --imports-only`。2026-12-29 已下载并核验 11 文件 (19,326,378,362 B)，唯一一张 RTX PRO 6000 的 portable 真机验收通过，实际首次请求 318.341 ms，12 次热轮 P50 72.607 ms、P95 85.036 ms，峰值 14,915 MiB；这些只是同容器合成图像直接动作延迟，不含公网传输或长思考。所有测试容器已释放，未部署公网服务。详见 [PACKAGING.md](PACKAGING.md)；其他配方的 GPU 速度仍待单独授权。
+镜像构建执行官方 `python -m sash.check_install --imports-only`。2026-12-29 已下载并核验 11 文件 (19,326,378,362 B)，唯一一张 RTX PRO 6000 的 portable 真机验收通过，实际首次请求 318.341 ms，12 次热轮 P50 72.607 ms、P95 85.036 ms，峰值 14,915 MiB；这些只是同容器合成图像直接动作延迟，不含公网传输或长思考。另一次单 PRO6000 wheels 验收通过：首轮 269.636 ms、热轮 P50 66.859 ms / P95 76.069 ms，优于这次 portable 样本；两次物理 GPU 不同且输出 token 略有不同，不是严格因果基准。新部署推荐显式选择 `--profile sash-wheels`，原 bare selector 仍保持 portable App 身份。所有测试容器已释放，未部署公网服务。详见 [PACKAGING.md](PACKAGING.md)；源码编译配方的 GPU 速度未验证。
 
 ## 官方客户端/API
 
