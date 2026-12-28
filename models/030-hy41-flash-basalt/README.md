@@ -144,3 +144,82 @@ linked CUDA13.4 64-byte mapped-memory/context probe (20s) and native
 either fails. Startup timeout30s, function timeout570s. No second GPU retry
 without a new explicit approval. The original native startup issue remains
 unresolved.
+
+## Final authorized native diagnosis (2026-12-28, 17:48 CST)
+
+The last authorization was used exactly once. App
+`ap-R9jawL9vZOt6kzQB6CvRXd`, call `fc-01MAY0THYK1CCC1CB24S7R9N7F`,
+17:48:23–17:48:48, same zhangchenzer/main, fixed pack and SM120/CUDA13.4.92
+build. Rebase changed the CUDA fixture source's newline encoding and therefore
+rebuilt only its small CPU layer (4.03s) and env layer (1.72s); the large
+Basalt build and model cache were reused.
+
+| Stage | Measured result |
+| --- | --- |
+| CUDA context and mapped host-memory probe | **PASS**, exit0, 0.302s, empty stderr. Driver13.5/runtime13.4, one device; device selection, free memory, 64B mapped host allocation, device pointer, free and context reset all passed. |
+| Native GPU memory plan | **PASS**, exit0, 2.281s, empty stderr, verdict fits. |
+| Native formal engine startup | **FAIL**, confirmed child returncode -11 (SIGSEGV), model unloaded, no READY. Server's health returned loaded=false; no inference request sent after failure. |
+| Function | 5.401s; sampled peak VRAM559MiB and cgroup RAM1153MiB (includes probes, not loaded weights). |
+| Cleanup | App stopped/tasks0; owned containers and account containers empty. |
+
+The actual native plan estimated 20,992/20,992 routed experts on GPU,
+83,581,075,456B expert placement; 8,367,873,184B dense weights, 119,548,932B
+FP16 KV at 8192 tokens, 92,068,497,572B (~85.75 GiB) GPU used, plus 536,870,912B
+reserve. Engram in host RAM: 63,360,615,936B (~59.01 GiB), total projected
+host budget 147,331,048,960B (~137.22 GiB). Planned native FP16 context:
+32,768 tokens with all experts resident, up to 1,048,576 tokens with other
+placements. These are **native planner estimates, not measured resident
+memory, real maximum-context acceptance, or proven inference**.
+
+Failure: the native engine stderr file contained only Linux CUDA
+driver/runtime and GPU detection lines. The actual child argv appended
+`--grammar on` and passed the same model, FP16 KV, 8192 context, spec8,
+suffix-draft0, RAM PLE, one slot and GPU0 as the plan. The Python API
+server exited normally after the failed child was detected. No TTFT or
+token/s can be reported and **do not deploy** this configuration.
+
+Result JSON SHA-256:
+`2f64e1ae61fd3a8a3b13aba9164af8348130d6c5e4f332a68bbc52acd8becd2f`.
+Recorded local log SHA-256:
+`2294bd78690836cc7cda112b0167c496ccf57a1c8f43e046fac344d2c69c06b4`.
+
+### Fault boundary and next route (no further GPU authorized)
+
+Pinned source comparison:
+- `src/program/cli/startup.cpp:174-199`: normal mode builds EOS and grammar
+  forms before GPU detection, unlike the planner. The observed last GPU
+  line proves normal mode reached the subsequent GPU selection stage, but
+  cannot exclude earlier memory corruption.
+- `src/program/cli/gpu.cpp:89-102`: planning gets each free device's memory
+  with a CUDA context, calls the native memory planner and returns before
+  model startup. Normal mode proceeds after the two observed lines through
+  the device attributes and mapped abort-word initialization. The separate
+  CUDA probe proved the basic API calls work, not that Basalt's native
+  implementation or CUDA stream/event path is fault-free.
+- Normal startup then executes the memory-watchdog preparation
+  (`cli/startup.cpp:219-230`), native GGUF validation/description
+  (`generate/adapter.cpp:472-507`), loader creation with nonblocking
+  stream/event preparation (`model/start.cpp:16-39`,
+  `core/loader.cpp:507-525`, eight default threads), and Hy4 model planning
+  (`models/hy4flash/model.cpp:425-661`) before the first dense-weight log.
+  The latter includes embedding, dense/DFly GPU buffers and Engram RAM
+  preparation. The signal may be in any of these; there is no exact fault
+  instruction or stack in the available logs. No native OOM diagnostic was
+  reported. Do not mistake the sampled peak for proof of which API faulted.
+- The server's `child_env` sets PCI bus ordering and CUDA visibility, with
+  one selected GPU. No explicit CPU worker override or graphics interop
+  flag was passed. The post-run Modal graphics-capability warning is not
+  established as causal; the real CUDA probe and plan passed. The source
+  has no CUDA graphics-interoperability call in these paths.
+
+The recommended next production route, if the owner separately requests
+it, is the vendor-documented vLLM or SGLang path with **Tencent's original
+INT4 safetensors**, not the native .basalt pack. The official
+[Hy4.1 Flash recipe](https://github.com/Tencent-Hunyuan/Hy4.1-flash#inference-frameworks)
+shows TP8 deployments for both backends; it does not establish a single
+96GB-card run. Another future *research* direction is rebuilding the
+same pinned Basalt commit with official Linux SM120 release CUDA13.0.2
+and symbols/instrumented startup boundaries, but there is no evidence yet
+that this change fixes the defect. Do not authorize resources based on that
+hypothesis alone. A runnable minimal upstream issue draft is included in
+[UPSTREAM_DIAGNOSTIC.md](UPSTREAM_DIAGNOSTIC.md) for review; nothing was filed.
