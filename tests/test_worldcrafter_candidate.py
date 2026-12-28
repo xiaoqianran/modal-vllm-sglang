@@ -141,6 +141,23 @@ class WorldCrafterCandidate(unittest.TestCase):
         self.assertEqual([runner.expected_video_frames("fast", n) for n in (1,2,3,10)], [33,66,99,330])
         self.assertEqual([runner.expected_video_frames("base", n) for n in (1,2,3,10)], [33,65,97,329])
 
+    def test_exact_offline_adapter_patch(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "inference.py"
+            path.write_text(
+                'state = WorldCrafterPipeline.lora_state_dict(str(adapter_path))\n'
+                'pipe.load_lora_weights(str(adapter_path), adapter_name=name)\n',
+                encoding="utf-8")
+            script = acceptance.offline_adapter_patch().replace(
+                '"/opt/worldcrafter/worldcrafter/inference.py"', repr(str(path)))
+            exec(script, {})
+            result = path.read_text(encoding="utf-8")
+            self.assertEqual(result.count('weight_name="pytorch_lora_weights.safetensors"'), 2)
+            self.assertEqual(result.count('local_files_only=True'), 2)
+            with self.assertRaises(AssertionError):
+                exec(script, {})
+        self.assertNotIn("\n", acceptance.image_commands()[-1])
+
     def test_pinned_runtime_build(self):
         commands=acceptance.image_commands()
         self.assertIn(runner.SOURCE, commands[0])

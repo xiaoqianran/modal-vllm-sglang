@@ -2,17 +2,38 @@
 import argparse
 import json
 import os
+import shlex
 from pathlib import Path
 import sys
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
 sys.path.insert(0, str(HERE))
-from worldcrafter_runner import GPU_CHOICES, MAX_IMAGE_BYTES, SOURCE, preflight_remote, render_remote, validate_request
+from worldcrafter_runner import GPU_CHOICES, MAX_IMAGE_BYTES, SOURCE, RUNTIME_PATCH, preflight_remote, render_remote, validate_request
 from runtime.config.model_spec import validate
 from runtime.config.storage import volume_key
 from runtime.utils.files import atomic_json, download_volume_file, read_json
 from runtime.utils.outputs import validate_path_component
+
+
+def offline_adapter_patch():
+    # Diffusers 0.37 requires an explicit filename even for local paths when
+    # HF_HUB_OFFLINE=1. Patch exactly the two calls of the pinned upstream.
+    replacements = {
+        'WorldCrafterPipeline.lora_state_dict(str(adapter_path))':
+            'WorldCrafterPipeline.lora_state_dict(str(adapter_path), weight_name="pytorch_lora_weights.safetensors", local_files_only=True)',
+        'pipe.load_lora_weights(str(adapter_path), adapter_name=name)':
+            'pipe.load_lora_weights(str(adapter_path), adapter_name=name, weight_name="pytorch_lora_weights.safetensors", local_files_only=True)',
+    }
+    return (
+        'from pathlib import Path\n'
+        'p=Path("/opt/worldcrafter/worldcrafter/inference.py")\n'
+        's=p.read_text(encoding="utf-8")\n'
+        f'for old,new in {replacements!r}.items():\n'
+        '    assert s.count(old)==1, old\n'
+        '    s=s.replace(old,new)\n'
+        'p.write_text(s,encoding="utf-8")\n'
+    )
 
 
 def image_commands():
@@ -26,6 +47,7 @@ def image_commands():
         "git checkout --detach FETCH_HEAD && "
         f"test $(git rev-parse HEAD) = {SOURCE}",
         "cd /opt/worldcrafter && UV_PYTHON_DOWNLOADS=never uv sync --project uvenv --frozen --no-dev",
+        "python -c " + shlex.quote("exec(" + repr(offline_adapter_patch()) + ")"),
     ]
 
 
@@ -75,7 +97,7 @@ def main(argv=None):
         if not args.preflight:
             p.error("GPU generation requires --preflight receipt")
         receipt = read_json(args.preflight)
-        for k, v in {"status":"passed","source":SOURCE,"request_digest":identity,
+        for k, v in {"status":"passed","source":SOURCE,"runtime_patch":RUNTIME_PATCH,"request_digest":identity,
                      "workspace":args.workspace,"environment":args.environment,
                      "volume":os.getenv("MODEL_VOLUME_NAME","model-store")}.items():
             if receipt.get(k) != v:

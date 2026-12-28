@@ -10,6 +10,7 @@ import threading
 import time
 
 SOURCE = "01b36b305bd69269dc3c4c9b77b0339c26cc52e5"
+RUNTIME_PATCH = "offline-local-lora-v1"
 UPSTREAM = Path("/opt/worldcrafter")
 PYTHON = UPSTREAM / "uvenv/.venv/bin/python"
 SHARED_COMPONENTS = ("repencoder", "scheduler", "text_encoder", "tokenizer", "vae")
@@ -57,7 +58,7 @@ def validate_request(request, image):
     elif image is not None:
         raise ValueError("T2V must not receive an image")
     return digest({"request": request, "image_sha256": hashlib.sha256(image).hexdigest() if image else None,
-                   "source": SOURCE})
+                   "source": SOURCE, "runtime_patch": RUNTIME_PATCH})
 
 
 def create_view(root, shared, variant_path, variant):
@@ -165,16 +166,21 @@ def preflight_remote(request, image):
         args = native_args(request, model, root / "video.mp4", make_input(root, image))
         script = ("import sys, torch; from worldcrafter.cli import parse_args, prepare_camera; "
                   "from worldcrafter.caption import prepare_prompt; "
-                  "from worldcrafter.inference import WorldCrafter, load_camera, validate_weights; "
+                  "from worldcrafter.inference import WorldCrafter, WorldCrafterPipeline, load_camera, validate_weights; "
                   "assert torch.__version__ == '2.10.0+cu128' and torch.version.cuda == '12.8'; "
                   "assert not torch.cuda.is_available(); "
                   "a=parse_args(sys.argv[1:]); prepare_camera(a); prepare_prompt(a); "
                   "assert load_camera(a.camera_path,a.num_chunks).shape[1] == 33*a.num_chunks; "
                   "validate_weights(a.model_path) if a.model_type == 'base' else "
-                  "__import__('worldcrafter.model_loading'); print('NATIVE_PREFLIGHT_OK')")
+                  "__import__('worldcrafter.model_loading'); "
+                  "adapters=['adapter'] if a.model_type == 'base' else ['adapter_high_noise','adapter_low_noise']; "
+                  "assert all(any(k.startswith('transformer.') for k in "
+                  "WorldCrafterPipeline.lora_state_dict(str(a.model_path / name), "
+                  "weight_name='pytorch_lora_weights.safetensors',local_files_only=True)) for name in adapters); "
+                  "print('NATIVE_PREFLIGHT_OK')")
         subprocess.run([str(PYTHON), "-c", script, *args], cwd=UPSTREAM, check=True, timeout=180)
     return {"status": "passed", "request_digest": identity, "fingerprint": fingerprint,
-            "source": SOURCE, "gpu": request["gpu"]}
+            "source": SOURCE, "runtime_patch": RUNTIME_PATCH, "gpu": request["gpu"]}
 
 
 def gpu_sample(choice):
@@ -207,8 +213,10 @@ def sampled_native_run(args, choice):
     finally:
         stopped.set()
         sampler.join(timeout=12)
-    return {"gpu":gpu, "sampled_peak_vram_mib":max(samples),"gpu_samples":len(samples),
-            "seconds":time.perf_counter()-started}
+        metrics = {"gpu":gpu, "sampled_peak_vram_mib":max(samples),"gpu_samples":len(samples),
+                   "seconds":time.perf_counter()-started}
+        print("GPU_SAMPLE_RESULT", json.dumps(metrics), flush=True)
+    return metrics
 
 
 def render_remote(run_id, request, image, expected_fingerprint):
@@ -250,7 +258,7 @@ def render_remote(run_id, request, image, expected_fingerprint):
                              (camera,"camera.npy")):
             shutil.copyfile(source, destination / name)
             artifacts[name] = file_digest(destination / name)
-        receipt = {"status": "passed", "source": SOURCE, "fingerprint": fingerprint,
+        receipt = {"status": "passed", "source": SOURCE, "runtime_patch": RUNTIME_PATCH, "fingerprint": fingerprint,
                    "request_digest": identity, "probe": probe,
                    **metrics, "artifacts": artifacts}
         (destination / "receipt.json").write_text(json.dumps(receipt, indent=2), encoding="utf-8")
