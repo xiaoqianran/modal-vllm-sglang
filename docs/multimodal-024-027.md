@@ -13,7 +13,7 @@
 
 ### 先看计划，再付费运行
 
-以下在仓库根目录执行。modal-benchmark 1.5.3 根据已解析的权重清单自动隔离缓存目录，先复用已经验证的历史 ready 路径；建议最多两路准备，避免共享磁盘过载；默认命令只显示计划。`--execute` 使用既有 modal-benchmark 共享卷，`--execute --check-only` 用新 CPU 容器验缓存，不运行推理。
+以下在仓库根目录执行。modal-benchmark 根据已解析的权重清单自动隔离缓存目录，先复用已经验证的历史 ready 路径；建议最多两路准备，避免共享磁盘过载；默认命令只显示计划。`--execute` 使用既有 modal-benchmark 共享卷，`--execute --check-only` 用新 CPU 容器验缓存，不运行推理。
 
 ```sh
 uv run python run.py inspect 024

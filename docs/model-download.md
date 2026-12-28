@@ -49,7 +49,7 @@ benchmark 已下载且验证的特定 MiniMax-H3 快照，拒绝意外联网补�
 根据可用后端选择 Worker，历史日志中出现 Azure 并不意味着代码固定 Azure；
 实际选择可能跨云及跨区域，不能保证随机、特定价格或某个地理位置。
 
-本项目使用官方 PyPI 发布版本 [`modal-benchmark>=1.5.3,<2`](https://pypi.org/project/modal-benchmark/)，最低版本 1.5.3 保留匿名下载修复并支持共享缓存自动隔离，使用一个 Coordinator + N 个直接 Writer；默认 Xet 可信下载凭证不会因文件时间戳漂移重新扫描完整 SHA-256。
+本项目使用官方 PyPI 发布版本 [`modal-benchmark>=1.5.4,<2`](https://pypi.org/project/modal-benchmark/)，最低版本 1.5.4 保留匿名下载修复、共享缓存自动隔离和已发布下载完成衔接 API，使用一个 Coordinator + N 个直接 Writer；默认 Xet 可信下载凭证不会因文件时间戳漂移重新扫描完整 SHA-256。
 `uv sync` 后使用统一入口 `tools/download_models.py`；旧 `tools/download_azure.py` 作为兼容入口保留。
 
 当前版本在明确指定 Volume V2 时默认使用持久 Writer 混合领取（大文件 ≥64 MiB 独立领取，小文件批量领取，单个大文件不切分）。Writer 可连续领取任务，减少重复启动和 reload；默认 4 个小文件线程（小于 64 MiB）、跨任务包合并提交（16 文件 / 16 GiB / 45 秒任务边界），Xet 固定并发 8，安全节点补位默认关闭（replacement_budget=0）。Coordinator 使用不可抢占 CPU 容器（该函数 CPU/内存目录价 3 倍）；Writer 仍可抢占。最终仍按持久化凭证验收。现有入口已明确传入 Volume V2，因此无需修改业务调度代码。升级前应停止旧版下载作业；历史缓存与发布规则保持不变。
@@ -86,7 +86,7 @@ uv run python tools/download_models.py models/005-minimax-h3-image-sglang/model.
 
 Worker 配置优先级：`--workers auto|N` > `MODEL_HF_DOWNLOAD_WORKERS` > `model.json` 的 `download_workers` > 默认 auto。MOSS、MiniMax、Pika 统一由入口选择 auto（1–8 个 Worker）；归档 Qwen 保留显式 2 Worker。benchmark 通用默认仍为固定 3 Worker。显式整数可覆盖自动模式，由 Modal 选择可用云区域。
 旧版独立缓存与 Overlay 继续直接写入各服务的 `/data/<service-cache>/downloads/`，**不兼容或搬迁旧的 `azure/<digest>` 数据**。用户自行清理旧模型目录；若切换固定仓库清单，已有新目录与新清单不一致时应清除相应 `downloads` 目录再执行。
-共享缓存交给 modal-benchmark 1.5.3 的 `cache_root=/data/shared-hf` 公共接口，以解析后的完整清单自动选择 `full/<清单摘要>` 目录。免费预览只显示父目录，不请求 Hugging Face。执行时优先核验并复用已有 ready 标记与原路径（包括旧根目录及 1.5.2 的临时隔离目录）；没有匹配缓存时才下载，校验损坏时直接失败。不会迁移、删除或无条件重下旧权重。
+共享缓存交给 modal-benchmark 的 `cache_root=/data/shared-hf` 公共接口，以解析后的完整清单自动选择 `full/<清单摘要>` 目录。免费预览只显示父目录，不请求 Hugging Face。执行时优先核验并复用已有 ready 标记与原路径（包括旧根目录及 1.5.2 的临时隔离目录）；没有匹配缓存时才下载，校验损坏时直接失败。不会迁移、删除或无条件重下旧权重。
 模型下载完成后：MOSS/MiniMax 使用一次远程调用发布 `model-ready.json` 并复核就绪，Pika 单独使用一次 SGLang 容器物化和发布。
 下载器和运行时均只使用名为 `model-store` 的单个 Volume V2（`volume_version=2`），挂载在 `/data`；模型位于 `/data/models/<模型目录>`，运行缓存和输出共享同一卷但按目录区分。如果云端原资源仍为 V1，必须先完成云端数据迁移或重新下载；修改 SDK 的 version 参数不会自动转换现有 Volume，旧资源不会自动清理。需要 Modal 凭据；公开模型匿名下载，只有显式声明 `hf_secret_name` 的授权模型才挂载 `huggingface-secret` 的 `HF_TOKEN`。
 
