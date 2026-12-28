@@ -13,14 +13,14 @@ from pathlib import Path, PurePosixPath
 def publish_cache_entry(spec, manifest, base, root, strategy, volume_name, volume_version):
     """Publish and verify an inference-ready cache without serializing closures."""
     import modal
-    from importlib import import_module
+    from runtime.config.model_directories import import_model_module
     from runtime.config.cache_publication import publish_cache
     from runtime.config.model_cache import component_specs, verify_cache
 
     volume = modal.Volume.from_name(volume_name, version=volume_version)
     volume.reload()
     if strategy == "sglang_overlay":
-        implementation = import_module(spec["cache_implementation"])
+        implementation = import_model_module(spec["cache_implementation"])
         published = implementation.publish_cache(spec, manifest, base, root, volume)
     elif strategy == "hf":
         by_repo = {model["repo_id"]: model for model in manifest["models"]}

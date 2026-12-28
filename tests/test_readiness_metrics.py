@@ -28,7 +28,7 @@ class ReadinessTests(unittest.TestCase):
         download.remote.assert_called_once_with(refresh=False, migrate_only=True)
 
     def test_deployment_dry_run_never_contacts_modal(self):
-        config = ROOT / 'models/002-pika-h3-flex/model.json'
+        config = ROOT / 'models/video-001-pika-h3-flex/model.json'
         with patch('modal.Cls.from_name') as lookup, \
                 patch('runtime.serving.modal_setup.model_volume') as volume, \
                 patch('sys.stdout', new=io.StringIO()):
@@ -37,7 +37,7 @@ class ReadinessTests(unittest.TestCase):
         volume.assert_not_called()
 
     def test_live_deployment_info_must_match_spec_cache_and_methods(self):
-        for folder in ('models/002-pika-h3-flex', 'models/005-minimax-h3-image-sglang'):
+        for folder in ('models/video-001-pika-h3-flex', 'models/image-002-minimax-h3-image-sglang'):
             config = ROOT / folder / 'model.json'
             spec = validate(read_json(config))
             valid = {'spec_hash': intent_digest(spec), 'cache_fingerprint': 'prepared',
@@ -59,7 +59,7 @@ class ReadinessTests(unittest.TestCase):
                     model.generate_one.spawn.assert_not_called()
 
     def test_input_concurrency_and_sampling_interval_validation(self):
-        spec = read_json(ROOT / 'models/002-pika-h3-flex/model.json')
+        spec = read_json(ROOT / 'models/video-001-pika-h3-flex/model.json')
         for key in ('max_inputs', 'max_containers', 'telemetry_interval'):
             for value in (0, -1, True, '8', 1.5):
                 with self.subTest(key=key, value=value), self.assertRaises(ValueError):
@@ -67,7 +67,7 @@ class ReadinessTests(unittest.TestCase):
             self.assertEqual(validate({**spec, key: 8})[key], 8)
 
     def test_target_inputs_validation(self):
-        spec = read_json(ROOT / "models/005-minimax-h3-image-vllm/model.json")
+        spec = read_json(ROOT / "models/image-002-minimax-h3-image-vllm/model.json")
         self.assertEqual(validate(spec)["target_inputs"], 1)
         for value in (0, -1, True, "1", 1.5, 3):
             with self.subTest(value=value), self.assertRaises(ValueError):

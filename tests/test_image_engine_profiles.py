@@ -49,7 +49,7 @@ def test_native_profiles_reuse_ready_cache_and_support_both_operations(selector,
 def test_resident_is_explicit_and_only_changes_residency_not_default():
     auto, _ = paired_specs("025")
     resident, _ = paired_specs("025", "sglang-resident")
-    assert catalog("025")["directory"] == auto["service_directory"]
+    assert catalog("025")["directory"] == "image-006-flux-3-image-klein"
     assert catalog("025", profile="sglang") == catalog("025")
     assert catalog("025", profile="sglang-resident") == catalog("034")
     assert catalog("025", profile="vllm") == catalog("033")

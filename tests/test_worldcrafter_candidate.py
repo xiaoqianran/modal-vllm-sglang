@@ -11,7 +11,7 @@ from runtime.config.model_spec import validate
 from tools.download_models import plan
 
 ROOT = Path(__file__).resolve().parents[1]
-HERE = ROOT / "models/029-worldcrafter"
+HERE = ROOT / "models/world-001-worldcrafter"
 sys.path.insert(0, str(HERE))
 import worldcrafter_runner as runner
 import acceptance

@@ -6,6 +6,7 @@ from pathlib import Path
 import time
 
 from runtime.config.model_spec import ROOT
+from runtime.config.model_directories import canonical_model_module
 from runtime.tasks.task_identity import intent_digest
 from runtime.utils.files import atomic_json, read_json
 
@@ -15,7 +16,7 @@ def dependency_files(root, modules):
     root = Path(root)
     pending, found = list(modules), set()
     while pending:
-        module = pending.pop()
+        module = canonical_model_module(pending.pop())
         path = root.joinpath(*module.split(".")).with_suffix(".py")
         if not path.is_file():
             path = root.joinpath(*module.split(".")) / "__init__.py"
@@ -25,13 +26,13 @@ def dependency_files(root, modules):
         tree = ast.parse(path.read_text(encoding="utf-8-sig"))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
-                pending.extend(alias.name for alias in node.names if alias.name.startswith(("runtime.", "orchestration.", "pipeline.")))
+                pending.extend(alias.name for alias in node.names if alias.name.startswith(("runtime.", "orchestration.", "pipeline.", "models.")))
             elif isinstance(node, ast.ImportFrom):
                 base = node.module or ""
                 if node.level:
                     package = module.split(".")[:-node.level]
                     base = ".".join(package + ([base] if base else []))
-                if base.startswith(("runtime", "orchestration", "pipeline")):
+                if base.startswith(("runtime", "orchestration", "pipeline", "models.")):
                     pending.append(base)
                     pending.extend(base + "." + alias.name for alias in node.names if alias.name != "*")
     return found

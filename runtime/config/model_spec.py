@@ -1,6 +1,5 @@
 """One declarative contract for deployment, SDK and HTTP orchestration."""
 import copy
-import importlib
 import math
 import re
 import json
@@ -8,7 +7,7 @@ from pathlib import Path
 
 from runtime.utils.files import read_json
 from runtime.config.image_source import modal_image_id
-from runtime.config.model_directories import require_current_directory
+from runtime.config.model_directories import CATEGORY_PATTERN, import_model_module, require_current_directory
 
 ROOT = Path(__file__).resolve().parents[2]
 IDENTIFIER = re.compile(r"[a-z][a-z0-9_-]*")
@@ -84,7 +83,7 @@ def validate(spec):
     spec.setdefault("defaults", {})
     directory = spec.get("service_directory")
     if directory is not None and (not isinstance(directory, str)
-            or not re.fullmatch(r"[0-9]{3}-[a-z0-9-]+", directory)):
+            or not re.fullmatch(rf"(?:{CATEGORY_PATTERN}-)?[0-9]{{3}}-[a-z0-9-]+", directory)):
         raise ValueError("Invalid service_directory")
     profile = spec.get("deployment_profile")
     if profile is not None:
@@ -221,12 +220,12 @@ def validate(spec):
     if bool(validator) != bool(validator_module):
         raise ValueError("Each parameter validator requires an explicit validator_module")
     if validator_module and (not isinstance(validator_module, str)
-            or not re.fullmatch(r"models\.[0-9]{3}-[a-z0-9-]+\.[a-z][a-z0-9_]*\.params", validator_module)):
+            or not re.fullmatch(rf"models\.(?:{CATEGORY_PATTERN}-)?[0-9]{{3}}-[a-z0-9-]+\.[a-z][a-z0-9_]*\.params", validator_module)):
         raise ValueError("Invalid parameter validator_module")
     implementation = spec.get("cache_implementation")
     if implementation is not None:
         if (not isinstance(implementation, str)
-                or not re.fullmatch(r"models\.[0-9]{3}-[a-z0-9-]+\.model_impl", implementation)):
+                or not re.fullmatch(rf"models\.(?:{CATEGORY_PATTERN}-)?[0-9]{{3}}-[a-z0-9-]+\.model_impl", implementation)):
             raise ValueError("Invalid cache_implementation")
         if spec.get("cache", {}).get("mode") != "sglang_overlay":
             raise ValueError("cache_implementation is only for specialized Overlay models")
@@ -365,7 +364,7 @@ def parameters(spec, supplied, operation=None):
     if not isinstance(supplied, dict) or supplied.keys() - spec["options"].keys():
         raise ValueError("Unsupported model parameters")
     result = {"model": spec["model"], **copy.deepcopy(spec["defaults"]), **copy.deepcopy(supplied)}
-    validator = (importlib.import_module(spec["validator_module"])
+    validator = (import_model_module(spec["validator_module"])
                  if spec.get("validator_module") else None)
     if validator is not None and hasattr(validator, "normalize"):
         validator.normalize(result, supplied)

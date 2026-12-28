@@ -13,15 +13,17 @@ from runtime.serving import inference_execution
 from runtime.utils.files import read_json
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC_PATH = ROOT / "models/009-ace-music-v1-flash/model.json"
-ace = importlib.import_module("models.009-ace-music-v1-flash.model_impl.client")
+SPEC_PATH = ROOT / "models/audio-001-ace-music-v1-flash/model.json"
+ace = importlib.import_module("models.audio-001-ace-music-v1-flash.model_impl.client")
 FLAC = b"fLaC" + bytes([128, 0, 0, 34]) + bytes(34)
 
 
 def test_plan_and_model_registration():
     spec = validate(read_json(SPEC_PATH))
     assert discover()["ace-music.t2a"]["kind"] == "audio"
-    assert spec["client_module"] == ace.__name__
+    assert spec["client_module"] == "models.009-ace-music-v1-flash.model_impl.client"
+    from runtime.config.model_directories import import_model_module
+    assert import_model_module(spec["client_module"]) is ace
     assert spec["gpu"] == "L40S"
     assert "hf_secret_name" not in spec
     plan = build_plan(ROOT / "tasks/038-ace-music-demo.json")
@@ -32,7 +34,7 @@ def test_plan_and_model_registration():
             parameters(spec, {"duration": invalid})
     with pytest.raises(ValueError):
         validate({**spec, "client_module": "os"})
-    entry = importlib.import_module("models.009-ace-music-v1-flash.app")
+    entry = importlib.import_module("models.audio-001-ace-music-v1-flash.app")
     assert entry.app.name == "009-ace-music-v1-flash"
 
 
@@ -261,7 +263,7 @@ def test_fast_start_profile_is_isolated_and_pins_patch(tmp_path):
     assert '"cudagraph_capture_sizes": [1]' in result
     with pytest.raises(RuntimeError, match="patch anchor"):
         exec(compile(script, "<ace-fast-start-patch>", "exec"), {})
-    entry = importlib.import_module("models.009-ace-music-v1-flash.app_fast_start")
+    entry = importlib.import_module("models.audio-001-ace-music-v1-flash.app_fast_start")
     assert entry.app.name == candidate["app_name"]
 
 
@@ -280,7 +282,7 @@ def test_nanovllm_l40s_profile_is_isolated_bf16_and_reuses_weights():
     assert candidate["cache"] == base["cache"]
     assert component_specs(candidate) == component_specs(base)
     assert candidate["client_module"] == base["client_module"]
-    entry = importlib.import_module("models.009-ace-music-v1-flash.app_nanovllm")
+    entry = importlib.import_module("models.audio-001-ace-music-v1-flash.app_nanovllm")
     assert entry.app.name == candidate["app_name"]
 
 
@@ -298,7 +300,7 @@ def test_backend_eval_fixture_and_isolated_profiles():
         assert spec["command"][spec["command"].index("--lm-backend") + 1] == backend
         assert spec["command"][spec["command"].index("--bits") + 1] == "16"
         assert spec["cache"] == read_json(SPEC_PATH)["cache"]
-        entry = importlib.import_module(f"models.009-ace-music-v1-flash.app_{backend}_eval")
+        entry = importlib.import_module(f"models.audio-001-ace-music-v1-flash.app_{backend}_eval")
         assert entry.app.name == spec["app_name"]
 
 

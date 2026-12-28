@@ -7,7 +7,7 @@ import pytest
 
 @pytest.fixture()
 def viggle():
-    file = Path(__file__).resolve().parents[1] / "models/019-viggle-remake-tela/app.py"
+    file = Path(__file__).resolve().parents[1] / "models/video-003-viggle-remake-tela/app.py"
     spec = importlib.util.spec_from_file_location("viggle_remake_app", file)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

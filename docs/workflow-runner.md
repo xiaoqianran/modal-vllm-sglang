@@ -42,10 +42,10 @@ MOSS 和 Pika 是两个独立服务，各允许一个 GPU 容器，SDK 推理在
 新的 Volume 没有旧盘的缓存，必须先在新盘准备权重，再部署本次更新后的服务：
 
 ```powershell
-uv run python models/001-moss-image/download_model.py --execute
-uv run python models/002-pika-h3-flex/download_model.py --execute
-uv run python -m modal deploy models/001-moss-image/app.py
-uv run python -m modal deploy models/002-pika-h3-flex/app.py
+uv run python models/image-001-moss-image/download_model.py --execute
+uv run python models/video-001-pika-h3-flex/download_model.py --execute
+uv run python -m modal deploy models/image-001-moss-image/app.py
+uv run python -m modal deploy models/video-001-pika-h3-flex/app.py
 ```
 
 MiniMax 如需使用，也要在新盘准备并重新部署。新盘为空时不要使用 `--migrate-only`，

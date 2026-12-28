@@ -8,7 +8,7 @@
 
 公共下载器不应通过 `sys.path.insert` 固定某个模型目录。需要专属 Overlay 时，
 `model.json` 声明 `cache_implementation`，例如
-`models.002-pika-h3-flex.model_impl`。该包提供以下通用接口：
+`models.002-pika-h3-flex.model_impl`（既有部署配置原样保留，由统一解析器映射到实际源码 `models.video-001-pika-h3-flex.model_impl`）。新插件可直接声明实际类别路径。该包提供以下通用接口：
 
 | 接口 | 职责 |
 |---|---|

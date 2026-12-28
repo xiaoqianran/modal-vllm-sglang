@@ -188,7 +188,7 @@ class SDKWorkflowTests(unittest.TestCase):
                     self.assertNotIn("first_frame_base64", item)
                     self.assertTrue(item["first_frame_artifact"]["path"].startswith("model-results/moss/"))
                 # Pika reads committed Volume bytes, independently of host downloads.
-                spec = read_json(runner.ROOT / "models/002-pika-h3-flex/model.json")
+                spec = read_json(runner.ROOT / "models/video-001-pika-h3-flex/model.json")
                 payload = resolve_frames(prepare(spec, videos[0])[0], self.backend.volume)
                 self.assertEqual(base64.b64decode(payload["first_frame_base64"]), PNG)
                 self.assertNotIn("first_frame_artifact", payload)
@@ -423,7 +423,7 @@ class CloudImageTests(unittest.TestCase):
         self.assertEqual(volume.read_file.call_count, 2)
 
     def test_inline_and_cloud_inputs_are_mutually_exclusive(self):
-        spec = read_json(runner.ROOT / "models/002-pika-h3-flex/model.json")
+        spec = read_json(runner.ROOT / "models/video-001-pika-h3-flex/model.json")
         item = {"id": "001", "operation": "fl2va", "prompt": "boat", "seed": 1,
                 "first_frame_artifact": self.ref(), "last_frame_artifact": self.ref(),
                 "first_frame_base64": base64.b64encode(PNG).decode()}
@@ -439,7 +439,7 @@ class CloudImageTests(unittest.TestCase):
 
     def test_cloud_worker_resolves_frames_and_commits_result_before_return(self):
         from runtime.serving.inference_execution import execute
-        spec = read_json(runner.ROOT / "models/002-pika-h3-flex/model.json")
+        spec = read_json(runner.ROOT / "models/video-001-pika-h3-flex/model.json")
         item = {"id": "001", "operation": "fl2va", "prompt": "boat", "seed": 1,
                 "first_frame_artifact": self.ref(), "last_frame_artifact": self.ref()}
         signature = prepare(spec, item)[1]

@@ -16,15 +16,15 @@
 
 | 编号 | 独立入口 | 用途 |
 | --- | --- | --- |
-| 010 | [MiniMax H3 Tela](../models/010-minimax-h3-tela/) | 保留既有图像/视频服务，独立实验高级生成与优化 |
-| 016 | [Ideogram 4.6 Dev](../models/016-ideogram-4.6-dev-tela/) | 生图、多参考编辑、蒙版编辑 |
-| 017 | [TaoMate-RefVSR](../models/017-taomate-refvsr-tela/) | H3 引导式潜空间视频细化与超分；不是普通像素超分 |
-| 011 | [SeedVR2 3B INT8](../models/011-seedvr2-3b-int8-tela/) | 视频像素超分，和 011 7B BF16 同家族编号、独立 checkpoint/入口（旧 018） |
-| 019 | [Viggle Remake](../models/019-viggle-remake-tela/) | 参考引导视频重制 |
+| video-002 | [MiniMax H3 Tela](../models/video-002-minimax-h3-tela/) | 保留既有图像/视频服务，独立实验高级生成与优化 |
+| image-004 | [Ideogram 4.6 Dev](../models/image-004-ideogram-4.6-dev-tela/) | 生图、多参考编辑、蒙版编辑 |
+| video-enhance-004 | [TaoMate-RefVSR](../models/video-enhance-004-taomate-refvsr-tela/) | H3 引导式潜空间视频细化与超分；不是普通像素超分 |
+| video-enhance-001 | [SeedVR2 3B INT8](../models/video-enhance-001-seedvr2-3b-int8-tela/) | 视频像素超分，和同编号 7B BF16 同家族编号、独立 checkpoint/入口（旧 018） |
+| video-003 | [Viggle Remake](../models/video-003-viggle-remake-tela/) | 参考引导视频重制 |
 
 每个入口的 README 记录准确的准备/执行命令、支持的输入以及对应的局限。先验收独立原生路径，不将实验性算法作为已有模型的默认设置。
 
-## 010 的可选高级能力
+## video-002 的可选高级能力（旧 010）
 
 - `--operation`：续写 `extend`、配音 `dub`、故事板 `shots`、局部编辑 `inpaint`、人脸细化 `facefix`、无视频解码器的 `pi-h3`、固定四步 Ref2VA 生视频实验 `anyflow2`（尚未进行 GPU 验收）。
 - `--plato 2b|4b|8b`：官方公开投影键配对应 Qwen3-VL Instruct donor。不同权重不能随意混用。

@@ -12,10 +12,10 @@ from runtime.config.model_cache import command_argv
 from runtime.config.model_spec import discover
 from tools.download_models import plan
 
-module = importlib.import_module("models.010-singularity-v3-sglang.benchmark")
+module = importlib.import_module("models.video-002-singularity-v3-sglang.benchmark")
 # prepare_impl uses the flat /opt benchmark import inside Modal.
 with patch.dict("sys.modules", {"benchmark": module}):
-    prep = importlib.import_module("models.010-singularity-v3-sglang.prepare_impl")
+    prep = importlib.import_module("models.video-002-singularity-v3-sglang.prepare_impl")
 
 
 class CandidateTests(unittest.TestCase):

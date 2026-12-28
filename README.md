@@ -1,12 +1,12 @@
 # modal-vllm-sglang 多模态推理与任务编排
 
-独立音频决策：[Qwen-Audio-3.1-Jev（选择、二元判断、评分）](models/020-qwen-audio-jev/README.md)。使用私有 SDK，不进入分镜队列。
+独立音频决策：[Qwen-Audio-3.1-Jev（选择、二元判断、评分）](models/audio-002-qwen-audio-jev/README.md)。使用私有 SDK，不进入分镜队列。
 
 新增服务与验收：[024 Qwen 图像、025 FLUX 图像、026 混元拟音、027 NeuTTS 语音](docs/multimodal-024-027.md)。
 
-[022 Muse Glimmer 1.5 30B · Basalt](models/022-muse-glimmer-15-basalt/README.md)：单 RTX PRO 6000，原生 NVFP4 + DFlash 2，多模态理解（真实单卡验收通过，未持久部署）。
+[022 Muse Glimmer 1.5 30B · Basalt](models/language-002-muse-glimmer-15-basalt/README.md)：单 RTX PRO 6000，原生 NVFP4 + DFlash 2，多模态理解（真实单卡验收通过，未持久部署）。
 
-[029 WorldCrafter Base/Fast](models/029-worldcrafter/README.md)：原生单卡离线世界模型（仅限学术研究；Base/Fast 均通过单 PRO 6000 真 GPU 验收）。
+[029 WorldCrafter Base/Fast](models/world-001-worldcrafter/README.md)：原生单卡离线世界模型（仅限学术研究；Base/Fast 均通过单 PRO 6000 真 GPU 验收）。
 
 ### 统一管理命令
 
@@ -14,8 +14,8 @@
 
 ```powershell
 uv run python run.py list
-uv run python run.py inspect 023
-uv run python run.py inspect 005 --profile vllm
+uv run python run.py inspect language-003
+uv run python run.py inspect image-002 --profile vllm
 uv run python run.py download 023
 uv run python run.py deploy 023 --dry-run
 uv run python run.py info 020 --dry-run
@@ -23,8 +23,8 @@ uv run python run.py logs 023 --dry-run
 uv run python run.py stop 023 --dry-run
 ```
 
-- 可使用三位编号、目录名或服务名。目录扫描仅识别 model.json 和 decision.json。一次性实验沿用原入口。
-- 三位编号表示模型家族，默认方案不变；可用 `--profile` 精确选择同模型的现有引擎，例如 `inspect 005 --profile vllm`。源码目录可调整，原服务、App、端点、缓存和完整配置哈希保持不变。匹配不唯一、目标归档或方案不存在都会报错。
+- 可使用类别编号（如 image-006）、完整目录名或服务名；旧裸三位编号只作为历史别名。目录扫描仅识别 model.json 和 decision.json。一次性实验沿用原入口。
+- 类别内三位编号表示模型家族，默认方案不变；可用 `--profile` 精确选择同模型的现有引擎，例如 `inspect image-002 --profile vllm`。源码目录可调整，原服务、App、端点、缓存和完整配置哈希保持不变。匹配不唯一、目标归档或方案不存在都会报错。
 - download 加 `--execute` 才调用云端，配合 `--check-only` 可检查缓存。deploy 去掉 `--dry-run` 后对目标 app.py 执行 Modal rolling 部署。info、logs 和 stop 直接调用 Modal CLI，stop 保留原生确认。
 - 上述 deploy 是单服务手动部署入口。受版本管理的分镜服务继续使用下文的 prepare 和 check-deployment。status 仍用于本地任务目录。
 - 旧 pipeline 导入与单模型脚本继续可用。工作流实现位于 orchestration，job_state 负责校验任务快照及写入状态。模型容器依赖仍由各自镜像和独立锁文件控制。
@@ -173,11 +173,11 @@ uv run python run.py telemetry report outputs/006-moss-pika-demo/001-main
 现有 MOSS、Pika 和 MiniMax 与以后新增的模型采用相同入口、任务格式和恢复流程。
 
 ```text
-models/001-moss-image/          MOSS：model.json + 两个薄入口
-models/002-pika-h3-flex/        Pika：同上，含文生视频与首尾帧能力
-models/005-minimax-h3-image-sglang/    MiniMax SGLang
-models/005-minimax-h3-image-vllm/      MiniMax vLLM-Omni (candidate)
-models/007-qwen38-pi/                 Qwen Pi
+models/image-001-moss-image/          MOSS：model.json + 两个薄入口
+models/video-001-pika-h3-flex/        Pika：同上，含文生视频与首尾帧能力
+models/image-002-minimax-h3-image-sglang/    MiniMax SGLang
+models/image-002-minimax-h3-image-vllm/      MiniMax vLLM-Omni (candidate)
+models/language-001-qwen38-pi/                 Qwen Pi
 cli/                     本地模型管理命令
 runtime/                 推理、缓存和遥测
   engines/               推理引擎策略
@@ -212,23 +212,24 @@ Pika 的 SGLang Overlay 放在 model_impl/；容器内首尾帧转换和 MiniMax
 
 ### 模型家族编号约定
 
-同一基础模型家族共享一个三位源码目录编号，不同引擎、尺寸或运行配置保留独立后缀和入口：
+目录采用 `类别-NNN-模型[-引擎/变体]`，保持平铺。各类别独立从 001 连续编号，新家族使用本类别下一个号；同一基础模型家族共享编号，不同引擎、尺寸或运行配置保留独立后缀和入口。
 
-| 家族 | 当前源码目录 | 原编号 / 名称 |
-| --- | --- | --- |
-| MiniMax H3 Image | `005-minimax-h3-image-sglang`、`005-minimax-h3-image-vllm` | 006 vLLM |
-| MiniMax H3 / Singularity V3 | `010-minimax-h3-tela`、`010-singularity-v3-sglang` | 021 SGLang 候选 |
-| SeedVR2 | `011-seedvr2-7b-bf16-l40s`、`011-seedvr2-3b-int8-tela` | 018 3B |
-| Qwen Image 2.1 | `024-qwen-image-21`、`024-qwen-image-21-vllm` | 032 vLLM |
-| FLUX.3 Image Klein | `025-flux-3-image-klein`、`025-flux-3-image-klein-vllm`、`025-flux-3-image-klein-resident` | 033 vLLM、034 Resident |
+| 类别 | 当前家族（按类别内编号排列） | 目录数 |
+| --- | --- | ---: |
+| image | 001 MOSS；002 MiniMax H3 Image；003 Ming；004 Ideogram；005 Qwen Image；006 FLUX.3 Klein | 10 |
+| video | 001 Pika；002 H3 Tela / Singularity V3；003 Viggle；004 Vidu S3 | 5 |
+| video-enhance | 001 SeedVR2；002 RelayVSR；003 FlashVSR；004 TaoMate | 5 |
+| audio | 001 ACE Music；002 Qwen-Audio Jev；003 HunyuanVideo Foley；004 NeuTTS | 4 |
+| language | 001 Qwen Pi；002 Muse Glimmer；003 Qwen4；004 Hy4.1 | 4 |
+| world | 001 WorldCrafter | 1 |
 
 ```powershell
-uv run python run.py inspect 025
-uv run python run.py inspect 025 --profile vllm
-uv run python run.py inspect 025 --profile sglang-resident
+uv run python run.py inspect image-006
+uv run python run.py inspect image-006 --profile vllm
+uv run python run.py inspect image-006 --profile sglang-resident
 ```
 
-旧的 006、032、033、034 数字和完整目录选择器保留为原服务的 CLI 别名，不再分配给新模型。010/011 的独立候选并未因此进入通用生产 catalog：原 021/018 直接运行脚本请改用新的源码目录。通用下载工具接受历史模型清单路径别名；直接执行 Python/Modal 文件路径也请更新为实际目录。既有任务 JSON 名称和基准记录保留历史编号。
+原全局号只保留为历史 CLI 别名，例如 `025` 仍指 FLUX.3 的默认方案、`033` 指原 vLLM 方案；`001` 仍指原 MOSS，而不是所有类别的 001。旧完整目录选择器同样可用。独立候选仍按各自 README 运行，不因此纳入生产 catalog。通用下载工具接受历史模型清单路径别名；直接执行 Python/Modal 原始文件路径及直接导入原始 Python 模块名必须改用实际新路径。既有任务 JSON 名称和基准记录保留历史编号。
 
 已部署的 `model.json` 完整内容（包括历史 `service_directory`）原样保留，以免改变部署 `spec_hash`、任务身份和缓存路径；**实际源码目录请使用 catalog 的 `directory`，不要据 `service_directory` 拼接本地文件路径。** 现有已发布服务可按原 spec_hash 继续使用，无需因本轮目录重命名而主动部署或迁移 Volume；显式 prepare 仍会按其原有源码版本规则判断是否滚动发布。
 
@@ -239,13 +240,13 @@ uv run python run.py inspect 025 --profile sglang-resident
 ```powershell
 uv sync
 # 免费检查下载计划；以 MOSS 为例
-uv run python models/001-moss-image/download_model.py
+uv run python models/image-001-moss-image/download_model.py
 # 显式开始 CPU 下载（会产生云端费用）
-uv run python models/001-moss-image/download_model.py --execute
+uv run python models/image-001-moss-image/download_model.py --execute
 # CPU 检查已有缓存，不下载（会启动小型 CPU 容器）
-uv run python models/001-moss-image/download_model.py --execute --check-only
+uv run python models/image-001-moss-image/download_model.py --execute --check-only
 # 发布 GPU 服务
-uv run python -m modal deploy models/001-moss-image/app.py
+uv run python -m modal deploy models/image-001-moss-image/app.py
 ```
 
 Pika、MiniMax 替换目录名执行同样命令。普通任务无需重复 Deploy。
@@ -358,8 +359,8 @@ MOSS、Pika、MiniMax 默认采用 Modal 原生镜像 + 官方固定版本 wheel
 
 ```powershell
 # 仅 CPU，迁移已有同盘旧缓存；不会下载模型权重
-uv run python models/002-pika-h3-flex/download_model.py --execute --migrate-only
-uv run python models/005-minimax-h3-image-sglang/download_model.py --execute --migrate-only
+uv run python models/video-001-pika-h3-flex/download_model.py --execute --migrate-only
+uv run python models/image-002-minimax-h3-image-sglang/download_model.py --execute --migrate-only
 # 部署后进行实时自检：会启动 GPU、加载模型，但不生成媒体
 uv run python run.py check-deployment pika
 uv run python run.py check-deployment minimax

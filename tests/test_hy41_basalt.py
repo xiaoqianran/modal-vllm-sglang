@@ -9,7 +9,7 @@ from runtime.serving.modal_setup import runtime_image
 from runtime.utils.files import read_json
 
 ROOT = Path(__file__).resolve().parents[1]
-MODEL = ROOT / "models/030-hy41-flash-basalt/model.json"
+MODEL = ROOT / "models/language-004-hy41-flash-basalt/model.json"
 
 def test_hy41_single_blackwell_profile():
     spec = validate(read_json(MODEL))
@@ -25,7 +25,7 @@ def test_hy41_single_blackwell_profile():
     for k,v in {"--gpu":"0","--kv":"fp16","--max-context":"8192","--max-running":"1","--spec":"8",
                 "--suffix-draft":"0","--ple-io":"ram","--vision":"off","--health-loading":"503"}.items():
         assert a[a.index(k)+1] == v
-    for n in ("022-muse-glimmer-15-basalt","023-qwen4-35b-basalt"):
+    for n in ("language-002-muse-glimmer-15-basalt","language-003-qwen4-35b-basalt"):
         old=validate(read_json(ROOT/"models"/n/"model.json"))
         for field in ("service","cache_directory","app_name","endpoint_label","model"):
             assert spec[field]!=old[field]
@@ -72,7 +72,7 @@ def test_acceptance_entrypoint_control_flow_cpu_fixture(monkeypatch,tmp_path,cap
     import json
     import subprocess
     from unittest.mock import Mock
-    mod=importlib.import_module("models.030-hy41-flash-basalt.acceptance")
+    mod=importlib.import_module("models.language-004-hy41-flash-basalt.acceptance")
     (tmp_path/mod.PACK).write_bytes(b"fixture")
     monkeypatch.setattr(mod,"SIZE",7)
     monkeypatch.setattr(mod,"PROFILE",profile)
@@ -157,7 +157,7 @@ def test_public_gpu_entrypoint_one_spawn_and_receipt_cpu_fixture(monkeypatch,tmp
     import importlib,json
     from types import SimpleNamespace
     from unittest.mock import Mock
-    mod=importlib.import_module("models.030-hy41-flash-basalt.acceptance")
+    mod=importlib.import_module("models.language-004-hy41-flash-basalt.acceptance")
     p=tmp_path/"receipt.json"
     prior={"sha256":mod.SHA,"source_commit":mod.COMMIT,"native_failure_fixture":"native startup exit: 42","cuda_probe_compiled":True,"control_fixture_passed":True}
     p.write_text(json.dumps(prior),encoding="utf8")
@@ -184,7 +184,7 @@ def test_cuda1302_acceptance_overlay_preserves_default_engine_recipe(monkeypatch
     import importlib,json
     from types import SimpleNamespace
     from unittest.mock import Mock
-    mod=importlib.import_module("models.030-hy41-flash-basalt.acceptance")
+    mod=importlib.import_module("models.language-004-hy41-flash-basalt.acceptance")
     base=validate(read_json(MODEL))
     variant=read_json(MODEL.with_name("cuda1302.json"))
     candidate=mod.acceptance_spec(base,"cuda1302",variant)
@@ -208,7 +208,7 @@ def test_cuda1302_gpu_gate_exact_verified_receipt(monkeypatch,tmp_path):
     import importlib,json
     from types import SimpleNamespace
     from unittest.mock import Mock
-    mod=importlib.import_module("models.030-hy41-flash-basalt.acceptance")
+    mod=importlib.import_module("models.language-004-hy41-flash-basalt.acceptance")
     monkeypatch.setattr(mod,"PROFILE","cuda1302")
     monkeypatch.setattr(mod,"CUDA1302_GPU_APPROVED",True)
     monkeypatch.setattr(mod,"SPEC",mod.acceptance_spec(mod.BASE_SPEC,"cuda1302",read_json(MODEL.with_name("cuda1302.json"))))

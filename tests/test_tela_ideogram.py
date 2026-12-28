@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-MODEL = Path(__file__).resolve().parents[1] / "models/016-ideogram-4.6-dev-tela"
+MODEL = Path(__file__).resolve().parents[1] / "models/image-004-ideogram-4.6-dev-tela"
 spec = importlib.util.spec_from_file_location("ideogram_contract", MODEL / "ideogram_contract.py")
 c = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(c)

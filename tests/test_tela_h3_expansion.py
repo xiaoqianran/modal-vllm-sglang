@@ -6,7 +6,7 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("test_h3_tela_expansion", ROOT / "models/010-minimax-h3-tela/app.py")
+spec = importlib.util.spec_from_file_location("test_h3_tela_expansion", ROOT / "models/video-002-minimax-h3-tela/app.py")
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 

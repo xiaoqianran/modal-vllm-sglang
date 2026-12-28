@@ -2,7 +2,7 @@
 from pathlib import Path
 
 from runtime.config.model_spec import ROOT, active_deployment
-from runtime.config.model_directories import (FAMILY_DEFAULTS, canonical_selector, require_current_directory)
+from runtime.config.model_directories import (FAMILY_DEFAULTS, canonical_selector, family_number, require_current_directory)
 from runtime.engines.profiles import engine_name
 from runtime.utils.files import read_json
 
@@ -27,10 +27,10 @@ def catalog(selector=None, *, root=ROOT, profile=None):
         return rows
     resolved = canonical_selector(selector)
     matches = [r for r in rows if resolved in (
-        r["directory"].partition("-")[0], r["directory"], r["service"])]
+        family_number(r["directory"]), r["directory"], r["service"])]
     if len(matches) > 1:
         identities = {(r.get("model"), r.get("kind")) for r in matches}
-        if (not resolved.isdigit() or len(identities) != 1
+        if (resolved not in {family_number(r["directory"]) for r in matches} or len(identities) != 1
                 or not matches[0].get("model") or not matches[0].get("kind")):
             raise ValueError(f"Ambiguous model family {selector!r}")
         if profile is None:

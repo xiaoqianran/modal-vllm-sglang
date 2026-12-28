@@ -8,7 +8,7 @@ from runtime.serving.llm_runtime import requires_proxy_auth_for_spec
 from runtime.utils.files import read_json
 
 ROOT = Path(__file__).resolve().parents[1]
-MODEL = ROOT / "models/022-muse-glimmer-15-basalt/model.json"
+MODEL = ROOT / "models/language-002-muse-glimmer-15-basalt/model.json"
 PACK = "Muse-Glimmer-1.5-30B-NVFP4.basalt"
 
 
@@ -38,7 +38,7 @@ def test_muse_022_and_qwen_023_are_independent():
     qwen = catalog("023")
     assert catalog("022", profile="basalt") == muse
     muse = validate(read_json(MODEL))
-    qwen = validate(read_json(ROOT / "models/023-qwen4-35b-basalt/model.json"))
+    qwen = validate(read_json(ROOT / "models/language-003-qwen4-35b-basalt/model.json"))
     for key in ("model", "service", "app_name", "cache_directory", "endpoint_label"):
         assert muse[key] != qwen[key]
     assert muse["api_key_secret"] == qwen["api_key_secret"] == "qwen4-shared-api-key"

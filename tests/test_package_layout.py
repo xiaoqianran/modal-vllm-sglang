@@ -39,9 +39,9 @@ class PackageLayoutTests(unittest.TestCase):
         })
 
     def test_model_owned_validators_are_importable(self):
-        for name in ("models.001-moss-image.model_impl.params",
-                     "models.002-pika-h3-flex.model_impl.params",
-                     "models.005-minimax-h3-image-sglang.model_impl.params"):
+        for name in ("models.image-001-moss-image.model_impl.params",
+                     "models.video-001-pika-h3-flex.model_impl.params",
+                     "models.image-002-minimax-h3-image-sglang.model_impl.params"):
             with self.subTest(name=name):
                 self.assertTrue(callable(importlib.import_module(name).validate))
 

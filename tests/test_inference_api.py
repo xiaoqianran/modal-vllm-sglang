@@ -47,7 +47,7 @@ class ImageClientTests(unittest.TestCase):
         from runtime.utils.files import read_json
         from runtime.serving.snapshot_warmup import warm_image_engine
         root = Path(__file__).resolve().parents[1]
-        spec = validate(read_json(root / "models/008-ming-image-design/model.json"))
+        spec = validate(read_json(root / "models/image-003-ming-image-design/model.json"))
         encoded = base64.b64encode(PNG).decode()
         body = {"choices": [{"message": {"content": [
             {"type": "image_url", "image_url": {"url": "data:image/png;base64," + encoded}}

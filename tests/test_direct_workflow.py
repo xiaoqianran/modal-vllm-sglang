@@ -135,7 +135,7 @@ class DirectWorkflowTests(unittest.TestCase):
 
     def test_managed_deploy_refuses_manual_or_missing_version(self):
         entry = runner.ROOT / "orchestration/provision_entry.py"
-        config = runner.ROOT / "models/001-moss-image/model.json"
+        config = runner.ROOT / "models/image-001-moss-image/model.json"
         for version in ("", "manual"):
             with self.subTest(version=version), patch.dict("os.environ",
                     {"MODEL_CONFIG": str(config), "MODEL_PREPARE": "0", "MODEL_DEPLOY_VERSION": version}):

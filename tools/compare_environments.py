@@ -14,7 +14,7 @@ from runtime.tasks.task_identity import intent_digest
 from runtime.utils.files import atomic_json, read_json, sha256_file
 from tools.compare_image_profiles import PROMPTS, inspect_image
 
-PILOT = ROOT / "models/025-flux-3-image-klein-vllm/model.json"
+PILOT = ROOT / "models/image-006-flux-3-image-klein-vllm/model.json"
 OCI = "vllm/vllm-omni@sha256:29d77930a3664fd626c3def37ed2f296be71a1d2b8676ac5421e2f78a3f4805a"
 SCOPE = "sdk_spawn_to_durable_receipt_excluding_download"
 # Wall deadline applies to the complete run; no retries, scale-to-zero, one GPU.

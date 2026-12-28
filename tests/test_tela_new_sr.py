@@ -11,7 +11,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.fixture(scope="module", params=["017-taomate-refvsr-tela", "011-seedvr2-3b-int8-tela"])
+@pytest.fixture(scope="module", params=["video-enhance-004-taomate-refvsr-tela", "video-enhance-001-seedvr2-3b-int8-tela"])
 def adapter(request):
     spec = importlib.util.spec_from_file_location("test_new_sr_" + request.param[:3], ROOT / "models" / request.param / "app.py")
     module = importlib.util.module_from_spec(spec)

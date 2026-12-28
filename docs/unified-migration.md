@@ -14,12 +14,12 @@ Python 薄入口导出 `Model`，Modal 注册名由 `model.json` 的 `modal_clas
 2. 对三个模型分别执行 CPU 准备及检查：
 
 ```powershell
-uv run python models/001-moss-image/download_model.py --execute --migrate-only
-uv run python models/001-moss-image/download_model.py --execute --check-only
-uv run python models/002-pika-h3-flex/download_model.py --execute --migrate-only
-uv run python models/002-pika-h3-flex/download_model.py --execute --check-only
-uv run python models/005-minimax-h3-image-sglang/download_model.py --execute --migrate-only
-uv run python models/005-minimax-h3-image-sglang/download_model.py --execute --check-only
+uv run python models/image-001-moss-image/download_model.py --execute --migrate-only
+uv run python models/image-001-moss-image/download_model.py --execute --check-only
+uv run python models/video-001-pika-h3-flex/download_model.py --execute --migrate-only
+uv run python models/video-001-pika-h3-flex/download_model.py --execute --check-only
+uv run python models/image-002-minimax-h3-image-sglang/download_model.py --execute --migrate-only
+uv run python models/image-002-minimax-h3-image-sglang/download_model.py --execute --check-only
 ```
 
 MOSS、Pika、MiniMax 均使用同一个轻量 CPU 缓存检查/迁移实现；

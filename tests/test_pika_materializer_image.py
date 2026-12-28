@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from runtime.config.model_spec import validate
-_materializer = import_module("models.002-pika-h3-flex.model_impl.materializer_image")
+_materializer = import_module("models.video-001-pika-h3-flex.model_impl.materializer_image")
 SGLANG_MATERIALIZER = _materializer.SGLANG_MATERIALIZER
 build_pika_materializer_image = _materializer.build_pika_materializer_image
 from runtime.utils.files import read_json
@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class PikaMaterializerImageTests(unittest.TestCase):
     def setUp(self):
-        self.spec = validate(read_json(ROOT / "models/002-pika-h3-flex/model.json"))
+        self.spec = validate(read_json(ROOT / "models/video-001-pika-h3-flex/model.json"))
 
     def test_slim_uv_does_not_pull_gpu_registry_image(self):
         with (
@@ -37,7 +37,7 @@ class PikaMaterializerImageTests(unittest.TestCase):
         self.assertEqual(uv.env.call_args.args[0]["HF_HUB_OFFLINE"], "1")
         first_mount = uv.env.return_value.add_local_dir
         first_mount.assert_called_once()
-        self.assertEqual(first_mount.call_args.args[1], "/opt/models/002-pika-h3-flex/model_impl")
+        self.assertEqual(first_mount.call_args.args[1], "/opt/models/video-001-pika-h3-flex/model_impl")
         self.assertEqual(uv.env.call_args.args[0]["PYTHONPATH"], "/opt")
         overlay_registry = json.loads(
             uv.env.call_args.args[0]["SGLANG_DIFFUSION_MODEL_OVERLAY_REGISTRY"]
@@ -57,7 +57,7 @@ class PikaMaterializerImageTests(unittest.TestCase):
     def test_only_pika_overlay_uses_materializer(self):
         with self.assertRaisesRegex(ValueError, "Only Pika"):
             build_pika_materializer_image(
-                validate(read_json(ROOT / "models/001-moss-image/model.json")),
+                validate(read_json(ROOT / "models/image-001-moss-image/model.json")),
                 modal_version="1.6.4",
             )
 

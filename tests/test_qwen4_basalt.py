@@ -6,7 +6,7 @@ from runtime.config.model_cache import command_argv
 from runtime.utils.files import read_json
 
 ROOT = Path(__file__).resolve().parents[1]
-BASALT = ROOT / "models/023-qwen4-35b-basalt" / "model.json"
+BASALT = ROOT / "models/language-003-qwen4-35b-basalt" / "model.json"
 
 
 def test_qwen4_basalt_spec():

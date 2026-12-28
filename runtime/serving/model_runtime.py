@@ -4,7 +4,7 @@ Remote classes are module-level and imported from source (serialized=False).
 The model spec is read inside the container from /opt/model.json.
 """
 from contextlib import contextmanager
-from importlib import import_module
+from runtime.config.model_directories import canonical_model_module, import_model_module
 from concurrent.futures import Future
 import json
 import os
@@ -90,7 +90,7 @@ def client_kernel_cache_env(spec, identity):
     namespace = kernel_cache_namespace(identity)
     if not namespace:
         return {}
-    factory = getattr(import_module(module_name), "kernel_cache_env", None)
+    factory = getattr(import_model_module(module_name), "kernel_cache_env", None)
     if not callable(factory):
         return {}
     return factory(spec, namespace)
@@ -121,7 +121,7 @@ class ModelRuntime:
         try:
             if paths is None:
                 paths, self.cache_fingerprint = verify_cache(spec, phase="engine_start")
-            client_impl = import_module(spec["client_module"]) if spec.get("client_module") else None
+            client_impl = import_model_module(spec["client_module"]) if spec.get("client_module") else None
             if client_impl is not None:
                 prepare_paths = getattr(client_impl, "prepare_model_paths", None)
                 if callable(prepare_paths):
@@ -173,7 +173,7 @@ class ModelRuntime:
             if spec.get("pika_prefetch_mib"):
                 prefetch_process = start_prefetch(spec, paths, self.engine_gpu_name)
             if spec.get("client_module"):
-                import_module(spec["client_module"]).wait_ready(self.process, spec, timeout=startup - 60)
+                import_model_module(spec["client_module"]).wait_ready(self.process, spec, timeout=startup - 60)
             else:
                 health_options = engine_health_options(spec)
                 wait_for_health(
@@ -318,7 +318,7 @@ class ModelRuntime:
             if self.snapshot_startup_evidence["gpu_matches"] is False:
                 raise RuntimeError("GPU differs from captured snapshot; refusing engine admission")
             if spec["kind"] == "audio":
-                import_module(spec["client_module"]).wait_ready(self.process, spec, timeout=startup - 60)
+                import_model_module(spec["client_module"]).wait_ready(self.process, spec, timeout=startup - 60)
             else:
                 wait_for_health(
                     self.process,
@@ -514,7 +514,7 @@ class ModelRuntime:
                 inference_lock=self.batch_lock,
                 timings=timings,
                 on_video_uncertain=None if spec["kind"] != "video" else self._mark_video_uncertain,
-                **({"client_factory": import_module(spec["client_module"]).build_client}
+                **({"client_factory": import_model_module(spec["client_module"]).build_client}
                    if spec.get("client_module") else {}),
             ))
             # Never keep the engine slot while the bounded writer commits.
@@ -732,7 +732,7 @@ def create_app(config_path):
     )
     for module in (spec.get("validator_module"), spec.get("client_module")):
         if module:
-            relative = Path(*module.split(".")).with_suffix(".py")
+            relative = Path(*canonical_model_module(module).split(".")).with_suffix(".py")
             source = ROOT / relative
             if not source.is_file():
                 raise FileNotFoundError(f"Missing model implementation: {source}")

@@ -17,9 +17,9 @@ KEY = "inference/test/run/output.mp4"
 
 
 @pytest.mark.parametrize(("folder", "suffix"), [
-    ("011-seedvr2-7b-bf16-l40s", ".tela.log"),
-    ("012-lightx2v-relayvsr-x2-l40s", ".lightx2v.log"),
-    ("013-flashvsr-plus-turbo-l40s", ".flashvsr.log"),
+    ("video-enhance-001-seedvr2-7b-bf16-l40s", ".tela.log"),
+    ("video-enhance-002-lightx2v-relayvsr-x2-l40s", ".lightx2v.log"),
+    ("video-enhance-003-flashvsr-plus-turbo-l40s", ".flashvsr.log"),
 ])
 def test_standalone_entrypoint_delivers_complete_files(tmp_path, folder, suffix):
     import modal
@@ -88,9 +88,9 @@ def test_failed_transfer_preserves_all_previous_files(tmp_path, failure):
 
 
 @pytest.mark.parametrize(("folder", "suffix"), [
-    ("011-seedvr2-7b-bf16-l40s", ".tela.log"),
-    ("012-lightx2v-relayvsr-x2-l40s", ".lightx2v.log"),
-    ("013-flashvsr-plus-turbo-l40s", ".flashvsr.log"),
+    ("video-enhance-001-seedvr2-7b-bf16-l40s", ".tela.log"),
+    ("video-enhance-002-lightx2v-relayvsr-x2-l40s", ".lightx2v.log"),
+    ("video-enhance-003-flashvsr-plus-turbo-l40s", ".flashvsr.log"),
 ])
 def test_output_collisions_fail_before_any_cloud_call(tmp_path, folder, suffix):
     import modal

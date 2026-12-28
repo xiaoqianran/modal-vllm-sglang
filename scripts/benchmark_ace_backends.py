@@ -13,7 +13,7 @@ from runtime.config.model_spec import parameters, validate
 from runtime.tasks.task_identity import intent_digest, safe_id
 from runtime.utils.files import read_json
 
-MODEL_DIR = ROOT / "models/009-ace-music-v1-flash"
+MODEL_DIR = ROOT / "models/audio-001-ace-music-v1-flash"
 FIXTURE = ROOT / "tests/fixtures/ace-music-backend-eval-v1.json"
 
 
@@ -46,7 +46,7 @@ def build_plan(backend, fixture=None):
         "mode": "offline-plan",
         "backend": backend,
         "config": spec_path.relative_to(ROOT).as_posix(),
-        "entrypoint": f"models/009-ace-music-v1-flash/app_{backend}_eval.py",
+        "entrypoint": f"models/audio-001-ace-music-v1-flash/app_{backend}_eval.py",
         "app_name": spec["app_name"],
         "spec_digest": intent_digest(spec),
         "fixture_digest": intent_digest(fixture),

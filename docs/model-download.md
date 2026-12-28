@@ -6,15 +6,15 @@
 
 | 本地源码目录 | 远端 app_name（download-/prepare- 使用此身份） | 权重缓存 |
 | --- | --- | --- |
-| `005-minimax-h3-image-sglang` | `005-minimax-h3-image` | `/data/models/005-minimax-h3-image` |
-| `005-minimax-h3-image-vllm` | `006-minimax-h3-image-vllm` | `/data/models/005-minimax-h3-image` |
+| `image-002-minimax-h3-image-sglang` | `005-minimax-h3-image` | `/data/models/005-minimax-h3-image` |
+| `image-002-minimax-h3-image-vllm` | `006-minimax-h3-image-vllm` | `/data/models/005-minimax-h3-image` |
 
 两种推理引擎的部署身份独立，权重路径共享。已经部署的 service_directory 保持原值（它参与完整 spec_hash），真实源码目录以 catalog 的 directory 字段为准；下载与维护 App 统一以 app_name 为命名基准，旧配置缺少 app_name 时依次回退到 service_directory、service。源码目录重命名不应修改已有 App、端点标签或缓存路径。
 
 ## Pika 下载启动优化（2026-11-22）
 
-当前 Pika 由 `model.json` 的 `cache_implementation` 指向自己的
-`models/002-pika-h3-flex/model_impl`，公共下载器不再修改 `sys.path` 指向
+当前 Pika 由 `model.json` 的历史 `cache_implementation` 经统一模块路径解析指向自己的
+`models/video-001-pika-h3-flex/model_impl`，公共下载器不再修改 `sys.path` 指向
 某个固定模型目录。专属适配器实现只放在模型内部。
 
 Pika 使用 SGLang 内置注册表的 Overlay 解析与 `materialize_overlay_model`；
@@ -28,14 +28,14 @@ Modal 会过早开始构建完整的大型 SGLang 镜像，导致下载任务长
 下载验证结束现在先打印 `DOWNLOAD_VERIFIED`，包含文件数、字节数和耗时。
 只在完成完整物化并校验后才会出现 `RESULT`。
 
-CPU 物化镜像定义在 `models/002-pika-h3-flex/model_impl/materializer_image.py`，不再引用
+CPU 物化镜像定义在 `models/video-001-pika-h3-flex/model_impl/materializer_image.py`，不再引用
 `lmsysorg/sglang` Docker 镜像；它基于 `modal.Image.debian_slim`，用 Modal
 原生 `uv_pip_install` 安装项目内已有的固定 SGLang Git 修订版与 Modal 依赖。
 **不保证首次构建更快**：SGLang 的 diffusion extras 仍可能安装大型 PyTorch/CUDA
 依赖。该固定修订版对 Pika Overlay 注册表的兼容性必须通过远端 CPU 物化实测；
 代码保持 fail-closed，不会默默改用其他版本或联网重新下载权重。
 
-GPU 推理仍沿用 `models/002-pika-h3-flex/model.json` 中固定 digest 的 SGLang 运行镜像，
+GPU 推理仍沿用 `models/video-001-pika-h3-flex/model.json` 中固定 digest 的 SGLang 运行镜像，
 属于单独阶段。仅 CPU 下载和物化已拆分；如果将来需要在 GPU 端也使用
 Debian Slim + uv，须先单独验证 CUDA 和 SGLang kernel，不能直接替换生产镜像。
 
@@ -74,14 +74,14 @@ Pika 的三个固定版本输入为：
 ```powershell
 uv sync
 # 免费预览：只读取本地 model.json，不启动 Modal 或访问 Hugging Face
-uv run python tools/download_models.py models/002-pika-h3-flex/model.json
+uv run python tools/download_models.py models/video-001-pika-h3-flex/model.json
 
 # 下载并物化：会产生大量 Modal 云资源及存储费用
-uv run python tools/download_models.py models/002-pika-h3-flex/model.json --execute
+uv run python tools/download_models.py models/video-001-pika-h3-flex/model.json --execute
 
 # 其他模型
-uv run python tools/download_models.py models/001-moss-image/model.json --execute
-uv run python tools/download_models.py models/005-minimax-h3-image-sglang/model.json --execute
+uv run python tools/download_models.py models/image-001-moss-image/model.json --execute
+uv run python tools/download_models.py models/image-002-minimax-h3-image-sglang/model.json --execute
 ```
 
 Worker 配置优先级：`--workers auto|N` > `MODEL_HF_DOWNLOAD_WORKERS` > `model.json` 的 `download_workers` > 默认 auto。MOSS、MiniMax、Pika 统一由入口选择 auto（1–8 个 Worker）；归档 Qwen 保留显式 2 Worker。benchmark 通用默认仍为固定 3 Worker。显式整数可覆盖自动模式，由 Modal 选择可用云区域。

@@ -183,7 +183,7 @@ publication_wait_seconds、publication_commit_seconds；`volume_commit` 日志
 - Candidate: official PyPI 1.0.0 CPython 3.12 Linux x86_64 wheel, independent
   CUDA 13 hash lock, same weights, six steps, offload, no quantization, snapshot off.
   Preserve the existing model.json and 11/24 GPU profile until real GPU acceptance.
-- Benchmark with `python -m tools.pika_cold_start --model-spec models/002-pika-h3-flex/model.rtx-pro-6000-sglang-1.0.0-cu130.json --single-arm control --execute`.
+- Benchmark with `python -m tools.pika_cold_start --model-spec models/video-001-pika-h3-flex/model.rtx-pro-6000-sglang-1.0.0-cu130.json --single-arm control --execute`.
   This runs an ephemeral app rather than replacing the deployed service. Compare
   both decoded streams against the original control report before promotion.
 - 12/07 nightly 2d0875fb4a contains #49080, #53506, #54471 and #51966;
@@ -196,4 +196,4 @@ publication_wait_seconds、publication_commit_seconds；`volume_commit` 日志
 
 - Target changed to official Nightly `1.0.1.dev20261207+g2d0875fb4a`. Retain v1.0.0 as an independent comparison and the 11/24 profile as the last accepted fallback.
 - Use a separate hashed CUDA 13 lock. Keep single PRO 6000, original six-step Pika adapter, existing model cache and offload; do not enable NVENC, quantization or new quality modes.
-- Smoke/latency acceptance: `python -m tools.pika_cold_start --model-spec models/002-pika-h3-flex/model.rtx-pro-6000-sglang-20261207-cu130.json --single-arm control --execute`. Verify two real MP4s and compare decoded audio/video to the 11/24 control. Only promote the production defaults after GPU acceptance.
+- Smoke/latency acceptance: `python -m tools.pika_cold_start --model-spec models/video-001-pika-h3-flex/model.rtx-pro-6000-sglang-20261207-cu130.json --single-arm control --execute`. Verify two real MP4s and compare decoded audio/video to the 11/24 control. Only promote the production defaults after GPU acceptance.

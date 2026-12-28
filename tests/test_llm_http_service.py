@@ -13,7 +13,7 @@ from runtime.utils.files import read_json
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG = ROOT / "models/007-qwen38-pi" / "model.json"
+CONFIG = ROOT / "models/language-001-qwen38-pi" / "model.json"
 
 
 @pytest.mark.parametrize("path, authorization, expected", [
@@ -84,8 +84,8 @@ def test_llm_runtime_rejects_media_configuration():
     from runtime.serving.llm_runtime import create_llm_app
     with pytest.raises(ValueError, match="LLM"):
         with patch("runtime.serving.llm_runtime.read_json") as read:
-            read.return_value = read_json(ROOT / "models/001-moss-image" / "model.json")
-            create_llm_app(ROOT / "models/001-moss-image" / "model.json")
+            read.return_value = read_json(ROOT / "models/image-001-moss-image" / "model.json")
+            create_llm_app(ROOT / "models/image-001-moss-image" / "model.json")
 
 
 def test_archived_qwen_is_never_provisioned_by_common_runtime(monkeypatch):

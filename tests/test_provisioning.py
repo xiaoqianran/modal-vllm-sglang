@@ -435,20 +435,20 @@ class ProvisioningTests(unittest.TestCase):
                 **SPEC, "service": "pika", "validator": "pika",
                 "validator_module": "models.002-pika.model_impl.params",
             }
-            atomic_json(root / "models/001-moss/model.json", moss)
-            atomic_json(root / "models/002-pika/model.json", pika)
-            for name in ("runtime/serving/legacy_cache_preparer.py", "models/001-moss/model_impl/params.py",
-                         "models/002-pika/model_impl/params.py", "pipeline/s01_build_plan.py"):
+            atomic_json(root / "models/image-001-moss/model.json", moss)
+            atomic_json(root / "models/video-001-pika/model.json", pika)
+            for name in ("runtime/serving/legacy_cache_preparer.py", "models/image-001-moss/model_impl/params.py",
+                         "models/video-001-pika/model_impl/params.py", "pipeline/s01_build_plan.py"):
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("a", encoding="utf-8")
             moss_before, pika_before = model_source_version(moss, root), model_source_version(pika, root)
-            (root / "models/001-moss/model_impl/params.py").write_text("b", encoding="utf-8")
+            (root / "models/image-001-moss/model_impl/params.py").write_text("b", encoding="utf-8")
             self.assertNotEqual(moss_before, model_source_version(moss, root))
             self.assertEqual(pika_before, model_source_version(pika, root))
             (root / "pipeline/s01_build_plan.py").write_text("b", encoding="utf-8")
             self.assertEqual(pika_before, model_source_version(pika, root))
-            atomic_json(root / "models/002-pika/model.json", {**pika, "revision": "b" * 40})
+            atomic_json(root / "models/video-001-pika/model.json", {**pika, "revision": "b" * 40})
             self.assertNotEqual(pika_before, model_source_version(pika, root))
 
     def test_engine_lock_content_updates_only_referencing_model_versions(self):
@@ -456,8 +456,8 @@ class ProvisioningTests(unittest.TestCase):
             root = Path(temp)
             moss = {**SPEC, "service": "moss", "uv_requirements": "omni.txt"}
             pika = {**SPEC, "service": "pika"}
-            atomic_json(root / "models/001-moss/model.json", moss)
-            atomic_json(root / "models/002-pika/model.json", pika)
+            atomic_json(root / "models/image-001-moss/model.json", moss)
+            atomic_json(root / "models/video-001-pika/model.json", pika)
             lock = root / "runtime/serving/locks/omni.txt"
             lock.parent.mkdir(parents=True)
             lock.write_bytes(b"torch==1\n")

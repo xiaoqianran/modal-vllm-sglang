@@ -5,7 +5,6 @@ import argparse
 import json
 import os
 import sys
-from importlib import import_module
 from importlib.metadata import version
 from pathlib import Path
 
@@ -13,6 +12,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from runtime.config.cache_publication import preparation_strategy
+from runtime.config.model_directories import import_model_module
 from runtime.config.model_cache import cache_directory, component_specs
 from runtime.config.model_spec import validate
 from runtime.config.storage import runtime_volume_name, VOLUME_MOUNT, VOLUME_VERSION, VOLUME_SUB_PATH, shared_storage
@@ -30,7 +30,7 @@ def cache_implementation(spec):
     name = spec.get("cache_implementation")
     if not name:
         raise ValueError("Overlay model must declare a cache_implementation")
-    return import_module(name)
+    return import_model_module(name)
 
 
 def plan(spec: dict, workers: int | str | None = None) -> dict:

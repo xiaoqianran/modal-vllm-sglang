@@ -32,20 +32,20 @@ class ImageBuildPolicyTests(unittest.TestCase):
                 validate_cuda_lock(requirements, "cu134")
 
     def test_cuda_backend_cannot_reuse_cu130_lock(self):
-        spec = validate(read_json(ROOT / "models/001-moss-image/model.rtx-pro-6000-cu130.json"))
+        spec = validate(read_json(ROOT / "models/image-001-moss-image/model.rtx-pro-6000-cu130.json"))
         with patch("runtime.serving.modal_setup.modal.Image.debian_slim") as native:
             with self.assertRaisesRegex(ValueError, "CUDA lock mismatch"):
                 build_image({**spec, "uv_torch_backend": "cu134"}, offline=True)
             native.return_value.uv_pip_install.assert_not_called()
 
     def test_archived_registry_image_is_immutable_digest_reference(self):
-        spec = spec_for("models/007-qwen38-pi")
+        spec = spec_for("models/language-001-qwen38-pi")
         self.assertRegex(spec["image"], r"^[^\s@]+@sha256:[0-9a-f]{64}$")
         self.assertEqual(spec["download_policy"], "archived")
 
     def test_sglang_native_services_share_verified_binary_dependency_recipe(self):
-        pika = spec_for("models/002-pika-h3-flex")
-        minimax = spec_for("models/005-minimax-h3-image-sglang")
+        pika = spec_for("models/video-001-pika-h3-flex")
+        minimax = spec_for("models/image-002-minimax-h3-image-sglang")
         for spec in (pika, minimax):
             with self.subTest(service=spec["service"]):
                 self.assertEqual(spec["image"], "debian_slim")
@@ -82,14 +82,14 @@ class ImageBuildPolicyTests(unittest.TestCase):
         self.assertEqual(len(minimax["build_commands"]), 1)
         self.assertEqual(len(pika["build_commands"]), 2)
         self.assertEqual(pika["apt_packages"], ["ffmpeg"])
-        for path in (ROOT / "models/002-pika-h3-flex").glob("model*.json"):
+        for path in (ROOT / "models/video-001-pika-h3-flex").glob("model*.json"):
             command = read_json(path)["build_commands"][1]
             self.assertTrue(command.startswith("python -m compileall -q -j 4 "))
             for package in ("sglang", "transformers", "diffusers"):
                 self.assertIn("/site-packages/" + package, command)
 
     def test_pika_stable_engine_candidate_keeps_gpu_and_model_policy(self):
-        root = ROOT / "models/002-pika-h3-flex"
+        root = ROOT / "models/video-001-pika-h3-flex"
         old = validate(read_json(root / "model.rtx-pro-6000-cu130.json"))
         stable = validate(read_json(root / "model.rtx-pro-6000-sglang-1.0.0-cu130.json"))
         self.assertEqual({k: v for k, v in old.items() if k not in ("uv_packages", "uv_requirements")},
@@ -104,7 +104,7 @@ class ImageBuildPolicyTests(unittest.TestCase):
             self.assertEqual(opts["requirements"], [str(ROOT / "runtime/serving/locks" / stable["uv_requirements"])])
 
     def test_pika_december_nightly_candidate_keeps_gpu_and_model_policy(self):
-        root = ROOT / "models/002-pika-h3-flex"
+        root = ROOT / "models/video-001-pika-h3-flex"
         baseline = validate(read_json(root / "model.rtx-pro-6000-cu130.json"))
         candidate = validate(read_json(root / "model.rtx-pro-6000-sglang-20261207-cu130.json"))
         fields = ("uv_packages", "uv_requirements")
@@ -121,7 +121,7 @@ class ImageBuildPolicyTests(unittest.TestCase):
             self.assertIn("--only-binary=:all:", opts["extra_options"])
 
     def test_ming_uses_locked_cuda_toolchain_for_gpu_fallback(self):
-        spec = spec_for("models/008-ming-image-design")
+        spec = spec_for("models/image-003-ming-image-design")
         self.assertEqual(spec["gpu"], ["RTX-PRO-6000", "B200+", "H200"])
         self.assertEqual(spec["uv_torch_backend"], "cu130")
         self.assertEqual(spec["memory_snapshot"], "gpu")
@@ -137,7 +137,7 @@ class ImageBuildPolicyTests(unittest.TestCase):
             self.assertIn(expected, commands)
 
     def test_moss_uses_native_modal_and_matching_omni_release(self):
-        spec = spec_for("models/001-moss-image")
+        spec = spec_for("models/image-001-moss-image")
         self.assertEqual(spec["image"], "debian_slim")
         self.assertEqual(spec["python_version"], "3.12")
         self.assertEqual(spec["uv_packages"], ["vllm-omni==0.34.0", "vllm==0.34.0"])
@@ -150,8 +150,8 @@ class ImageBuildPolicyTests(unittest.TestCase):
         self.assertIn('find_spec("vllm._C_stable_libtorch")', spec["build_commands"][2])
 
     def test_omni_services_share_locked_binary_recipe(self):
-        moss = spec_for("models/001-moss-image")
-        minimax = spec_for("models/005-minimax-h3-image-vllm")
+        moss = spec_for("models/image-001-moss-image")
+        minimax = spec_for("models/image-002-minimax-h3-image-vllm")
         for field in ("image", "python_version", "uv_packages", "uv_torch_backend",
                       "uv_only_binary", "uv_requirements", "apt_packages"):
             self.assertEqual(moss[field], minimax[field], field)
@@ -190,13 +190,13 @@ class ImageBuildPolicyTests(unittest.TestCase):
             installed.run_commands.assert_called_once_with("python -c 'import torch'")
 
     def test_invalid_apt_packages_rejected(self):
-        spec = spec_for("models/001-moss-image")
+        spec = spec_for("models/image-001-moss-image")
         for invalid in (None, "libgl1", ["--help"], ["libgl1; echo bad"], ["libgl1", "libgl1"], [1]):
             with self.subTest(value=invalid), self.assertRaisesRegex(ValueError, "apt_packages"):
                 validate({**spec, "apt_packages": invalid})
 
     def test_native_image_config_is_validated_before_any_cloud_build(self):
-        spec = spec_for("models/001-moss-image")
+        spec = spec_for("models/image-001-moss-image")
         for override in (
             {"python_version": None}, {"python_version": "latest"},
             {"python_version": "3.12.1"}, {"uv_packages": []},
@@ -205,7 +205,7 @@ class ImageBuildPolicyTests(unittest.TestCase):
         ):
             with self.subTest(override=override), self.assertRaises(ValueError):
                 validate({**spec, **override})
-        registry = spec_for("models/007-qwen38-pi")
+        registry = spec_for("models/language-001-qwen38-pi")
         with self.assertRaises(ValueError):
             validate({**registry, "uv_torch_backend": "cu130"})
         missing_version = {k: v for k, v in spec.items() if k != "python_version"}
@@ -234,7 +234,7 @@ class ImageBuildPolicyTests(unittest.TestCase):
             self.assertIs(result, configured.env.return_value.add_local_dir.return_value)
 
     def test_uv_packages_are_validated_before_any_cloud_build(self):
-        original = spec_for("models/005-minimax-h3-image-sglang")
+        original = spec_for("models/image-002-minimax-h3-image-sglang")
         for invalid in (None, "sglang", [""], ["--upgrade"], [123], ["", "sglang"]):
             with self.subTest(value=invalid):
                 candidate = copy.deepcopy(original)
@@ -274,7 +274,7 @@ class ImageBuildPolicyTests(unittest.TestCase):
             registry.assert_not_called()
 
     def test_wheel_policy_rejects_invalid_options(self):
-        spec = spec_for("models/001-moss-image")
+        spec = spec_for("models/image-001-moss-image")
         for override in ({"uv_only_binary": "true"}, {"uv_only_binary": None},
                          {"uv_extra_index_url": "http://example.com"},
                          {"uv_extra_index_url": "https://user:secret@example.com"},
@@ -285,15 +285,15 @@ class ImageBuildPolicyTests(unittest.TestCase):
                          {"uv_requirements": "../bad.txt"}, {"uv_requirements": "bad file.txt"}):
             with self.subTest(override=override), self.assertRaises(ValueError):
                 validate({**spec, **override})
-        registry = spec_for("models/007-qwen38-pi")
+        registry = spec_for("models/language-001-qwen38-pi")
         for override in ({"uv_only_binary": True}, {"uv_extra_index_url": "https://example.com/"}):
             with self.subTest(override=override), self.assertRaises(ValueError):
                 validate({**registry, **override})
 
     def test_model_runtime_forwards_image_options(self):
         with patch("runtime.serving.modal_setup.runtime_image") as factory:
-            for directory in ("models/001-moss-image", "models/002-pika-h3-flex",
-                              "models/005-minimax-h3-image-sglang", "models/005-minimax-h3-image-vllm"):
+            for directory in ("models/image-001-moss-image", "models/video-001-pika-h3-flex",
+                              "models/image-002-minimax-h3-image-sglang", "models/image-002-minimax-h3-image-vllm"):
                 with self.subTest(directory=directory):
                     spec = spec_for(directory)
                     build_image(spec, offline=True)
@@ -311,7 +311,7 @@ class ImageBuildPolicyTests(unittest.TestCase):
 
 
     def test_omni_defaults_use_compatible_shared_hash_lock(self):
-        for directory in ("models/001-moss-image", "models/005-minimax-h3-image-vllm"):
+        for directory in ("models/image-001-moss-image", "models/image-002-minimax-h3-image-vllm"):
             spec = validate(read_json(ROOT / directory / "model.json"))
             self.assertEqual(spec["uv_torch_backend"], "cu130")
             self.assertEqual(spec["uv_requirements"], "vllm-omni-0.34.0-cu130.txt")

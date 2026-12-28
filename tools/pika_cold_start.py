@@ -20,7 +20,7 @@ from runtime.config.model_spec import ROOT, validate
 from runtime.tasks.task_identity import intent_digest
 from runtime.utils.files import atomic_json, read_json
 
-BASE = ROOT / "models/002-pika-h3-flex/model.rtx-pro-6000-cu130.json"
+BASE = ROOT / "models/video-001-pika-h3-flex/model.rtx-pro-6000-cu130.json"
 PROMPT = "A small wooden sailboat moves gently across a quiet lake at sunrise, steady camera, natural motion and synchronized lake sounds."
 
 

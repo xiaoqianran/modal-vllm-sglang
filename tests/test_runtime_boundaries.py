@@ -17,21 +17,21 @@ ROOT = Path(__file__).resolve().parents[1]
 class RuntimeBoundaries(unittest.TestCase):
     def test_catalog(self):
         with tempfile.TemporaryDirectory() as tmp:
-            for name, file in [("111-one", "decision.json"), ("111-two", "model.json")]:
+            for name, file in [("audio-111-one", "decision.json"), ("audio-111-two", "model.json")]:
                 directory = Path(tmp, "models", name)
                 directory.mkdir(parents=True)
                 (directory / file).write_text(json.dumps({
-                    "service": name[4:], "env": {"SECRET": "hidden"},
+                    "service": name[10:], "env": {"SECRET": "hidden"},
                     "download_policy": "archived"}))
             self.assertEqual(len(catalog(root=tmp)), 2)
             with self.assertRaises(ValueError):
-                catalog("111", root=tmp)
+                catalog("audio-111", root=tmp)
             with self.assertRaises(ValueError):
                 catalog("999", root=tmp)
             row = catalog("one", root=tmp)
             self.assertTrue(row["archived"])
             self.assertNotIn("env", row)
-            self.assertEqual(row, catalog("111-one", root=tmp))
+            self.assertEqual(row, catalog("audio-111-one", root=tmp))
 
     def test_cli_without_workflow(self):
         code = """

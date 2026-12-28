@@ -8,7 +8,7 @@ from runtime.utils.files import read_json
 
 class PikaGpuPolicyTests(unittest.TestCase):
     def test_gpu_specific_offload_and_disabled_warmup(self):
-        for path in (ROOT / "models/002-pika-h3-flex").glob("model*.json"):
+        for path in (ROOT / "models/video-001-pika-h3-flex").glob("model*.json"):
             spec = validate(read_json(path))
             for name, expected in [
                 ("NVIDIA RTX PRO 6000 Blackwell Server Edition", "true"),
@@ -25,7 +25,7 @@ class PikaGpuPolicyTests(unittest.TestCase):
                     self.assertEqual(spec["memory_snapshot"], "off")
 
     def test_invalid_override_is_rejected(self):
-        spec = read_json(ROOT / "models/002-pika-h3-flex/model.json")
+        spec = read_json(ROOT / "models/video-001-pika-h3-flex/model.json")
         spec["gpu_command_overrides"] = {"B200": {"--not-present": "false"}}
         with self.assertRaises(ValueError):
             validate(spec)
@@ -33,7 +33,7 @@ class PikaGpuPolicyTests(unittest.TestCase):
 
 class PikaKernelCacheTests(unittest.TestCase):
     def setUp(self):
-        self.spec = validate(read_json(ROOT / "models/002-pika-h3-flex/model.json"))
+        self.spec = validate(read_json(ROOT / "models/video-001-pika-h3-flex/model.json"))
         self.identity = {
             "deployment_version": "a" * 64, "spec_hash": "b" * 64,
             "gpu_name": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
