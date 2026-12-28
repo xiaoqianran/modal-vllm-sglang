@@ -509,6 +509,3 @@ def main(stage:str="prepare"):
     else:
         raise ValueError("stage must be prepare, prepare-batch or batch")
     print(json.dumps(result),flush=True)
-
-
-
