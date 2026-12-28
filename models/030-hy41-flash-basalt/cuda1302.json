@@ -1,0 +1,6 @@
+{
+  "name": "cuda1302",
+  "image": "nvidia/cuda@sha256:0eee3094c71518ad31d011a594ae6ed6de72959ee07e318cb31cffe71690e90c",
+  "expected_cuda_release": "13.0",
+  "cpu_only": true
+}

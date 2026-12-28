@@ -223,3 +223,87 @@ and symbols/instrumented startup boundaries, but there is no evidence yet
 that this change fixes the defect. Do not authorize resources based on that
 hypothesis alone. A runnable minimal upstream issue draft is included in
 [UPSTREAM_DIAGNOSTIC.md](UPSTREAM_DIAGNOSTIC.md) for review; nothing was filed.
+
+## CUDA13.0.2 release-environment CPU-only comparison
+
+The upstream release workflow at the pinned Basalt commit uses CUDA13.0.2
+for Linux x64 / Ubuntu24.04 / sm120. Its current Dockerfile instead defaults
+to the CUDA13.4.3 image. The previous experiment used CUDA13.4.92 from that
+newer toolkit. This variant follows the release workflow's toolkit version
+while retaining the **same model-only source build settings** as the earlier
+experiment (Hy4Flash only, Ninja Release, GCC13, SM120, four compile workers,
+same source revision, native diagnostic patch and upstream uv lock).
+The upstream release selects all supported models, disables CUDA RUNPATH
+for distribution archives and uses ccache; we intentionally retain the same
+Hy4-only/RUNPATH/source recipe as the earlier CPU build. The official tagged
+v0.11.0 release asset is based on an earlier commit (14a54d72), not the
+pinned Hy4.1-capable source 45e8a619; therefore a source rebuild is needed.
+
+The opt-in acceptance overlay is [cuda1302.json](cuda1302.json). Its pinned
+NVIDIA Linux AMD64 manifest is the official
+`13.0.2-devel-ubuntu24.04` variant, digest
+`sha256:0eee3094c71518ad31d011a594ae6ed6de72959ee07e318cb31cffe71690e90c`.
+It changes only the base image and acceptance-profile environment marker;
+model, cache namespace, exact native flags and build commands are unchanged.
+Production `model.json` remains pinned to the previous 13.4 environment.
+The new profile rejects GPU acceptance at both local and remote entrypoints
+and registers no GPU requirement. It does not deploy any service.
+
+CPU-only commands on PowerShell (use existing, authorized Modal profile):
+
+```powershell
+$env:HY41_CUDA_PROFILE = 'cuda1302'
+uv run modal run models/030-hy41-flash-basalt/acceptance.py --stage build --receipt cuda1302-build-receipt.json
+uv run modal run models/030-hy41-flash-basalt/cache_preflight.py --receipt cuda1302-cache-receipt.json
+uv run modal run models/030-hy41-flash-basalt/acceptance.py --stage preflight --cache-receipt cuda1302-cache-receipt.json --receipt cuda1302-cpu-receipt.json
+Remove-Item Env:HY41_CUDA_PROFILE
+```
+
+The independent CPU hash reads the already-cached model, without downloading
+the payload again. The variant checks the exact native source/version, CUDA
+release, GCC/glibc, dynamic cuBLAS ABI loading, binary SHA/symbol table,
+official pack metadata, native argument parser and CPU-only control/exit
+fixtures. It does not establish that the prior SIGSEGV is repaired; a later
+GPU acceptance would require a separate explicit authorization and deliberate
+removal of the CPU-only guard.
+
+### Actual CPU-only acceptance, 2026-12-28
+
+All three CPU apps completed, no GPU allocated and no endpoint deployed.
+
+| Stage | Measured result |
+| --- | --- |
+| Official NVIDIA OCI import | 44.34s (copy7.95s) |
+| Python injection / Linux dependencies | 6.26s / 38.72s |
+| CUDA13.0.2 native source compilation | **402/402** compile/link steps, 452.54s, compiled image layer `im-Yl4H9xmCu5QRcKP77KYjka` |
+| Upstream locked Python dependencies / diagnostic patch | 4.66s / 5.50s |
+| CUDA-probe CPU compile / final environment | 3.49s / 2.18s |
+| Complete build/CPU fixture app | 18:12:34–18:22:27 CST (593s wall), `ap-XWCiwnOfLREzfhTAJH7FR7`; final environment image `im-K7xQPmNzyRuLLsPUtttGVp` |
+| Independent same-pack SHA readback, parallel with build | 158,758,767,345B in 201.084s; SHA and fingerprint above identical; `ap-WaGN0aKW0z0bPU7j5HOwPC` |
+| Final native pack/CPU ABI preflight | 0.921s native metadata/args; `ap-JXzFdvJQLmTzu9Ia6Ob8tq`, 18:22:36–18:23:06 CST |
+| Local CPU non-music regressions | 1043 passed, 6 skipped, 363 subtests; Modal1.7.1 / modal-benchmark1.5.4 |
+
+Actual toolchain: CUDA13.0.88 (toolkit13.0.2), GCC13.3.0, GLIBC2.39,
+Python3.12.15, uv0.14.0, Basalt version v0.11.0 (45e8a619fe). Native
+binary SHA-256 `9f9684be887c93c20216d123ba69517a69df90022d5011f90362ba350ec30cf4`;
+ELF function symbol table is present, however no DWARF debug-info section
+in the Release build. Both cuBLAS and cuBLASLt shared libraries actually
+loaded in CPU runtime; no missing native dynamic libraries. The bound
+same standard model metadata reports Hy4Flash, DFly2.1 rank128 and vocab120832.
+CPU native startup-exit fixture returned42; diagnostic subprocess exit0 and
+SIGTERM(-15) fixture preserved output correctly. The CUDA GPU probe is compiled
+but not executed. The original 13.4.92 comparison build was 528.23s;
+different CPU workers/times mean this is not a controlled speed A/B.
+
+CPU final receipt SHA-256:
+`125634eccfd23e5c816a6aa2077c902c579f63db768a4882bdd04894e5575781`.
+Cache rehash receipt SHA-256:
+`d64db38b55c54968b147c7d5972a83e98d99c02c0d40aebce4336670af216ed6`.
+CPU build log SHA-256:
+`124527e8f689a52a1091f7b8fcf1ac37856d952bb42e411c7975264277fc2d36`.
+
+All three Apps independently confirmed stopped with tasks0 at 18:23:06,
+account containers empty; the validated 158.76GB pack remains in model-store.
+No new GPU test, real model load, or throughput was performed. This establishes
+a reproducible CPU-built alternative but not a fix for the earlier native
+startup SIGSEGV. The previous production profile remains unchanged.

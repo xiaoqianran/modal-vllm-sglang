@@ -173,3 +173,25 @@ def test_public_gpu_entrypoint_one_spawn_and_receipt_cpu_fixture(monkeypatch,tmp
     with pytest.raises(AssertionError,match="fresh CPU diagnostics"):
         mod.main(stage="gpu",receipt=str(p))
     spawn.assert_called_once_with({**prior,"cuda_probe_compiled":True})
+
+def test_cuda1302_acceptance_overlay_preserves_default_engine_recipe(monkeypatch):
+    import importlib,json
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    mod=importlib.import_module("models.030-hy41-flash-basalt.acceptance")
+    base=validate(read_json(MODEL))
+    variant=read_json(MODEL.with_name("cuda1302.json"))
+    candidate=mod.acceptance_spec(base,"cuda1302",variant)
+    assert candidate["image"]=="nvidia/cuda@sha256:0eee3094c71518ad31d011a594ae6ed6de72959ee07e318cb31cffe71690e90c"
+    assert {k for k in base if base[k]!=candidate[k]}=={"image","env"}
+    assert candidate["env"]=={**base["env"],"HY41_CUDA_PROFILE":"cuda1302"}
+    assert candidate["build_commands"]==base["build_commands"]
+    assert mod.acceptance_spec(base,"default",{}) is base
+    with pytest.raises(ValueError,match="CPU-only"):
+        mod.acceptance_spec(base,"cuda1302",{**variant,"cpu_only":False})
+    monkeypatch.setattr(mod,"PROFILE","cuda1302")
+    spawn=Mock()
+    monkeypatch.setattr(mod,"gpu_test",SimpleNamespace(spawn=spawn))
+    with pytest.raises(RuntimeError,match="CPU-only"):
+        mod.main(stage="gpu",receipt="unused")
+    spawn.assert_not_called()
