@@ -118,3 +118,96 @@ def test_progress_discriminates_stalled_and_nearly_complete_blocks():
 
     assert asyncio.run(run(0.1)) == "backup"
     assert asyncio.run(run(0.9)) == "primary"
+
+
+def test_range_tail_checks_bounds_order_and_digest():
+    import hashlib
+    from runtime.utils.volume_download import _range_tail
+
+    data = b"0123456789"
+    digest = hashlib.sha256(data).digest()
+    calls = []
+
+    async def read(start, end):
+        calls.append((start, end))
+        if start == 3:
+            await asyncio.sleep(0.01)
+        return 206, f"bytes {start}-{end}/10", data[start:end+1]
+
+    assert asyncio.run(_range_tail(data[:3], 10, digest, read, 3)) == data
+    assert calls == [(3, 5), (6, 8), (9, 9)]
+    with pytest.raises(ValueError, match="checksum"):
+        asyncio.run(_range_tail(b"bad", 10, digest, read, 3))
+
+
+@pytest.mark.parametrize("response", [
+    (200, "bytes 2-3/4", b"cd"),
+    (206, "bytes 0-1/4", b"cd"),
+    (206, "bytes 2-3/4", b"c"),
+    (409, None, b""),
+])
+def test_reject_invalid_ranges(response):
+    from runtime.utils.volume_download import _range_tail
+
+    async def read(start, end):
+        return response
+
+    with pytest.raises(ValueError, match="Invalid R2 range"):
+        asyncio.run(_range_tail(b"ab", 4, b"digest", read))
+
+
+def test_scheduler_refills_before_slow_first_block(tmp_path):
+    import hashlib
+    from runtime.utils.volume_download import _recover_blocks
+
+    async def run():
+        third = asyncio.Event()
+        data = b"abcdef"
+        active = 0
+
+        async def fetch(i, pos, size):
+            nonlocal active
+            active += 1
+            assert active <= 2
+            if i == 0:
+                await asyncio.wait_for(third.wait(), 2)
+            if i == 2:
+                third.set()
+            active -= 1
+            return data[pos:pos+size]
+
+        target = tmp_path / "media"
+        await _recover_blocks(target, {"sha256": hashlib.sha256(data).hexdigest()},
+                              len(data), [1]*len(data), fetch, concurrency=2)
+        assert target.read_bytes() == data
+
+    asyncio.run(run())
+
+
+def test_range_tail_propagates_missing_slice():
+    from runtime.utils.volume_download import _range_tail
+
+    async def missing(start, end):
+        raise TimeoutError("missing slice")
+
+    with pytest.raises(TimeoutError):
+        asyncio.run(_range_tail(b"x", 8, b"digest", missing, 2))
+
+
+def test_empty_prefix_full_range_and_single_byte_tail():
+    import hashlib
+    from runtime.utils.volume_download import _range_tail
+    data = b"abcdefg"
+
+    async def read(start, end):
+        return 206, f"bytes {start}-{end}/7", data[start:end+1]
+
+    for prefix in (b"", data[:-1]):
+        assert asyncio.run(_range_tail(prefix, len(data), hashlib.sha256(data).digest(), read, 3)) == data
+
+
+def test_native_relay_requires_local_opt_in(monkeypatch, tmp_path):
+    from runtime.utils import volume_download as v
+    monkeypatch.setattr(v, "PROFILE", tmp_path)
+    sdk = object()
+    assert v._relay_session(sdk) is sdk

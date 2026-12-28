@@ -24,6 +24,26 @@ RELAY = "https://modal-media.202820.xyz/block"
 PROFILE = Path.home() / ".config/modal-vllm-sglang"
 
 
+_native_pool = None
+
+
+def _relay_session(sdk):
+    """Explicit local opt-in for the fixed Cloudflare hostname only."""
+    global _native_pool
+    if not (PROFILE / "native-r2").is_file():
+        return sdk
+    if _native_pool is None or _native_pool.closed:
+        import socket
+        from aiohttp import ClientSession, TCPConnector
+        from modal._utils.async_utils import on_shutdown
+        from modal._utils.ssl_utils import create_client_ssl_context
+        connector = TCPConnector(family=socket.AF_INET, limit=24, keepalive_timeout=60,
+                                 ssl=create_client_ssl_context())
+        _native_pool = ClientSession(connector=connector)
+        on_shutdown(_native_pool.close)
+    return _native_pool
+
+
 def _policy(kind):
     try:
         record = read_json(PROFILE / f"routes-{kind}.json")
@@ -176,17 +196,24 @@ async def _recover_blocks(destination, identity, size, lengths, fetch, *,
             downloaded += length
             return data
 
-        # Bounded groups retain out-of-order successes without unbounded RAM.
-        # All siblings settle so a failing block never loses a successful one.
-        for start in range(0, len(lengths), concurrency):
-            group = await asyncio.gather(
-                *(one(i) for i in range(start, min(start + concurrency, len(lengths)))),
-                return_exceptions=True,
-            )
-            for data in group:
-                if isinstance(data, BaseException):
-                    raise data
-                digest.update(data)
+        # Refill a slot as soon as it finishes, but bound the reorder buffer.
+        pending, ready = {}, {}
+        head = cursor = 0
+        try:
+            while head < len(lengths):
+                while len(pending) < concurrency and cursor < min(len(lengths), head + 2 * concurrency):
+                    pending[asyncio.create_task(one(cursor))] = cursor
+                    cursor += 1
+                done, _ = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                for task in done:
+                    ready[pending.pop(task)] = task.result()
+                while head in ready:
+                    digest.update(ready.pop(head))
+                    head += 1
+        finally:
+            # Keep already-started siblings' valid checkpoints on failure.
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
         stream.flush()
         os.fsync(stream.fileno())
         if digest.hexdigest() == identity["sha256"] and kind is not None:
@@ -209,6 +236,29 @@ async def _recover_blocks(destination, identity, size, lengths, fetch, *,
             "first_chunk_seconds": first_chunk,
             "mib_per_second": downloaded / (1024 * 1024 * seconds) if seconds else 0,
             "verification": "volume_v2_blocks_streaming_sha256"}
+
+
+async def _range_tail(prefix, length, digest, get_slice, step=2 << 20):
+    """Fetch only missing bytes. Never publish unverified partial responses."""
+    if not digest or len(prefix) >= length:
+        raise ValueError("Invalid block metadata")
+
+    async def part(start):
+        end = min(start + step, length) - 1
+        status, span, body = await get_slice(start, end)
+        if status != 206 or span != f"bytes {start}-{end}/{length}" or len(body) != end - start + 1:
+            raise ValueError("Invalid R2 range")
+        return body
+
+    pieces = await asyncio.gather(*(part(i) for i in range(len(prefix), length, step)),
+                                  return_exceptions=True)
+    for piece in pieces:
+        if isinstance(piece, BaseException):
+            raise piece
+    body = b"".join([prefix, *pieces])
+    if hashlib.sha256(body).digest() != digest:
+        raise ValueError("R2 block checksum mismatch")
+    return body
 
 
 async def _download_modal(volume, remote_path, destination, expected_sha256,
@@ -253,6 +303,13 @@ async def _download_modal(volume, remote_path, destination, expected_sha256,
     samples = []
     retries = 0
     transports = set()
+    range_slots = asyncio.Semaphore(6)
+    hedge_slots = asyncio.Semaphore(2)
+    large = eligible and len(lengths) > 8
+    pool = _relay_session(session) if large else session
+    if pool is not session:
+        prefer_direct = False
+    range_stats = {"requests": 0, "wins": 0, "fallbacks": 0, "prefix_bytes": 0}
 
     async def fetch(index, pos, length):
         nonlocal retries
@@ -270,17 +327,35 @@ async def _download_modal(volume, remote_path, destination, expected_sha256,
                     token = _relay_token(url, remote_path, kind)
 
                     stream = None
+                    prefix = bytearray()
+                    block_digest = None
+                    relay_meta = None
 
                     def progress():
                         return stream.total_bytes / length if stream is not None else 0
 
                     async def read(resp, route):
-                        nonlocal stream
+                        nonlocal stream, block_digest, relay_meta
                         await _raise_on_block_response_error(resp)
                         stream = resp.content
                         receiving.set()
                         headers_ms = round((time.perf_counter() - started) * 1000)
-                        body = await _read_block_body(resp, length)
+                        if (route == "cloudflare" and resp.headers.get("X-Media-Cache") == "hit"
+                                and length >= 4 << 20 and len(lengths) > 1):
+                            from modal.volume import _parse_repr_digest
+                            relay_meta = (headers_ms, "hit", resp.headers.get("Server-Timing"),
+                                          resp.headers.get("X-Media-Colo"), index)
+                            block_digest = _parse_repr_digest(resp.headers["Repr-Digest"])
+                        if route == "cloudflare" and block_digest:
+                            async for chunk in resp.content.iter_any():
+                                if len(prefix) + len(chunk) > length:
+                                    raise ValueError("Oversize block")
+                                prefix.extend(chunk)
+                            body = bytes(prefix)
+                            if hashlib.sha256(body).digest() != block_digest:
+                                raise ValueError("Block checksum mismatch")
+                        else:
+                            body = await _read_block_body(resp, length)
                         samples.append((route, headers_ms, resp.headers.get("X-Media-Cache"),
                                         resp.headers.get("Server-Timing"), resp.headers.get("X-Media-Colo"),
                                         index, round((time.perf_counter() - started) * 1000)))
@@ -288,7 +363,7 @@ async def _download_modal(volume, remote_path, destination, expected_sha256,
 
                     async def relay():
                         headers = {} if attempt else _cache_headers(expected_sha256, index)
-                        async with session.post(RELAY, data=token, headers=headers, allow_redirects=False,
+                        async with pool.post(RELAY, data=token, headers=headers, allow_redirects=False,
                                                 timeout=ClientTimeout(total=35, sock_connect=5, sock_read=10)) as resp:
                             if resp.status != 200 or not resp.headers.get("Repr-Digest"):
                                 raise OSError("Relay response invalid")
@@ -299,15 +374,51 @@ async def _download_modal(volume, remote_path, destination, expected_sha256,
                                 total=BLOCK_TIMEOUT, sock_connect=15, sock_read=20)) as resp:
                             return await read(resp, "direct")
 
+                    async def get_slice(start, end):
+                        headers = _cache_headers(expected_sha256, index)
+                        headers["Range"] = f"bytes={start}-{end}"
+                        async with range_slots:
+                            range_stats["requests"] += 1
+                            async with pool.post(RELAY, data=token, headers=headers, allow_redirects=False,
+                                                    timeout=ClientTimeout(total=5)) as resp:
+                                if resp.status != 206 or resp.headers.get("Content-Length") != str(end - start + 1):
+                                    raise ValueError("Range unavailable")
+                                return resp.status, resp.headers.get("Content-Range"), await resp.read()
+
+                    async def rescue():
+                        if block_digest and len(prefix) < length:
+                            # Active streams get a short grace period. Avoid competing
+                            # with queued slices for the same downlink.
+                            if len(prefix) > length // 5 or range_slots.locked():
+                                await asyncio.sleep(1)
+                            saved = bytes(prefix)
+                            try:
+                                async with asyncio.timeout(5):
+                                    data = await _range_tail(saved, length, block_digest, get_slice)
+                                samples.append(("r2-range", *relay_meta, round((time.perf_counter() - started) * 1000)))
+                                range_stats["prefix_bytes"] += len(saved)
+                                range_stats["wins"] += 1
+                                return "r2-range", data
+                            except Exception:
+                                range_stats["fallbacks"] += 1
+                        return await direct()
+
+                    async def limited_backup():
+                        async with hedge_slots:
+                            return await (relay() if prefer_direct else rescue())
+
                     measure = progress if len(lengths) > 1 else None
                     if not token:
                         route, body = await direct()
                     elif _transport() == "cloudflare":
                         route, body = await _race(relay, direct, 35)
+                    elif large:
+                        primary = direct if prefer_direct else relay
+                        route, body = await _race(primary, limited_backup, 1.25, receiving, measure)
                     elif prefer_direct:
                         route, body = await _race(direct, relay, 1.25, receiving, measure)
                     else:
-                        route, body = await _race(relay, direct, 1.25, receiving, measure)
+                        route, body = await _race(relay, rescue, 1.25, receiving, measure)
                     transports.add(route)
                     return body.ljust(length, b"\0")
             except Exception as exc:
@@ -321,7 +432,7 @@ async def _download_modal(volume, remote_path, destination, expected_sha256,
     result = await _recover_blocks(destination, identity, size, lengths, fetch,
                                    kind=kind, refuse_existing=refuse_existing, concurrency=width)
     result["transport"] = "+".join(sorted(transports)) or "checkpoint"
-    result.update(last_verified_ms=max((x[6] for x in samples), default=None),
+    result.update(native_relay=pool is not session, range_stats=range_stats, last_verified_ms=max((x[6] for x in samples), default=None),
                   total_ms=round((time.perf_counter() - started) * 1000),
                   manifest_ms=manifest_ms, concurrency=min(width, len(lengths)), retries=retries,
                   headers_ms=min((x[1] for x in samples), default=None),

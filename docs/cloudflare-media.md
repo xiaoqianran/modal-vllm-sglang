@@ -79,3 +79,57 @@ reading all six verified blocks by 8.652 s, leaving 13.317 s of tail latency.
 The timing alone does not identify which part of cleanup or local I/O stalled.
 The multi-block median fell from 3.094 to 2.360 s. Only two of ten new runs
 exceeded 20 decimal MB/s. Hot cache tests cannot predict cold origin performance.
+
+## Large-video range recovery
+
+The private Worker accepts one bounded Range on an authenticated POST /block.
+Offsets refer to the cached Modal block, not the whole movie. A miss returns
+409; it never attempts to cache a partial response. The client requires 206,
+the exact Content-Range, length, and a matching full-block SHA-256 after
+joining the saved prefix and suffix. Range is only a rescue path on cached
+multi-block transfers. Cache misses, missing digests, and range failures
+retain ordinary transfer and retry paths. Deploy the Worker first.
+
+The scheduler replaces each completed download immediately without waiting
+for a whole batch. At most two windows can be outstanding for ordered hashing.
+Per file, up to six extra requests fetch missing suffixes in 2 MiB slices.
+A streaming block with over 20% received or saturated range slots gets
+one more second before range recovery. Published files still require the
+original SHA-256. range_stats counts requests, completed rescues, fallback
+attempts and bytes of retained prefix. Parallel attempts can add traffic.
+
+For files larger than eight blocks, only two backup blocks may run at once.
+This also bounds duplicate full transfers when route history prefers direct.
+The SDK proxy and TLS settings still apply. No Argo or global network changes.
+
+### Field notes (PC2)
+
+Source: 215,049,011-byte ProRes MOV transcoded from an existing five-second
+3840x2160 FlashVSR clip with AAC. No padding or looping. Each transfer used a
+new output directory, the same source SHA-256 and 26 Modal block references.
+The initial cache fill was 10.938 s. A direct R2 byte check at offsets
+1048576-2097151 returned 206 and matched the local file byte for byte.
+Early uncapped range trials reached 34.585 MB/s but duplicated work.
+Treat them separately from the final limited-backup tests. The trial network
+later slowed substantially. WLAN bytes include unrelated applications.
+
+PC2 opts into an IPv4 pool for the fixed Cloudflare relay on large files via
+~/.config/modal-vllm-sglang/native-r2. Only use this on networks where direct
+HTTPS is allowed. Remove the marker to use SDK networking on the next download.
+The pool has a 24-connection cap, 60-second keepalive and SDK TLS trust settings.
+The SDK continues handling the manifest and direct fallback. With native mode
+enabled, Cloudflare gets first attempt on large files regardless of route history.
+
+Measured on the same 215 MB clip during congestion, using the SDK transport:
+control f1f2157 elapsed 62.938, 62.953, 62.906 s; dynamic scheduling with
+limited backups elapsed 42.172, 39.140, 39.140 s. All six favored direct.
+In a separate full-range diagnostic (103 slices, concurrency 16, warm R2,
+without manifest or disk writes), native IPv4 / SDK / native IPv4 achieved
+22.563 / 6.202 / 20.361 decimal MB/s. All hashes matched. These sequential
+tests isolate a path difference, not a specific ISP or proxy rate limit.
+
+Final PC2 client with native relay, warm R2 and fresh local files (including
+manifest, transfer, hash and disk publication): 11.750, 7.547, 9.047, 8.531,
+9.266 seconds or 18.302, 28.495, 23.770, 25.208, 23.208 MB/s. The first
+connection missed 20 MB/s. Range completed eight slow blocks in five runs.
+No sustained 50 MB/s result. The separate runs were not simultaneous.
