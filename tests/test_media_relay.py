@@ -211,3 +211,36 @@ def test_native_relay_requires_local_opt_in(monkeypatch, tmp_path):
     monkeypatch.setattr(v, "PROFILE", tmp_path)
     sdk = object()
     assert v._relay_session(sdk) is sdk
+
+
+def test_relay_probe_prefers_reachable_family_and_never_sends_credentials(monkeypatch):
+    from runtime.utils import volume_download as v
+    monkeypatch.setattr(v, "_preferred", False)
+    monkeypatch.setattr(v, "_probed_at", 0.0)
+
+    class Response:
+        status = 200
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def read(self):
+            return b""
+
+    class Pool:
+        def __init__(self, ipv6):
+            self.ipv6 = ipv6
+
+        def get(self, url, **kwargs):
+            assert url == "https://modal-media.202820.xyz/cdn-cgi/trace"
+            assert kwargs == {"allow_redirects": False, "timeout": 2}
+            if not self.ipv6:
+                raise OSError("unavailable")
+            return Response()
+
+    monkeypatch.setattr(v, "_relay_session", lambda sdk, ipv6: Pool(ipv6))
+    asyncio.run(v._prime(None))
+    assert v._preferred is True

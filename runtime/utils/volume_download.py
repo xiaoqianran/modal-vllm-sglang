@@ -24,24 +24,59 @@ RELAY = "https://modal-media.202820.xyz/block"
 PROFILE = Path.home() / ".config/modal-vllm-sglang"
 
 
-_native_pool = None
+_native_pools = {}
+_preferred = False
+_probed_at = 0.0
 
 
-def _relay_session(sdk):
+def _relay_session(sdk, ipv6=False):
     """Explicit local opt-in for the fixed Cloudflare hostname only."""
-    global _native_pool
+    pool = _native_pools.get(ipv6)
     if not (PROFILE / "native-r2").is_file():
         return sdk
-    if _native_pool is None or _native_pool.closed:
+    if pool is None or pool.closed:
         import socket
         from aiohttp import ClientSession, TCPConnector
         from modal._utils.async_utils import on_shutdown
         from modal._utils.ssl_utils import create_client_ssl_context
-        connector = TCPConnector(family=socket.AF_INET, limit=24, keepalive_timeout=60,
+        connector = TCPConnector(family=socket.AF_INET6 if ipv6 else socket.AF_INET, limit=24, keepalive_timeout=60,
                                  ssl=create_client_ssl_context())
-        _native_pool = ClientSession(connector=connector)
-        on_shutdown(_native_pool.close)
-    return _native_pool
+        pool = ClientSession(connector=connector)
+        on_shutdown(pool.close)
+        _native_pools[ipv6] = pool
+    return pool
+
+
+async def _prime(sdk):
+    """Warm relay connections during Volume setup. No token or media sent."""
+    global _preferred, _probed_at
+    _probed_at = time.monotonic()
+
+    async def probe(v6):
+        start = time.monotonic()
+        try:
+            pool = _relay_session(sdk, v6)
+            async with pool.get(RELAY.rsplit("/", 1)[0] + "/cdn-cgi/trace",
+                                 allow_redirects=False, timeout=2) as response:
+                if response.status == 200:
+                    await response.read()
+                    return time.monotonic() - start
+        except Exception:
+            pass
+        return float("inf")
+
+    tasks = [asyncio.create_task(probe(bool(i % 2))) for i in range(4)]
+    try:
+        await asyncio.wait(tasks, timeout=1.8)
+    finally:
+        times = [t.result() if t.done() and not t.cancelled() else float("inf") for t in tasks]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        v4 = min(times[::2])
+        v6 = min(times[1::2])
+        if min(v4, v6) < float("inf"):
+            _preferred = v6 * 1.15 < v4
 
 
 def _policy(kind):
@@ -282,11 +317,23 @@ async def _download_modal(volume, remote_path, destination, expected_sha256,
         except NotFoundError as exc:
             raise FileNotFoundError(remote_path) from exc
 
-    async with asyncio.timeout(RPC_TIMEOUT):
-        await volume.hydrate()
-    if volume._is_v1:
-        return None
-    response = await manifest()
+    session = ClientSessionRegistry.get_session()
+    warm = None
+    if (max_bytes > 8 * BLOCK_SIZE and kind in ("image", "video", "audio")
+            and remote_path.startswith("/inference/model-results/") and _transport() in ("auto", "cloudflare")
+            and (PROFILE / "native-r2").is_file() and time.monotonic() - _probed_at > 60):
+        warm = asyncio.create_task(_prime(session))
+    try:
+        async with asyncio.timeout(RPC_TIMEOUT):
+            await volume.hydrate()
+        if volume._is_v1:
+            return None
+        response = await manifest()
+    finally:
+        if warm is not None:
+            if not warm.done():
+                warm.cancel()
+            await asyncio.gather(warm, return_exceptions=True)
     size = response.len
     if response.start != 0 or not 0 < size <= max_bytes:
         raise ValueError("Volume file exceeds declared size or has invalid range")
@@ -298,15 +345,14 @@ async def _download_modal(volume, remote_path, destination, expected_sha256,
     manifest_ms = round((time.perf_counter() - started) * 1000)
     eligible = bool(_relay_token(urls[0], remote_path, kind))
     width, prefer_direct = _policy(kind) if eligible else (BLOCK_CONCURRENCY, False)
-    # Modal owns and closes this pooled aiohttp session. Never create a session per block.
-    session = ClientSessionRegistry.get_session()
     samples = []
     retries = 0
     transports = set()
     range_slots = asyncio.Semaphore(6)
     hedge_slots = asyncio.Semaphore(2)
     large = eligible and len(lengths) > 8
-    pool = _relay_session(session) if large else session
+    use_ipv6 = _preferred
+    pool = _relay_session(session, use_ipv6) if large else session
     if pool is not session:
         prefer_direct = False
     range_stats = {"requests": 0, "wins": 0, "fallbacks": 0, "prefix_bytes": 0}
@@ -432,7 +478,7 @@ async def _download_modal(volume, remote_path, destination, expected_sha256,
     result = await _recover_blocks(destination, identity, size, lengths, fetch,
                                    kind=kind, refuse_existing=refuse_existing, concurrency=width)
     result["transport"] = "+".join(sorted(transports)) or "checkpoint"
-    result.update(native_relay=pool is not session, range_stats=range_stats, last_verified_ms=max((x[6] for x in samples), default=None),
+    result.update(ip_family=("sdk" if pool is session else "v6" if use_ipv6 else "v4"), native_relay=pool is not session, range_stats=range_stats, last_verified_ms=max((x[6] for x in samples), default=None),
                   total_ms=round((time.perf_counter() - started) * 1000),
                   manifest_ms=manifest_ms, concurrency=min(width, len(lengths)), retries=retries,
                   headers_ms=min((x[1] for x in samples), default=None),

@@ -133,3 +133,26 @@ manifest, transfer, hash and disk publication): 11.750, 7.547, 9.047, 8.531,
 9.266 seconds or 18.302, 28.495, 23.770, 25.208, 23.208 MB/s. The first
 connection missed 20 MB/s. Range completed eight slow blocks in five runs.
 No sustained 50 MB/s result. The separate runs were not simultaneous.
+
+## Cold connection and IP-family test on PC2
+
+For opted-in large media, two IPv4 and two IPv6 Cloudflare trace GETs overlap
+the Modal manifest at most once per minute per process. They send no credentials.
+The response is discarded. IPv6 must beat the IPv4 sample by a factor of 1.15
+to be preferred. Unfinished probes are cancelled when the manifest arrives.
+This compares connection setup, not sustained goodput. A native request still
+uses OS routing, so it may traverse a VPN. In this run Cloudflare reported CN
+for native IPv4 and US for SDK proxy egress. Both traces reached LAX.
+Modal routing_region does not change this path.
+
+Three fresh processes, each followed by a second download in the same process.
+215,049,011-byte ProRes video, R2 already populated, new destination and SHA-256
+verification each time. Seconds below include the manifest and local publication.
+
+|Client|Cold seconds|Warm seconds|Cold first verified response headers (ms)|
+|---|---|---|---|
+|dc08f4a|10.172, 10.266, 9.828|6.844, 9.282, 9.469|3301, 3142, 2451|
+|Four probes|9.437, 9.625, 13.406|7.062, 8.531, 10.750|2117, 2243, 2152|
+
+These are sequential samples, not an SLA. The slowest run regressed.
+Neither 12 probes nor 24 concurrent blocks gave consistent gains.
