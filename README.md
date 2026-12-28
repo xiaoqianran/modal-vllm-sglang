@@ -4,6 +4,8 @@
 
 新增服务与验收：[024 Qwen 图像、025 FLUX 图像、026 混元拟音、027 NeuTTS 语音](docs/multimodal-024-027.md)。
 
+[022 Muse Glimmer 1.5 30B · Basalt](models/022-muse-glimmer-15-basalt/README.md)：单 RTX PRO 6000，原生 NVFP4 + DFlash 2，多模态理解（待真机验收）。
+
 ### 统一管理命令
 
 在仓库根目录执行 `uv sync`。以下示例只查询本地配置或预览操作。
