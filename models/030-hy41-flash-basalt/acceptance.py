@@ -1,0 +1,240 @@
+"""One-shot private Basalt acceptance. No persistent endpoint, no automatic GPU retries."""
+import hashlib
+import json
+import os
+import secrets
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from types import SimpleNamespace
+
+import modal
+
+ROOT = Path("/opt") if Path("/opt/runtime").is_dir() else Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from runtime.config.model_cache import verify_cache, command_argv
+from runtime.config.model_spec import validate
+from runtime.serving.engine_auth import auth_command
+from runtime.serving.image_builder import build_image
+from runtime.serving.modal_setup import model_mounts
+from runtime.serving.process_lifecycle import stop_process
+
+CONFIG = Path("/opt/hy41-model.json")
+if not CONFIG.is_file():
+    CONFIG = Path(__file__).with_name("model.json")
+SPEC = validate(json.loads(CONFIG.read_text(encoding="utf-8")))
+PACK = "Hy4.1-flash-NVFP4.basalt"
+SIZE = 158758767345
+SHA = "42674d2f959a6d58eefc5b0c3e20f8ebad08a1a5c901623c761bf328befe44eb"
+COMMIT = "45e8a619fe1e4af994dc02286d91049dcde74857"
+ENGINE = "/opt/basalt/bin/basalt"
+app = modal.App("030-hy41-flash-basalt-acceptance")
+image = (build_image(SPEC, offline=True)
+         .add_local_file(str(CONFIG), "/opt/hy41-model.json", copy=False))
+def event(name, **data):
+    print(json.dumps({"event": name, **data}, ensure_ascii=False), flush=True)
+
+def shell(*argv, timeout=30, cwd=None):
+    completed = subprocess.run(argv, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout, cwd=cwd)
+    if completed.returncode:
+        raise RuntimeError(f"CPU/native command failed: {completed.stdout[-6000:]}")
+    return completed.stdout.strip()
+
+def engine_probe():
+    commit = shell("git","-C","/opt/basalt","rev-parse","HEAD")
+    assert commit == COMMIT, commit
+    libs = shell("ldd", ENGINE)
+    missing = [line for line in libs.splitlines() if "not found" in line and "libcuda.so" not in line]
+    assert not missing, missing
+    version = shell(ENGINE,"--version")
+    helps = shell(ENGINE,"serve","--help") + "\n" + shell(ENGINE,"--list-flags")
+    for flag in ("--max-context","--ple-io","--spec","--suffix-draft","--health-loading","--kv"):
+        assert flag in helps or flag[2:] in helps.splitlines(), flag
+    event("ENGINE_CPU_READY", version=version, commit=commit,
+          nvcc=shell("nvcc","--version"), uv=shell("uv","--version"))
+    return {"source_commit":commit, "engine_version":version, "nvcc":shell("nvcc","--version"), "uv":shell("uv","--version")}
+
+def fingerprint_pack(prior):
+    paths, fp = verify_cache(SPEC, phase="cpu_preflight")
+    path = paths["model"] / PACK
+    assert path.stat().st_size == SIZE
+    assert prior["fingerprint"] == fp and prior["sha256"] == SHA and prior["bytes"] == SIZE, prior
+    started=time.monotonic()
+    # Use upstream model reader and native server parser without loading GPU weights.
+    cmd = command_argv(SPEC, paths)
+    code = """import json,sys
+from tools.model_file import ModelFile
+from serve.config import build_parser, model_settings
+mf=ModelFile(sys.argv[1]); m=json.loads(mf.read('meta'))
+draft=m.get('dfly2',{}); print(json.dumps({'architecture':m.get('architecture',m.get('arch')), 'meta_keys':sorted(m), 'sections':mf.names(),'draft':{k:draft.get(k) for k in ('logit_correction_rank','vocab_size')}}))
+model_settings(build_parser(),sys.argv[2:])"""
+    lines=shell("/opt/basalt/.venv/bin/python","-c",code,str(path),"--model",str(path),*cmd[3:],cwd="/opt/basalt",timeout=45)
+    print(lines,flush=True)
+    meta=json.loads(lines.splitlines()[0])
+    assert meta["draft"]=={"logit_correction_rank":128,"vocab_size":120832},meta
+    result={"fingerprint":fp,"sha256":SHA,"bytes":SIZE,"hash_seconds":prior["hash_seconds"],"native_preflight_seconds":round(time.monotonic()-started,3),
+            "metadata":meta,**engine_probe()}
+    event("CPU_PREFLIGHT_PASS",**result)
+    return result
+
+@app.function(image=image,cpu=2,memory=4096,timeout=120,startup_timeout=300,min_containers=0,
+              max_containers=1,buffer_containers=0,retries=0,single_use_containers=True,scaledown_window=2)
+def build_probe():
+    return engine_probe()
+
+@app.function(image=image,volumes=model_mounts(SPEC),cpu=4,memory=8192,timeout=1200,startup_timeout=300,
+              min_containers=0,max_containers=1,buffer_containers=0,retries=0,single_use_containers=True,scaledown_window=2)
+def preflight(prior):
+    return fingerprint_pack(prior)
+
+def request(path, key=None, body=None, timeout=30):
+    headers={"Content-Type":"application/json"}
+    if key: headers["Authorization"]="Bearer "+key
+    req=urllib.request.Request("http://127.0.0.1:8000"+path,None if body is None else json.dumps(body).encode(),headers)
+    try: return urllib.request.urlopen(req,timeout=timeout)
+    except urllib.error.HTTPError as e: return e
+
+def stream(key,prompt,limit,deadline,**kwargs):
+    start=time.monotonic()
+    body={"model":"hy4.1-flash","messages":[{"role":"user","content":prompt}],"max_tokens":limit,
+          "temperature":0,"reasoning_effort":"none","stream":True,"stream_options":{"include_usage":True},**kwargs}
+    parts=[]; reasoning=[]; first=last=usage=finish=None
+    timeout=max(1,min(100,deadline-start))
+    with request("/v1/chat/completions",key,body,timeout) as resp:
+        if resp.status!=200: raise RuntimeError(f"HTTP {resp.status}: {resp.read().decode()[:500]}")
+        for raw in resp:
+            if time.monotonic()>deadline: raise TimeoutError("GPU budget reached")
+            if not raw.startswith(b"data:"): continue
+            payload=raw[5:].strip()
+            if payload==b"[DONE]": break
+            data=json.loads(payload)
+            if data.get("usage"): usage=data["usage"]
+            for choice in data.get("choices",[]):
+                if choice.get("finish_reason"): finish=choice["finish_reason"]
+                delta=choice.get("delta",{})
+                a=delta.get("content") or ""; b=delta.get("reasoning_content") or delta.get("reasoning") or ""
+                if a or b:
+                    last=time.monotonic()
+                    if first is None:first=last
+                parts.append(a); reasoning.append(b)
+    assert first is not None and usage and isinstance(usage.get("completion_tokens"),int), "Missing real token timing/usage"
+    tokens=usage["completion_tokens"]
+    return {"ttft_s":round(first-start,4),"total_s":round(time.monotonic()-start,4),"usage":usage,"finish_reason":finish,
+            "decode_client_tok_s":round((tokens-1)/(last-first),3) if last>first else None,
+            "answer":"".join(parts),"reasoning_chars":len("".join(reasoning))}
+
+def health(proc,key,deadline):
+    next_log=0
+    while time.monotonic()<deadline-90:
+        if proc.poll() is not None: raise RuntimeError(f"Basalt exited {proc.returncode}")
+        try:
+            with request("/health",key,timeout=2) as r:
+                value=r.read().decode()[:500]
+                if r.status==200: return
+                if time.monotonic()>next_log:
+                    event("LOADING",status=r.status,detail=value); next_log=time.monotonic()+10
+        except (urllib.error.URLError,TimeoutError): pass
+        time.sleep(1)
+    raise TimeoutError("Load used test budget")
+
+def cgroup_memory():
+    try:return int(Path("/sys/fs/cgroup/memory.current").read_text())//2**20
+    except (OSError,ValueError):return None
+
+@app.function(image=image,volumes=model_mounts(SPEC),gpu="RTX-PRO-6000",cpu=8,memory=131072,
+              timeout=600,startup_timeout=600,min_containers=0,max_containers=1,buffer_containers=0,
+              retries=0,single_use_containers=True,scaledown_window=2)
+def gpu_test(pre):
+    started=time.monotonic(); deadline=started+580
+    assert pre["sha256"]==SHA and pre["source_commit"]==COMMIT
+    paths,fp=verify_cache(SPEC,phase="engine_start")
+    assert fp==pre["fingerprint"] and (paths["model"]/PACK).stat().st_size==SIZE
+    gpu=shell("nvidia-smi","--query-gpu=name,memory.total,driver_version,compute_cap","--format=csv,noheader")
+    assert "PRO 6000" in gpu and "12.0" in gpu and len(gpu.splitlines())==1,gpu
+    event("GPU_START",gpu=gpu,fingerprint=fp)
+    samples=[]; stop=threading.Event()
+    def monitor():
+        while not stop.is_set():
+            try:
+                v=int(shell("nvidia-smi","--query-gpu=memory.used","--format=csv,noheader,nounits",timeout=4))
+                samples.append((v,cgroup_memory()))
+            except Exception: pass
+            stop.wait(.5)
+    worker=threading.Thread(target=monitor,daemon=True);worker.start()
+    key=secrets.token_hex(24); owner=SimpleNamespace()
+    argv=auth_command(command_argv(SPEC, paths),key,owner)
+    argv[argv.index("--host")+1]="127.0.0.1"
+    proc=None; result={"gpu":gpu,"fingerprint":fp}
+    try:
+        load_start=time.monotonic()
+        proc=subprocess.Popen(argv,cwd="/opt/basalt")
+        health(proc,key,deadline)
+        result["engine_ready_s"]=round(time.monotonic()-load_start,3)
+        event("ENGINE_READY",seconds=result["engine_ready_s"])
+        statuses={}
+        for name,k in (("missing",None),("wrong","incorrect"),("correct",key)):
+            with request("/v1/models",k) as r:
+                statuses[name]=r.status
+                if name=="correct" and r.status==200: result["models"]=json.loads(r.read())
+        assert statuses=={"missing":401,"wrong":401,"correct":200},statuses
+        result["auth"]=statuses
+        cases=[
+          ("conversation","Explain why the sky appears blue and why the colors change at sunset, in clear ordinary English. Use around 150 words.",300,{}),
+          ("structured","Return only a JSON object with key numbers containing exactly the integers from 1 through 40 in increasing order.",280,{"response_format":{"type":"json_object"}}),
+          ("prose","Write approximately 350 words of original expository prose about a quiet garden through four seasons. Develop concrete details and avoid repeating sentences.",600,{})]
+        for name,prompt,limit,extra in cases:
+            if time.monotonic()>deadline-20: break
+            val=stream(key,prompt,limit,deadline,**extra)
+            result[name]=val
+            event("REQUEST_RESULT",kind=name,**val)
+        assert all(k in result for k,_,_,_ in cases),"Incomplete bounded workload"
+        assert len(result["conversation"]["answer"].split())>=40
+        obj=json.loads(result["structured"]["answer"])
+        assert obj.get("numbers")==list(range(1,41)),obj
+        assert len(result["prose"]["answer"].split())>=120
+        result["status"]="passed"
+    except BaseException as exc:
+        result.update(status="failed",error=type(exc).__name__+": "+str(exc))
+        event("FAILED",error=result["error"])
+    finally:
+        if proc is not None: stop_process(proc)
+        if getattr(owner,"_api_key_file",None): Path(owner._api_key_file).unlink(missing_ok=True)
+        stop.set();worker.join(timeout=6)
+        result["peak_vram_mib"]=max((v for v,_ in samples),default=None)
+        result["peak_cgroup_ram_mib"]=max((m for _,m in samples if m is not None),default=None)
+        result["samples"]=len(samples)
+        result["remote_total_s"]=round(time.monotonic()-started,3)
+        logs=[]
+        for path in (Path.home()/".cache"/"basalt").rglob("*.log"):
+            try:
+                if path.stat().st_size>512*1024: continue
+                logs.append({"name":path.name,"text":path.read_text(encoding="utf8",errors="replace")})
+            except OSError: pass
+        result["engine_logs"]=logs
+        event("GPU_RESULT",**{k:v for k,v in result.items() if k!="engine_logs"})
+    return result
+
+@app.local_entrypoint()
+def main(stage:str="build", receipt:str="", cache_receipt:str=""):
+    if stage=="build":
+        x=build_probe.remote()
+    elif stage=="preflight":
+        assert receipt and cache_receipt,"Pass --receipt and prior --cache-receipt"
+        prior=json.loads(Path(cache_receipt).read_text(encoding="utf8"))
+        x=preflight.remote(prior)
+    elif stage=="gpu":
+        assert receipt,"Pass exact prior CPU receipt"
+        prior=json.loads(Path(receipt).read_text(encoding="utf8"))
+        assert prior["sha256"]==SHA and prior["source_commit"]==COMMIT
+        call=gpu_test.spawn(prior); print("GPU_CALL",call.object_id,flush=True)
+        x=call.get()
+    else: raise ValueError("stage must be build, preflight or gpu")
+    print("APP_ID",app.app_id,flush=True)
+    print("FINAL_RECEIPT",json.dumps({k:v for k,v in x.items() if k!="engine_logs"},ensure_ascii=False),flush=True)
+    if receipt:
+        out=Path(receipt) if stage!="gpu" else Path(receipt).with_name("gpu-result.json")
+        out.write_text(json.dumps(x,indent=2,ensure_ascii=False),encoding="utf8")

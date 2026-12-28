@@ -267,7 +267,10 @@ def validate(spec):
         if not spec.get("uv_packages"):
             raise ValueError("debian_slim requires uv_packages for the inference engine")
     elif "python_version" in spec:
-        raise ValueError("python_version is only supported for debian_slim")
+        version = spec["python_version"]
+        if (not re.search(r"@sha256:[0-9a-f]{64}$", spec["image"])
+                or not isinstance(version, str) or not re.fullmatch(r"3\.\d{1,2}", version)):
+            raise ValueError("Registry Python injection needs an immutable OCI digest and explicit Python minor version")
     if "uv_torch_backend" in spec:
         backend = spec["uv_torch_backend"]
         if not spec.get("uv_packages") or not isinstance(backend, str) or not re.fullmatch(r"cu\d{3}", backend):

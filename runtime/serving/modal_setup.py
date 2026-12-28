@@ -84,7 +84,9 @@ def runtime_image(base, *, env, files=(), commands=(), uv_packages=(), apt_packa
     elif base == "debian_slim":
         image = modal.Image.debian_slim(python_version=python_version)
     else:
-        image = modal.Image.from_registry(base).entrypoint([])
+        # Explicit Python minor also enables bare CUDA base images; existing registry images keep their own Python.
+        options = {"add_python": python_version} if python_version else {}
+        image = modal.Image.from_registry(base, **options).entrypoint([])
     if apt_packages:
         # Keep stable OS dependencies before the more frequently changing Python stack.
         packages = " ".join(apt_packages)
