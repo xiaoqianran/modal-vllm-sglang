@@ -517,6 +517,106 @@ SHARED_PIKA_ENCODER = Path("/volume/inference/models/002-pika-h3-flex/sglang/mat
                           "Pika-Labs__Pika-H3-Flex-f4ad197ea25b1ad1/FL2VA/text_encoder")
 
 
+H3_ENCODER_FILE = "text_encoders/qwen3vl_32b_minimax_h3_bf16.safetensors"
+H3_ENCODER_BYTES = 51_506_295_256
+H3_ENCODER_SHA = "600d567f6a9629c8574e8e7041b199bdd9c59a986afa7906910a81919610607d"
+H3_ENCODER_HEADER_SHA = "2edb07c43300fa26c24260af487f959b20c77aa86120750ede1c844320c129e0"
+H3_ENCODER_SOURCE_INDEX_SHA = "06c952c569285870b811989b794b9766493e280fb77fbcb957fc4e5fcf25403a"
+SHARED_HF_ROOT = Path("/volume/inference/shared-hf")
+H3_ENCODER_DERIVED = SHARED_HF_ROOT / "derived/pika-qwen3vl50-600d567f6a9629c8"
+H3_ENCODER_VIEW = Path("/tmp/tela-h3-encoder50-600d567f6a9629c8")
+H3_ENCODER_BASE_REV = "42ed227ee7df40d41602854ae760620d6eb651fe"
+H3_ENCODER_MIXED_SHARDS = {
+    "model-00011-of-00014.encoder50.safetensors",
+    "model-00014-of-00014.encoder50.safetensors",
+}
+
+
+def validate_h3_encoder_file(path, *, verify_payload=False):
+    """The H3 conditioner consumes unnormalized layer 50, not Qwen3-VL's layer 64."""
+    if path.stat().st_size != H3_ENCODER_BYTES:
+        raise ValueError("Expected the official 50-layer MiniMax-H3 encoder byte count")
+    with path.open("rb") as stream:
+        length = int.from_bytes(stream.read(8), "little")
+        if length != 103408 or hashlib.sha256(stream.read(length)).hexdigest() != H3_ENCODER_HEADER_SHA:
+            raise ValueError("MiniMax-H3 encoder must be the official pre-norm 50-layer checkpoint")
+    if verify_payload and file_sha(path) != H3_ENCODER_SHA:
+        raise ValueError("Official MiniMax-H3 50-layer encoder SHA-256 mismatch")
+    return path
+
+
+def encoder50_view(*, verify_payload=False):
+    """Reuse only the verified derived cache, with a local read-only sharded view.
+
+    Tela scans entire physical shards, not just their HF index. Validate those
+    headers as well, so no later Qwen layers can be silently exposed.
+    """
+    root, dest, view = SHARED_PIKA_ENCODER, H3_ENCODER_DERIVED, H3_ENCODER_VIEW
+    manifest = dest / "manifest.json"
+    if not manifest.is_file():
+        raise FileNotFoundError("No verified derived 50-layer encoder")
+    receipt = json.loads(manifest.read_text(encoding="utf-8"))
+    expected = ("verified", H3_ENCODER_SHA, H3_ENCODER_BYTES, 50, 902,
+                H3_ENCODER_BASE_REV, BASE_REV, H3_ENCODER_SOURCE_INDEX_SHA)
+    actual = tuple(receipt.get(key) for key in ("status", "canonical_file_sha256", "canonical_file_bytes",
+        "layer_count", "tensor_count", "base_revision", "comfy_revision", "source_index_sha256"))
+    if actual != expected or file_sha(root / "model.safetensors.index.json") != H3_ENCODER_SOURCE_INDEX_SHA:
+        raise ValueError("Invalid 50-layer encoder derivation receipt")
+    source_names = {f"model-{i:05d}-of-00014.safetensors" for i in (*range(1, 12), 14)}
+    pure_names = {f"model-{i:05d}-of-00014.safetensors" for i in range(1, 11)}
+    if set(receipt["source_files"]) != source_names or set(receipt["derived_files"]) != H3_ENCODER_MIXED_SHARDS:
+        raise ValueError("Unexpected source/derived encoder shard names")
+    for base, files in ((root, receipt["source_files"]), (dest, receipt["derived_files"])):
+        for name, ident in files.items():
+            path = base / name
+            stat = path.stat()
+            if stat.st_size != ident["bytes"] or stat.st_mtime_ns != ident["mtime_ns"]:
+                raise ValueError(f"Verified encoder shard changed: {name}")
+            if verify_payload and base == dest and file_sha(path) != ident["sha256"]:
+                raise ValueError(f"Verified derived encoder shard SHA-256 mismatch: {name}")
+
+    config, idx = dest / "config.json", dest / "model.safetensors.index.json"
+    if file_sha(config) != receipt["config_sha256"] or file_sha(idx) != receipt["index_sha256"]:
+        raise ValueError("Verified encoder metadata changed")
+    if json.loads(config.read_text())["text_config"]["num_hidden_layers"] != 50:
+        raise ValueError("Expected a 50-layer encoder configuration")
+    index = json.loads(idx.read_text())["weight_map"]
+    if set(index.values()) != pure_names | H3_ENCODER_MIXED_SHARDS:
+        raise ValueError("Incorrect 50-layer physical shard set")
+    targets = {name: root / name if name in pure_names else dest / name for name in set(index.values())}
+    seen = {}
+    for name, path in targets.items():
+        with path.open("rb") as stream:
+            _, header = read_singularity_header(stream)
+        for key in header:
+            if key == "__metadata__":
+                continue
+            if key in seen:
+                raise ValueError("Duplicate 50-layer encoder tensor")
+            seen[key] = name
+    layers = sorted(int(k.split(".")[3]) for k in seen if re.fullmatch(
+        r"model.language_model.layers.\d+.input_layernorm.weight", k))
+    if (seen != index or len(seen) != 902 or layers != list(range(50))
+            or any(k in seen for k in ("lm_head.weight", "model.language_model.norm.weight"))):
+        raise ValueError("H3 requires exactly the official 50-layer, pre-norm encoder tensors")
+    targets.update({"config.json": config, "model.safetensors.index.json": idx})
+    view.mkdir(parents=True, exist_ok=True)
+    for name, target in targets.items():
+        link = view / name
+        if not link.is_symlink():
+            if link.exists():
+                raise ValueError("Unexpected existing file in local encoder view")
+            try:
+                link.symlink_to(target)
+            except FileExistsError:
+                pass
+        if not link.is_symlink() or link.resolve() != target.resolve():
+            raise ValueError("Unexpected local encoder view target")
+    if {path.name for path in view.iterdir()} != set(targets):
+        raise ValueError("Unexpected extra files in local encoder view")
+    return view
+
+
 def complete_sharded_encoder(root):
     index = root / "model.safetensors.index.json"
     if not index.is_file():
@@ -544,15 +644,24 @@ def advanced_encoder(spec, *, download=False):
         if (donor / "model.safetensors.index.json").is_file() and not complete_sharded_encoder(donor):
             raise FileNotFoundError(f"Incomplete donor encoder shard set: {donor}")
         return donor
-    item = (BASE, BASE_REV, "text_encoders/qwen3vl_32b_minimax_h3_bf16.safetensors", "", "model", "")
+    item = (BASE, BASE_REV, H3_ENCODER_FILE, "", "model", "")
     try:
-        return asset_path(item)
+        original = asset_path(item)
     except FileNotFoundError:
-        if complete_sharded_encoder(SHARED_PIKA_ENCODER):
-            return SHARED_PIKA_ENCODER
-        if not download:
-            raise
-        return asset_path(item, download=True)
+        original = None
+    if original is not None:
+        return validate_h3_encoder_file(original, verify_payload=download)
+    # The manifest namespace is separate from the legacy flat/cache paths.
+    for candidate in sorted((SHARED_HF_ROOT / "full").glob(f"*/{BASE}/{BASE_REV}/model/{H3_ENCODER_FILE}")):
+        if candidate.is_file():
+            return validate_h3_encoder_file(candidate, verify_payload=download)
+    if (H3_ENCODER_DERIVED / "manifest.json").is_file():
+        return encoder50_view(verify_payload=download)
+    # Never fall back to the full 64-layer Pika encoder: matching dimensions
+    # alone are insufficient because Tela encodes every visible layer.
+    if not download:
+        raise FileNotFoundError("Missing verified 50-layer MiniMax-H3 encoder; run CPU preparation first")
+    return validate_h3_encoder_file(asset_path(item, download=True), verify_payload=True)
 
 
 @app.function(image=PREP_IMAGE, volumes={"/volume": VOLUME}, timeout=7200, startup_timeout=600, retries=0)

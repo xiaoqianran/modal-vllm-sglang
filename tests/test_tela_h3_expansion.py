@@ -584,6 +584,13 @@ def test_empty_volume_prepares_original_encoder_on_cpu(tmp_path, monkeypatch, ki
     monkeypatch.setattr(mod, "MODELS", tmp_path / "models")
     monkeypatch.setattr(mod, "CACHE", tmp_path / "hf")
     monkeypatch.setattr(mod, "SHARED_PIKA_ENCODER", tmp_path / "pika")
+    monkeypatch.setattr(mod, "SHARED_HF_ROOT", tmp_path / "shared")
+    monkeypatch.setattr(mod, "H3_ENCODER_DERIVED", tmp_path / "derived")
+    validated = []
+    def validate(path, *, verify_payload=False):
+        validated.append(verify_payload)
+        return path
+    monkeypatch.setattr(mod, "validate_h3_encoder_file", validate)
     calls = []
     def fetch(repo, *, filename, revision, repo_type, cache_dir):
         calls.append((repo, revision, filename))
@@ -596,18 +603,123 @@ def test_empty_volume_prepares_original_encoder_on_cpu(tmp_path, monkeypatch, ki
     assert (mod.BASE, mod.BASE_REV, "text_encoders/qwen3vl_32b_minimax_h3_bf16.safetensors") in calls
     assert mod.basic_assets(kind) == prepared
     assert len(calls) == len(mod.assets(kind)[1]) + 1
+    assert validated == [True, False]
 
 
-def test_shared_pika_encoder_rejects_missing_shards(tmp_path, monkeypatch):
+def test_ordinary_encoder_never_uses_complete_64_layer_fallback(tmp_path, monkeypatch):
     import json
     monkeypatch.setattr(mod, "MODELS", tmp_path / "models")
     monkeypatch.setattr(mod, "CACHE", tmp_path / "hf")
+    monkeypatch.setattr(mod, "SHARED_HF_ROOT", tmp_path / "shared")
+    monkeypatch.setattr(mod, "H3_ENCODER_DERIVED", tmp_path / "derived")
     monkeypatch.setattr(mod, "SHARED_PIKA_ENCODER", tmp_path)
-    (tmp_path / "model.safetensors.index.json").write_text(json.dumps({"weight_map": {"w": "shard.safetensors"}}))
-    with pytest.raises(FileNotFoundError):
+    (tmp_path / "model.safetensors.index.json").write_text(json.dumps({"weight_map": {"model.language_model.layers.63.input_layernorm.weight": "shard.safetensors"}}))
+    with pytest.raises(FileNotFoundError, match="50-layer"):
         mod.advanced_encoder({"plato": "off"})
     (tmp_path / "shard.safetensors").write_bytes(b"shard")
-    assert mod.advanced_encoder({"plato": "off"}) == tmp_path
+    assert mod.complete_sharded_encoder(tmp_path)
+    with pytest.raises(FileNotFoundError, match="50-layer"):
+        mod.advanced_encoder({"plato": "off"})
+
+
+def test_exact_original_encoder_header_and_cpu_payload_are_required(tmp_path, monkeypatch):
+    import hashlib
+    raw = b'{"__metadata__":{"minimax_h3_te":"test"}}'.ljust(103408, b" ")
+    payload = len(raw).to_bytes(8, "little") + raw + b"weights"
+    path = tmp_path / "encoder.safetensors"
+    path.write_bytes(payload)
+    monkeypatch.setattr(mod, "H3_ENCODER_BYTES", len(payload))
+    monkeypatch.setattr(mod, "H3_ENCODER_HEADER_SHA", hashlib.sha256(raw).hexdigest())
+    monkeypatch.setattr(mod, "H3_ENCODER_SHA", hashlib.sha256(payload).hexdigest())
+    assert mod.validate_h3_encoder_file(path, verify_payload=True) == path
+    path.write_bytes(payload[:-1] + b"x")
+    with pytest.raises(ValueError, match="SHA-256"):
+        mod.validate_h3_encoder_file(path, verify_payload=True)
+    path.write_bytes(payload[:9] + b"x" + payload[10:])
+    with pytest.raises(ValueError, match="pre-norm 50-layer"):
+        mod.validate_h3_encoder_file(path)
+    path.write_bytes(b"64 layers")
+    with pytest.raises(ValueError, match="byte count"):
+        mod.validate_h3_encoder_file(path)
+
+
+def test_shared_immutable_original_prioritized_over_derived_view(tmp_path, monkeypatch):
+    monkeypatch.setattr(mod, "MODELS", tmp_path / "models")
+    monkeypatch.setattr(mod, "CACHE", tmp_path / "hf")
+    monkeypatch.setattr(mod, "SHARED_HF_ROOT", tmp_path / "shared")
+    monkeypatch.setattr(mod, "H3_ENCODER_DERIVED", tmp_path / "derived")
+    exact = mod.SHARED_HF_ROOT / "full/cache" / mod.BASE / mod.BASE_REV / "model" / mod.H3_ENCODER_FILE
+    exact.parent.mkdir(parents=True)
+    exact.write_bytes(b"fixture")
+    mod.H3_ENCODER_DERIVED.mkdir()
+    (mod.H3_ENCODER_DERIVED / "manifest.json").write_text("{}")
+    monkeypatch.setattr(mod, "validate_h3_encoder_file", lambda path, **_:path)
+    assert mod.advanced_encoder({"plato":"off"}) == exact
+
+
+def _encoder_view_fixture(tmp_path, monkeypatch, *, extra=False):
+    import json
+    source, dest, view = tmp_path/"source", tmp_path/"derived", tmp_path/"view"
+    source.mkdir();dest.mkdir()
+    monkeypatch.setattr(mod,"SHARED_PIKA_ENCODER",source)
+    monkeypatch.setattr(mod,"H3_ENCODER_DERIVED",dest)
+    monkeypatch.setattr(mod,"H3_ENCODER_VIEW",view)
+    source_names=[f"model-{i:05d}-of-00014.safetensors" for i in (*range(1,12),14)]
+    pure_names=source_names[:10]
+    derived_names=sorted(mod.H3_ENCODER_MIXED_SHARDS)
+    actual_names=pure_names+derived_names
+    names=[f"model.language_model.layers.{i}.input_layernorm.weight" for i in range(50)]
+    names += [f"fixture.tensor.{i}" for i in range(852)]
+    mapping={k:actual_names[i % 12] for i,k in enumerate(names)}
+    source_mapping={k: (source_names[10+derived_names.index(v)] if v in derived_names else v) for k,v in mapping.items()}
+    def write_shard(path, keys):
+        header={k:{"dtype":"BF16","shape":[1],"data_offsets":[i*2,i*2+2]} for i,k in enumerate(keys)}
+        b=json.dumps(header).encode()
+        path.write_bytes(len(b).to_bytes(8,"little")+b+b"\0"*(2*len(keys)))
+    for name in source_names:
+        keys=[k for k,v in source_mapping.items() if v==name]
+        # Original mixed files contain extra layers; they must be physically sliced.
+        if name not in pure_names:
+            keys.append("model.language_model.layers.50.input_layernorm.weight")
+        if extra and name==pure_names[0]:
+            keys.append("model.language_model.layers.63.input_layernorm.weight")
+        write_shard(source/name,keys)
+    for name in derived_names:
+        write_shard(dest/name,[k for k,v in mapping.items() if v==name])
+    (source/"model.safetensors.index.json").write_text(json.dumps({"weight_map":source_mapping}))
+    monkeypatch.setattr(mod,"H3_ENCODER_SOURCE_INDEX_SHA",mod.file_sha(source/"model.safetensors.index.json"))
+    (dest/"config.json").write_text(json.dumps({"text_config":{"num_hidden_layers":50}}))
+    (dest/"model.safetensors.index.json").write_text(json.dumps({"weight_map":mapping}))
+    def ident(path):
+        stat=path.stat();return {"bytes":stat.st_size,"mtime_ns":stat.st_mtime_ns}
+    receipt={"status":"verified","canonical_file_sha256":mod.H3_ENCODER_SHA,"canonical_file_bytes":mod.H3_ENCODER_BYTES,
+        "layer_count":50,"tensor_count":902,"base_revision":mod.H3_ENCODER_BASE_REV,"comfy_revision":mod.BASE_REV,
+        "source_index_sha256":mod.H3_ENCODER_SOURCE_INDEX_SHA,"source_files":{n:ident(source/n) for n in source_names},
+        "derived_files":{n:{**ident(dest/n),"sha256":mod.file_sha(dest/n)} for n in derived_names},
+        "config_sha256":mod.file_sha(dest/"config.json"),"index_sha256":mod.file_sha(dest/"model.safetensors.index.json")}
+    (dest/"manifest.json").write_text(json.dumps(receipt))
+    return view
+
+
+def test_derived_view_rejects_unindexed_physical_layer(tmp_path, monkeypatch):
+    _encoder_view_fixture(tmp_path,monkeypatch,extra=True)
+    with pytest.raises(ValueError,match="exactly the official 50-layer"):
+        mod.encoder50_view()
+
+
+def test_verified_derived_view_reuses_only_physical_50_layer_shards(tmp_path, monkeypatch):
+    view=_encoder_view_fixture(tmp_path,monkeypatch)
+    try:
+        probe=tmp_path/"symlink-probe";probe.symlink_to(mod.H3_ENCODER_DERIVED/"config.json");probe.unlink()
+    except OSError:
+        pytest.skip("Local test environment cannot create file symlinks")
+    assert mod.encoder50_view(verify_payload=True)==view
+    assert mod.encoder50_view()==view
+    assert len(list(view.iterdir()))==14
+    assert all(p.is_symlink() for p in view.iterdir())
+    (view/"unexpected").write_bytes(b"x")
+    with pytest.raises(ValueError,match="extra files"):
+        mod.encoder50_view()
 
 
 @pytest.mark.parametrize(("stream", "key", "value"), [

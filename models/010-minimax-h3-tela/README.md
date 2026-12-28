@@ -1,8 +1,18 @@
 # MiniMax H3 — Tela v0.5.26
 
-CPU preparation pins checkpoint, VAEs and original text encoder before GPU startup. It reuses
-an exact HF snapshot, a matching HF local download receipt, or the complete known Pika encoder.
-Unversioned loose files and incomplete shard directories are not treated as prepared.
+CPU preparation pins checkpoint, VAEs and the official MiniMax-H3 **50-layer pre-norm**
+text encoder before GPU startup. It prefers the exact pinned Comfy-Org encoder file
+(verified header, size and CPU payload SHA-256), or reuses an existing verified 50-layer
+derived cache whose complete canonical SHA-256 matches the official file. The derived
+view references immutable original shards locally and checks all physical tensors.
+If neither is available, CPU preparation downloads the pinned official encoder.
+
+A complete 64-layer Qwen3-VL/Pika encoder is not interchangeable: H3 consumes the
+unnormalized hidden state after layer 50, while Tela's normal encoder executes every
+visible layer. Never silently select that full 64-layer checkpoint. The explicit
+Plato donor path remains separate. The 50-layer semantic correction was validated
+with a single FL2VA/Pika sample in Tela v0.6.1; this production change retains the
+v0.5.26 release and has not re-run the other model paths on GPU.
 
 
 The existing `modal run models/010-minimax-h3-tela/app.py --kind video|image --prompt ...` path remains a warm HTTP server with its previous settings (except the pinned Tela release update). Optional capabilities below use one-shot native `tela render` on RTX PRO 6000 Blackwell; they share the same model-store Volume and explicit CPU preparation. They are CLI/SDK capabilities, not added Studio/API routes.
