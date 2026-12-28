@@ -1,6 +1,6 @@
 # modal-vllm-sglang 多模态推理与任务编排
 
-独立音频决策：[Qwen-Audio-3.1-Jev（选择、二元判断、评分）](models/audio-002-qwen-audio-jev/README.md)。使用私有 SDK，不进入分镜队列。
+独立音频决策：[Qwen-Audio-3.1-Jev（选择、二元判断、评分）](models/audio-001-qwen-audio-jev/README.md)。使用私有 SDK，不进入分镜队列。
 
 新增服务与验收：[024 Qwen 图像、025 FLUX 图像、026 混元拟音、027 NeuTTS 语音](docs/multimodal-024-027.md)。
 
@@ -219,7 +219,8 @@ Pika 的 SGLang Overlay 放在 model_impl/；容器内首尾帧转换和 MiniMax
 | image | 001 MOSS；002 MiniMax H3 Image；003 Ming；004 Ideogram；005 Qwen Image；006 FLUX.3 Klein | 10 |
 | video | 001 Pika；002 H3 Tela / Singularity V3；003 Viggle；004 Vidu S3 | 5 |
 | video-enhance | 001 SeedVR2；002 RelayVSR；003 FlashVSR；004 TaoMate | 5 |
-| audio | 001 ACE Music；002 Qwen-Audio Jev；003 HunyuanVideo Foley；004 NeuTTS | 4 |
+| audio | 001 Qwen-Audio Jev；002 HunyuanVideo Foley；003 NeuTTS | 3 |
+| music | 001 ACE Music | 1 |
 | language | 001 Qwen Pi；002 Muse Glimmer；003 Qwen4；004 Hy4.1 | 4 |
 | world | 001 WorldCrafter | 1 |
 
@@ -229,7 +230,7 @@ uv run python run.py inspect image-006 --profile vllm
 uv run python run.py inspect image-006 --profile sglang-resident
 ```
 
-原全局号只保留为历史 CLI 别名，例如 `025` 仍指 FLUX.3 的默认方案、`033` 指原 vLLM 方案；`001` 仍指原 MOSS，而不是所有类别的 001。旧完整目录选择器同样可用。独立候选仍按各自 README 运行，不因此纳入生产 catalog。通用下载工具接受历史模型清单路径别名；直接执行 Python/Modal 原始文件路径及直接导入原始 Python 模块名必须改用实际新路径。既有任务 JSON 名称和基准记录保留历史编号。
+原全局号只保留为历史 CLI 别名，例如 `025` 仍指 FLUX.3 的默认方案、`033` 指原 vLLM 方案；`001` 仍指原 MOSS，而不是所有类别的 001。旧完整目录选择器同样可用。ACE Music 独立为 `music-001`；`audio-001`、`audio-002`、`audio-003` 现分别指 Jev、Foley、NeuTTS。旧类别短号已调整；请使用新类别短号、原全局编号或完整目录名称。独立候选仍按各自 README 运行，不因此纳入生产 catalog。通用下载工具接受历史模型清单路径别名；直接执行 Python/Modal 原始文件路径及直接导入原始 Python 模块名必须改用实际新路径。既有任务 JSON 名称和基准记录保留历史编号。
 
 已部署的 `model.json` 完整内容（包括历史 `service_directory`）原样保留，以免改变部署 `spec_hash`、任务身份和缓存路径；**实际源码目录请使用 catalog 的 `directory`，不要据 `service_directory` 拼接本地文件路径。** 现有已发布服务可按原 spec_hash 继续使用，无需因本轮目录重命名而主动部署或迁移 Volume；显式 prepare 仍会按其原有源码版本规则判断是否滚动发布。
 

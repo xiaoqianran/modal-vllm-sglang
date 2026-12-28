@@ -115,7 +115,7 @@ def test_categories_have_contiguous_family_numbers_and_keep_previous_full_select
             assert canonical_selector(previous) == folder.name
             for manifest in folder.glob("*.json"):
                 assert resolve_model_file(ROOT / "models" / previous / manifest.name, ROOT) == manifest
-    assert set(groups) == {"image", "video", "video-enhance", "audio", "language", "world"}
+    assert set(groups) == {"image", "video", "video-enhance", "audio", "music", "language", "world"}
     for numbers in groups.values():
         assert numbers == set(range(1, len(numbers) + 1))
     for previous, current in LEGACY_GROUPS.items():
@@ -167,3 +167,23 @@ def test_direct_download_script_accepts_old_manifest_without_cloud():
     assert plan["service"] == "pika"
     assert plan["execute"] is False
     assert plan["base"] == "/data/models/002-pika-h3-flex/downloads"
+
+
+def test_music_category_split_preserves_legacy_full_paths_and_global_ids():
+    from runtime.config.model_directories import CATEGORY_MOVES, require_current_directory
+    for previous, current in CATEGORY_MOVES.items():
+        with pytest.raises(ValueError, match="Retired model directory"):
+            require_current_directory(previous)
+        assert catalog(previous) == catalog(current)
+        assert resolve_model_file(ROOT / "models" / previous / catalog(current)["manifest"], ROOT) == (
+            ROOT / "models" / current / catalog(current)["manifest"])
+    for short, historical, service in [
+        ("music-001", "009", "ace-music"),
+        ("audio-001", "020", "qwen-audio-jev"),
+        ("audio-002", "026", "hunyuan-foley"),
+        ("audio-003", "027", "neutts-mini"),
+    ]:
+        assert catalog(short) == catalog(historical)
+        assert catalog(short)["service"] == service
+    with pytest.raises(ValueError):
+        catalog("audio-004")

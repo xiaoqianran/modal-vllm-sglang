@@ -11,7 +11,7 @@
 
 ```powershell
 uv run python run.py plan tasks/038-ace-music-demo.json
-uv run python models/audio-001-ace-music-v1-flash/download_model.py
+uv run python models/music-001-ace-music-v1-flash/download_model.py
 ```
 
 以上为离线计划与下载预览。确认 Modal 账户与预算后，按项目现有流程准备模型、注册任务并启动仅处理该任务的 worker：
@@ -36,7 +36,7 @@ uv run python run.py worker --task 038-ace-music-demo
 仅保留为可选实验，不将快启动配置替换默认配置。
 
 ```powershell
-uv run modal deploy models/audio-001-ace-music-v1-flash/app_fast_start.py
+uv run modal deploy models/music-001-ace-music-v1-flash/app_fast_start.py
 ```
 
 独立 app 名：`009-ace-music-v1-flash-fast-start`。实验结束立即停止该 app，并验证容器释放。
@@ -134,7 +134,7 @@ The historical raw outputs are local ignored artifacts and are not included in t
 
 ~~~powershell
 $env:PYTHONPATH = $PWD.Path
-.venv\Scripts\python -m modal run models/audio-001-ace-music-v1-flash/piano.py --title QuietOrbit --grand "D:\a_programming_list\A-Python-Project\wk08\AgentScape"
+.venv\Scripts\python -m modal run models/music-001-ace-music-v1-flash/piano.py --title QuietOrbit --grand "D:\a_programming_list\A-Python-Project\wk08\AgentScape"
 ~~~
 
 outputs/ace-piano/标题/ 包含 FLAC、模型原始 ABC、MIDI、MusicXML 和 session.json。普通音频任务维持单文件返回。钢琴入口从同一会话的分页事件提取乐谱，音频合成的细节可能与谱面不同。--grand 仅将最新版 MIDI 和曲名写入指定站点的 public/ace-piano/latest.json，访问该站点的用户可以读取。进入音乐厅，启用声音，载入 009 最新作品，播放。
@@ -142,5 +142,5 @@ outputs/ace-piano/标题/ 包含 FLAC、模型原始 ABC、MIDI、MusicXML 和 s
 若本地转换中断，可复用已有会话，无需再次申请 GPU。
 
 ~~~powershell
-uv run --script models/audio-001-ace-music-v1-flash/export_score.py outputs/ace-piano/QuietOrbit --grand "D:\a_programming_list\A-Python-Project\wk08\AgentScape"
+uv run --script models/music-001-ace-music-v1-flash/export_score.py outputs/ace-piano/QuietOrbit --grand "D:\a_programming_list\A-Python-Project\wk08\AgentScape"
 ~~~

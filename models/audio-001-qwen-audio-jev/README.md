@@ -15,8 +15,8 @@
 ```
 
 ```sh
-uv run python models/audio-002-qwen-audio-jev/client.py request.json
-uv run python models/audio-002-qwen-audio-jev/download_model.py
+uv run python models/audio-001-qwen-audio-jev/client.py request.json
+uv run python models/audio-001-qwen-audio-jev/download_model.py
 ```
 
 第一条验证 WAV 和参数，第二条打印固定版本的下载计划。二者都不会申请 GPU。一个请求可有 1–2 段音频，总时长最多 60 秒；两段可用 `"audio_roles":["reference","comparison"]` 指定顺序。批处理把 1–2 个请求放进一个 JSON 数组，结果与请求一一对应。只接受 JSON 所在目录及子目录中的本地文件，不接收 URL；完整模型不提供流式输入。音频和问题、选项共用 2048 token 上下文；很长的选项可能需要缩短。
@@ -24,9 +24,9 @@ uv run python models/audio-002-qwen-audio-jev/download_model.py
 **只有准备承担 Modal 费用时才执行以下步骤：**
 
 ```sh
-uv run python models/audio-002-qwen-audio-jev/download_model.py --execute
-uv run python -m modal deploy models/audio-002-qwen-audio-jev/app.py
-uv run python models/audio-002-qwen-audio-jev/client.py request.json --execute --output decisions.json
+uv run python models/audio-001-qwen-audio-jev/download_model.py --execute
+uv run python -m modal deploy models/audio-001-qwen-audio-jev/app.py
+uv run python models/audio-001-qwen-audio-jev/client.py request.json --execute --output decisions.json
 ```
 
 1. 首次下载由 CPU worker 完成，固定模型版本、清单和 22 个权重分片。预留原始权重约 65 GiB，加上引擎首次派生的骨干缓存约 64 GiB，另留临时空间；二者共享持久 Volume。已有缓存可用 `download_model.py --check-only --execute` 校验，**也会调用云端 CPU**。

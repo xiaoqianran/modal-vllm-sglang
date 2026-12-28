@@ -12,8 +12,8 @@ LEGACY_GROUPS = {
     "028": "video-004",
     "011": "video-enhance-001", "012": "video-enhance-002",
     "013": "video-enhance-003", "017": "video-enhance-004",
-    "009": "audio-001", "020": "audio-002", "026": "audio-003",
-    "027": "audio-004",
+    "009": "music-001", "020": "audio-001", "026": "audio-002",
+    "027": "audio-003",
     "007": "language-001", "022": "language-002", "023": "language-003",
     "030": "language-004", "029": "world-001",
 }
@@ -28,13 +28,21 @@ MOVED_DIRECTORIES = {
 }
 RETIRED_NUMBERS = {name.partition("-")[0]: target for name, target in MOVED_DIRECTORIES.items()}
 
+# Preserve the previous category's exact directory aliases, not its short IDs.
+CATEGORY_MOVES = {
+    "audio-001-ace-music-v1-flash": "music-001-ace-music-v1-flash",
+    "audio-002-qwen-audio-jev": "audio-001-qwen-audio-jev",
+    "audio-003-hunyuanvideo-foley": "audio-002-hunyuanvideo-foley",
+    "audio-004-neutts-mini-1": "audio-003-neutts-mini-1",
+}
+
 FAMILY_DEFAULTS = {
     "image-002": "image-002-minimax-h3-image-sglang",
     "image-005": "image-005-qwen-image-21",
     "image-006": "image-006-flux-3-image-klein",
 }
 
-CATEGORY_PATTERN = r"(?:image|video-enhance|video|audio|language|world)"
+CATEGORY_PATTERN = r"(?:image|video-enhance|video|audio|music|language|world)"
 DIRECTORY_PATTERN = re.compile(rf"({CATEGORY_PATTERN}-[0-9]{{3}})-[a-z0-9]+(?:[.-][a-z0-9]+)*")
 
 
@@ -46,6 +54,8 @@ def family_number(directory):
 
 
 def canonical_selector(selector):
+    if selector in CATEGORY_MOVES:
+        return CATEGORY_MOVES[selector]
     if selector in MOVED_DIRECTORIES:
         return MOVED_DIRECTORIES[selector]
     if selector in RETIRED_NUMBERS:
@@ -57,6 +67,8 @@ def canonical_selector(selector):
 
 
 def require_current_directory(directory):
+    if directory in CATEGORY_MOVES:
+        raise ValueError(f"Retired model directory: {directory}; use {CATEGORY_MOVES[directory]}")
     if directory.partition("-")[0] in RETIRED_NUMBERS:
         raise ValueError(f"Retired model directory number: {directory}; use category-NNN-model")
     return family_number(directory)

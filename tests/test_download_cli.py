@@ -49,7 +49,7 @@ class DownloadCliTests(TestCase):
         from modal_benchmark.hf.coordinator import coordinate
         from modal_benchmark.hf.config import DownloadConfig
 
-        scope = self.spec("models/audio-003-hunyuanvideo-foley")
+        scope = self.spec("models/audio-002-hunyuanvideo-foley")
         renamed = deepcopy(scope)
         renamed.update(service="different", gpu="T4", cache_directory="/data/models/other")
         renamed["components"] = dict(reversed(renamed["components"].items()))
@@ -91,7 +91,7 @@ class DownloadCliTests(TestCase):
         location = snapshot(scope)
         self.assertTrue(location.startswith("/data/shared-hf/full/"))
         self.assertEqual(location, snapshot(renamed))
-        for model in ("image-005-qwen-image-21", "image-006-flux-3-image-klein", "audio-004-neutts-mini-1"):
+        for model in ("image-005-qwen-image-21", "image-006-flux-3-image-klein", "audio-003-neutts-mini-1"):
             self.assertNotEqual(location, snapshot(self.spec(f"models/{model}")))
         for key in ("revision", "include"):
             changed = deepcopy(scope)
@@ -103,7 +103,7 @@ class DownloadCliTests(TestCase):
 
     def test_old_ready_is_verified_and_reused_without_transfer(self):
         for folder in ("image-005-qwen-image-21", "image-006-flux-3-image-klein",
-                       "audio-003-hunyuanvideo-foley", "audio-004-neutts-mini-1"):
+                       "audio-002-hunyuanvideo-foley", "audio-003-neutts-mini-1"):
             spec = self.spec("models/" + canonical_selector(folder))
             for old in ("/data/shared-hf/Qwen/old/model",
                         "/data/shared-hf/snapshots/previous/model"):
@@ -205,7 +205,7 @@ class DownloadCliTests(TestCase):
                 self.assertNotIn("HF_TOKEN", function["env"])
 
     def test_missing_hf_secret_is_anonymous_in_real_downloader(self):
-        spec = validate(read_json(ROOT / "models/audio-002-qwen-audio-jev/decision.json"))
+        spec = validate(read_json(ROOT / "models/audio-001-qwen-audio-jev/decision.json"))
         self.assertNotIn("hf_secret_name", spec)
         self.assert_real_download_registration(spec, None)
 

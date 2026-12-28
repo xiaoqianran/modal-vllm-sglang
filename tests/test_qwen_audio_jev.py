@@ -14,7 +14,7 @@ from runtime.config.model_spec import discover, validate, decision_load_options
 from runtime.serving.audio_decision import EXPECTED_MODEL, create_engine, decode_item, run_decisions
 
 ROOT = Path(__file__).resolve().parents[1]
-SERVICE = ROOT / "models/audio-002-qwen-audio-jev"
+SERVICE = ROOT / "models/audio-001-qwen-audio-jev"
 
 
 def wav(frames=160, rate=16000):

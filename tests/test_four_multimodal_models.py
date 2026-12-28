@@ -14,8 +14,8 @@ from runtime.serving.native_audio import encode_pcm
 from tools.native_audio import publish
 
 ROOT = Path(__file__).resolve().parents[1]
-TTS = importlib.import_module("models.audio-004-neutts-mini-1.adapter")
-FOLEY = importlib.import_module("models.audio-003-hunyuanvideo-foley.adapter")
+TTS = importlib.import_module("models.audio-003-neutts-mini-1.adapter")
+FOLEY = importlib.import_module("models.audio-002-hunyuanvideo-foley.adapter")
 
 
 @pytest.mark.parametrize("number,kind,device", [("024","image","RTX-PRO-6000"),("025","image","L40S"),
