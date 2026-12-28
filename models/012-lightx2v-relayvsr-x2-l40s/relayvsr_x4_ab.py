@@ -16,6 +16,8 @@ MODEL_ROOT = Path("/volume/sr-models/relayvsr-x4")
 BASE = Path("/volume/inference/model-results/relayvsr-ab-1228")
 SOURCE = BASE / "source"
 OUTPUT = BASE / "lightx2v"
+CORRECTED_SOURCE = BASE / "source-pika-t2va-encoder50-corrected"
+CORRECTED_OUTPUT = BASE / "lightx2v-encoder50-corrected"
 LX_ROOT = "/opt/LightX2V"
 GPU = "RTX-PRO-6000"
 WEIGHTS = {
@@ -76,8 +78,11 @@ def verify_weights():
         result.append({"file": name, "bytes": size, "sha256": digest})
     return result
 
-def read_sources():
-    manifest = SOURCE / "manifest.json"
+def read_sources(source_root=SOURCE, expected_manifest_sha256=""):
+    manifest = source_root / "manifest.json"
+    manifest_sha = sha256(manifest)
+    if expected_manifest_sha256 and manifest_sha != expected_manifest_sha256:
+        raise ValueError(f"Source manifest hash mismatch: {manifest_sha}")
     data = json.loads(manifest.read_text(encoding="utf-8"))
     files = data["files"]
     if data["status"] != "passed" or len(files) != 10:
@@ -90,12 +95,12 @@ def read_sources():
         if Path(filename).name != filename or not filename.endswith(".mp4") or filename in seen:
             raise ValueError("Unsafe or duplicate source path")
         seen.add(filename)
-        path = SOURCE / filename
+        path = source_root / filename
         if path.stat().st_size != row["bytes"] or sha256(path) != row["sha256"]:
             raise ValueError(f"Source integrity mismatch: {filename}")
         if (row["width"], row["height"]) != (1344, 768):
             raise ValueError(f"Expected native size 1344x768: {filename}")
-    return sha256(manifest), sorted(files, key=lambda row:row["index"])
+    return manifest_sha, sorted(files, key=lambda row:row["index"])
 
 def config_file(root):
     cfg = json.loads((Path(LX_ROOT) / "configs/relayvsr/relayvsr_x4.json").read_text(encoding="utf-8"))
@@ -154,9 +159,9 @@ def preflight():
     return json.dumps(result)
 
 @app.function(image=IMAGE, volumes={"/volume": STORE}, gpu=GPU, cpu=12, memory=65536,
-    timeout=1800, startup_timeout=900, retries=0, min_containers=0, max_containers=1,
+    timeout=720, startup_timeout=900, retries=0, min_containers=0, max_containers=1,
     buffer_containers=0, scaledown_window=2, single_use_containers=True)
-def run_batch():
+def run_batch(corrected: bool = False, expected_manifest_sha256: str = ""):
     import torch
     from lightx2v.models.runners.runner_factory import build_runner
     from lightx2v.models.runners.registry import get_model_spec
@@ -165,10 +170,16 @@ def run_batch():
     STORE.reload()
     result_start = time.perf_counter()
     weight_receipt = verify_weights()
-    source_hash, sources = read_sources()
-    if OUTPUT.exists() and any(OUTPUT.iterdir()):
+    source_root = CORRECTED_SOURCE if corrected else SOURCE
+    output_root = CORRECTED_OUTPUT if corrected else OUTPUT
+    if corrected and (len(expected_manifest_sha256) != 64 or any(c not in "0123456789abcdef" for c in expected_manifest_sha256)):
+        raise ValueError("Corrected batch requires the approved source manifest SHA-256")
+    source_hash, sources = read_sources(source_root, expected_manifest_sha256)
+    if corrected and any((row["width"],row["height"],row["frames"],int(row["fps"]),row["audio"]) != (1344,768,124,24,False) for row in sources):
+        raise ValueError("Corrected source geometry, fps, frame count or audio mismatch")
+    if output_root.exists() and any(output_root.iterdir()):
         raise ValueError("Output lane is not empty; refusing overwrite/retry")
-    OUTPUT.mkdir(parents=True, exist_ok=True)
+    output_root.mkdir(parents=True, exist_ok=True)
     gpu = subprocess.check_output(["nvidia-smi","--query-gpu=name,driver_version,memory.total","--format=csv,noheader"],
                                  text=True,timeout=15).strip()
     if "RTX PRO 6000" not in gpu or torch.cuda.device_count()!=1:
@@ -197,13 +208,13 @@ def run_batch():
             work = Path(temp)
             cfg, config = config_file(work)
             fingerprint = sha256(cfg)
-            config_path = OUTPUT / "effective-config.json"
+            config_path = output_root / "effective-config.json"
             write_json(config_path, config)
-            write_json(OUTPUT/"intent.json", {"status":"running","source_manifest_sha256":source_hash,
+            write_json(output_root/"intent.json", {"status":"running","source_manifest_sha256":source_hash,
                 "lightx2v_commit":COMMIT,"weights":weight_receipt,"config_sha256":fingerprint,"gpu":gpu})
             STORE.commit()
             start = time.perf_counter()
-            args,startup,_ = parse_request(cfg,SOURCE/sources[0]["filename"],work/"first-native.mp4")
+            args,startup,_ = parse_request(cfg,source_root/sources[0]["filename"],work/"first-native.mp4")
             configure_nccl_graph(startup)
             validate_config_paths(startup)
             runner = build_runner(startup)
@@ -213,8 +224,8 @@ def run_batch():
             print(f"Resident model startup {startup_seconds:.3f}s",flush=True)
             for row in sources:
                 filename = row["filename"]
-                src = SOURCE / filename
-                target = OUTPUT / filename
+                src = source_root / filename
+                target = output_root / filename
                 native = work / (Path(filename).stem+".native.mp4")
                 source_probe = probe(src)
                 if (source_probe["width"],source_probe["height"],source_probe["frames"],source_probe["fps"]) != (1344,768,row["frames"],str(Fraction(str(row["fps"])))):
@@ -242,7 +253,7 @@ def run_batch():
                     "peak_gpu_memory_mib":max((x[1] for x in samples if x[0]>=clip_start),default=None)}
                 records.append(record)
                 native.unlink()
-                write_json(OUTPUT/"progress.json",{"status":"running","files":records})
+                write_json(output_root/"progress.json",{"status":"running","files":records})
                 STORE.commit()
                 print(json.dumps(record),flush=True)
     finally:
@@ -253,7 +264,7 @@ def run_batch():
             stop.set()
             thread.join(timeout=5)
             if len(records)!=10:
-                write_json(OUTPUT/"failure.json",{"status":"failed","completed":len(records),"files":records,
+                write_json(output_root/"failure.json",{"status":"failed","completed":len(records),"files":records,
                    "startup_seconds":startup_seconds,"gpu":gpu,"peak_gpu_memory_mib":max((x[1] for x in samples),default=None)})
                 STORE.commit()
     report={"schema_version":1,"status":"passed","backend":"LightX2V","lightx2v_commit":COMMIT,
@@ -262,14 +273,16 @@ def run_batch():
             "startup_seconds":round(startup_seconds,3),"total_seconds":round(time.perf_counter()-result_start,3),
             "config_sha256":fingerprint,"config":config,"peak_gpu_memory_mib":max((x[1] for x in samples),default=None),
             "gpu_samples":len(samples),"files":records}
-    write_json(OUTPUT/"manifest.json",report)
+    write_json(output_root/"manifest.json",report)
     STORE.commit()
     print(json.dumps(report),flush=True)
     return json.dumps(report)
 
 @app.local_entrypoint()
-def main(execute: bool=False):
+def main(execute: bool=False, corrected: bool=False, source_manifest_sha256: str=""):
     if execute:
-        print(run_batch.remote())
+        if corrected and (len(source_manifest_sha256) != 64 or any(c not in "0123456789abcdef" for c in source_manifest_sha256)):
+            raise ValueError("Corrected batch requires the approved source manifest SHA-256")
+        print(run_batch.remote(corrected, source_manifest_sha256))
     else:
         print(preflight.remote())
