@@ -49,3 +49,55 @@ The last command performs one short private acceptance (600s maximum function
 time, no retries). It is not a service deploy. The build/weight SHA can run in
 parallel. Production API model alias is `hy4.1-flash`; the production route uses
 the existing shared API-key secret. Do not deploy without explicit approval.
+
+## Acceptance record (2026-12-28)
+
+One authorized private GPU acceptance, zhangchenzer/main. No public service.
+The original cache volume was absent; a new model-store V2 volume was created
+with explicit permission. This is a new cache, not reuse of the preceding
+models' deleted volume.
+
+| Stage | Observed result |
+| --- | --- |
+| Download via modal-benchmark 1.5.3 | One standard pack, 158,758,767,345 bytes, 307.872s (~515.7 MB/s) |
+| Independent full-file SHA-256 readback | 210.319s, exact SHA above |
+| CPU precompile | 402 C++/CUDA objects, 528.23s on cached CUDA base, SM120 only, no GPU |
+| Native CPU preflight | Loaded pack metadata + all server args; hy4flash; DFly logit-correction rank128, vocabulary120832 |
+| GPU | RTX PRO 6000 Blackwell Server Edition, 97887 MiB, driver620.70.10 / runtime13.4; one card |
+| GPU outcome | **FAILED before weights loaded**; native engine exited, HTTP health alone returned 200, model listed as unloaded, chat HTTP503 |
+| GPU invocation | 9.854s, peak sampled 4 MiB; this is not successful inference memory |
+| Cleanup | Acceptance app stopped, tasks=0, owned and account containers empty |
+
+GPU app: `ap-c8mX1Ca3BaeGsN5TK9PKOj`; call
+`fc-01MAXZPBXE0J8ZNX97M1A8KQZ3`; 17:28:44–17:29:13 China Standard Time.
+No valid TTFT, throughput, actual Engram allocation, context throughput or
+expert residency can be reported from this run. No automatic retry; no
+additional GPU run.
+
+The native stderr log ended after two ordinary lines reporting Linux and
+driver13.5/runtime13.4 and GPU detection. Pinned source
+`src/program/cli/gpu.cpp:114-117` emits both before runtime device context,
+mapped abort word, memory watchdog and model loading. This does not establish
+an OOM; the native process did not provide a specific fatal message.
+The official `serve/engine/process.py` prioritized the last ordinary log line
+over the child exit status, so the original run's signal cannot be recovered.
+The 022/023 v0.11.0 release recipe installs runtime13.5.76 and
+cuBLAS13.8.1.7, but Basalt statically links cudart; the wheel version is not the
+engine's actual runtime. The pinned official x64 SM120 release workflow builds
+with CUDA13.0.2, versus this source build's CUDA13.4.92; neither difference
+proves cause. 023 used the same RAM I/O flag successfully; Hy4's source
+`src/models/hy4flash/model.cpp:622` independently implements the RAM table
+path, not a forced GPU-resident table.
+
+Diagnostic-only follow-up: the pinned build now logs the actual startup exit
+code/signal and native argv separately, and `030` requires `/health` to
+report `loaded:true` before requests. Existing model readiness policies stay
+unchanged. An actual CPU-only pinned upstream ProcessEngine test with a fake
+native child exiting 42 proved that the new diagnostic reveals exit code42 and
+its exact argv even with the last line merely reporting GPU detection.
+The diagnostic patch reused the compiled layer (2.93s new image layer).
+A second CPU-only cache/model metadata preflight on that exact image, app
+`ap-dDP0Y8SBzOO0vlRrTbHRPy`, also passed and recorded the exit42 fixture in
+the receipt; an earlier receipt no longer permits the GPU entrypoint.
+This fixes observability and false readiness, **not the native startup
+failure itself**; a new GPU test requires separate authorization.

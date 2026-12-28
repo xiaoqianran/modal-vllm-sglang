@@ -42,3 +42,24 @@ def test_registry_python_is_explicit_and_existing_images_unchanged():
         validate({**profile,"image":"modal:im-Abc","python_version":"3.12"})
     with pytest.raises(ValueError,match="Registry Python injection"):
         validate({**profile,"python_version":"latest"})
+
+
+def test_native_loaded_health_fails_closed():
+    from unittest.mock import Mock
+    from runtime.serving.process_lifecycle import wait_for_health
+    p=Mock()
+    p.poll.return_value=None
+    resp=Mock()
+    resp.__enter__=Mock(return_value=resp)
+    resp.__exit__=Mock(return_value=None)
+    resp.status=200
+    resp.read.return_value=b'{"status":"ok","loaded":false,"loading":false}'
+    with patch("runtime.serving.process_lifecycle.urllib.request.urlopen", return_value=resp):
+        with pytest.raises(RuntimeError,match="model loading failed"):
+            wait_for_health(p,"http://127.0.0.1:8000/health",timeout=1,require_loaded=True)
+        resp.read.return_value=b'{"status":"ok","loaded":true,"loading":false}'
+        wait_for_health(p,"http://127.0.0.1:8000/health",timeout=1,require_loaded=True)
+    spec=read_json(MODEL)
+    assert spec["health_requires_loaded"] is True
+    with pytest.raises(ValueError,match="health_requires_loaded"):
+        validate({**spec,"health_requires_loaded":"true"})

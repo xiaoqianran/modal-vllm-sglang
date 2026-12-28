@@ -1,5 +1,5 @@
 """One-shot private Basalt acceptance. No persistent endpoint, no automatic GPU retries."""
-import hashlib
+import collections
 import json
 import os
 import secrets
@@ -21,7 +21,7 @@ from runtime.config.model_spec import validate
 from runtime.serving.engine_auth import auth_command
 from runtime.serving.image_builder import build_image
 from runtime.serving.modal_setup import model_mounts
-from runtime.serving.process_lifecycle import stop_process
+from runtime.serving.process_lifecycle import stop_process, wait_for_health
 
 CONFIG = Path("/opt/hy41-model.json")
 if not CONFIG.is_file():
@@ -54,9 +54,29 @@ def engine_probe():
     helps = shell(ENGINE,"serve","--help") + "\n" + shell(ENGINE,"--list-flags")
     for flag in ("--max-context","--ple-io","--spec","--suffix-draft","--health-loading","--kv"):
         assert flag in helps or flag[2:] in helps.splitlines(), flag
-    event("ENGINE_CPU_READY", version=version, commit=commit,
+    code = r"""import pathlib,tempfile,subprocess,sys,contextlib,io
+from serve.engine.process import ProcessEngine
+from serve.engine.errors import EngineStartError
+with tempfile.TemporaryDirectory() as d:
+    exe=pathlib.Path(d)/'fake-native'
+    exe.write_text('#!/bin/sh\n>&2 echo "gpus: diagnostic-fixture"\nexit 42\n')
+    exe.chmod(0o755)
+    output=io.StringIO()
+    try:
+        with contextlib.redirect_stdout(output):
+            ProcessEngine(str(exe),['--gpu','0'],log=str(pathlib.Path(d)/'engine.log'))
+    except EngineStartError:
+        pass
+    else:
+        raise RuntimeError('fixture incorrectly started')
+    assert 'native startup exit: 42' in output.getvalue(),output.getvalue()
+    assert 'native startup argv:' in output.getvalue(),output.getvalue()
+    print(output.getvalue().strip())
+"""
+    diagnostic=shell("/opt/basalt/.venv/bin/python","-c",code,cwd="/opt/basalt",timeout=35)
+    event("ENGINE_CPU_READY", version=version, commit=commit, native_failure_fixture=diagnostic,
           nvcc=shell("nvcc","--version"), uv=shell("uv","--version"))
-    return {"source_commit":commit, "engine_version":version, "nvcc":shell("nvcc","--version"), "uv":shell("uv","--version")}
+    return {"source_commit":commit, "engine_version":version, "nvcc":shell("nvcc","--version"), "uv":shell("uv","--version"), "native_failure_fixture":diagnostic}
 
 def fingerprint_pack(prior):
     paths, fp = verify_cache(SPEC, phase="cpu_preflight")
@@ -127,20 +147,6 @@ def stream(key,prompt,limit,deadline,**kwargs):
             "decode_client_tok_s":round((tokens-1)/(last-first),3) if last>first else None,
             "answer":"".join(parts),"reasoning_chars":len("".join(reasoning))}
 
-def health(proc,key,deadline):
-    next_log=0
-    while time.monotonic()<deadline-90:
-        if proc.poll() is not None: raise RuntimeError(f"Basalt exited {proc.returncode}")
-        try:
-            with request("/health",key,timeout=2) as r:
-                value=r.read().decode()[:500]
-                if r.status==200: return
-                if time.monotonic()>next_log:
-                    event("LOADING",status=r.status,detail=value); next_log=time.monotonic()+10
-        except (urllib.error.URLError,TimeoutError): pass
-        time.sleep(1)
-    raise TimeoutError("Load used test budget")
-
 def cgroup_memory():
     try:return int(Path("/sys/fs/cgroup/memory.current").read_text())//2**20
     except (OSError,ValueError):return None
@@ -151,6 +157,7 @@ def cgroup_memory():
 def gpu_test(pre):
     started=time.monotonic(); deadline=started+580
     assert pre["sha256"]==SHA and pre["source_commit"]==COMMIT
+    assert "native startup exit: 42" in pre["native_failure_fixture"], "Run fresh CPU diagnostics first"
     paths,fp=verify_cache(SPEC,phase="engine_start")
     assert fp==pre["fingerprint"] and (paths["model"]/PACK).stat().st_size==SIZE
     gpu=shell("nvidia-smi","--query-gpu=name,memory.total,driver_version,compute_cap","--format=csv,noheader")
@@ -168,11 +175,16 @@ def gpu_test(pre):
     key=secrets.token_hex(24); owner=SimpleNamespace()
     argv=auth_command(command_argv(SPEC, paths),key,owner)
     argv[argv.index("--host")+1]="127.0.0.1"
-    proc=None; result={"gpu":gpu,"fingerprint":fp}
+    proc=None; reader=None; server_lines=collections.deque(maxlen=300); result={"gpu":gpu,"fingerprint":fp, "server_argv":command_argv(SPEC, paths)}
     try:
         load_start=time.monotonic()
-        proc=subprocess.Popen(argv,cwd="/opt/basalt")
-        health(proc,key,deadline)
+        proc=subprocess.Popen(argv,cwd="/opt/basalt", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+        def relay_server():
+            for line in proc.stdout:
+                server_lines.append(line.rstrip())
+                print(line, end="", flush=True)
+        reader=threading.Thread(target=relay_server,daemon=True); reader.start()
+        wait_for_health(proc, "http://127.0.0.1:8000/health", timeout=max(1,deadline-time.monotonic()-90), interval=1, request_timeout=2, headers={"Authorization":"Bearer "+key}, require_loaded=True)
         result["engine_ready_s"]=round(time.monotonic()-load_start,3)
         event("ENGINE_READY",seconds=result["engine_ready_s"])
         statuses={}
@@ -201,7 +213,11 @@ def gpu_test(pre):
         result.update(status="failed",error=type(exc).__name__+": "+str(exc))
         event("FAILED",error=result["error"])
     finally:
-        if proc is not None: stop_process(proc)
+        if proc is not None:
+            stop_process(proc)
+            result["server_returncode"]=proc.returncode
+            if reader is not None: reader.join(timeout=2)
+            result["server_log_tail"]=list(server_lines)
         if getattr(owner,"_api_key_file",None): Path(owner._api_key_file).unlink(missing_ok=True)
         stop.set();worker.join(timeout=6)
         result["peak_vram_mib"]=max((v for v,_ in samples),default=None)
@@ -230,6 +246,7 @@ def main(stage:str="build", receipt:str="", cache_receipt:str=""):
         assert receipt,"Pass exact prior CPU receipt"
         prior=json.loads(Path(receipt).read_text(encoding="utf8"))
         assert prior["sha256"]==SHA and prior["source_commit"]==COMMIT
+        assert "native startup exit: 42" in prior["native_failure_fixture"], "Run fresh CPU diagnostics first"
         call=gpu_test.spawn(prior); print("GPU_CALL",call.object_id,flush=True)
         x=call.get()
     else: raise ValueError("stage must be build, preflight or gpu")

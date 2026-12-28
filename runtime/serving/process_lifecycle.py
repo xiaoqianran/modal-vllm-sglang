@@ -1,4 +1,5 @@
 """Process and HTTP readiness helpers shared by vLLM and SGLang."""
+import json
 import subprocess
 import threading
 import time
@@ -6,8 +7,8 @@ import urllib.error
 import urllib.request
 
 
-def wait_for_health(process, url, *, timeout=900, interval=3, request_timeout=3, headers=None):
-    """Wait for HTTP 200, failing immediately when the engine dies."""
+def wait_for_health(process, url, *, timeout=900, interval=3, request_timeout=3, headers=None, require_loaded=False):
+    """Wait for HTTP 200, optionally requiring an explicitly loaded LLM."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if process is not None and process.poll() is not None:
@@ -16,6 +17,10 @@ def wait_for_health(process, url, *, timeout=900, interval=3, request_timeout=3,
             request = urllib.request.Request(url, headers=headers) if headers else url
             with urllib.request.urlopen(request, timeout=request_timeout) as response:
                 if response.status == 200:
+                    if require_loaded:
+                        body = json.load(response)
+                        if body.get("loaded") is not True:
+                            raise RuntimeError("LLM HTTP service is up but model loading failed: " + json.dumps(body)[:1000])
                     return
         except (urllib.error.URLError, TimeoutError, OSError):
             pass

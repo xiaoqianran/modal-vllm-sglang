@@ -148,6 +148,8 @@ def validate(spec):
         raise ValueError("Custom client modules are currently supported for audio only")
     if spec["kind"] == "llm" and spec["operation"] != "chat":
         raise ValueError("LLM only supports chat")
+    if "health_requires_loaded" in spec and (spec["kind"] != "llm" or type(spec["health_requires_loaded"]) is not bool):
+        raise ValueError("health_requires_loaded must be boolean for LLM services")
     for key in ("model", "revision", "image"):
         if not isinstance(spec[key], str) or not spec[key].strip():
             raise ValueError(f"Missing {key}")

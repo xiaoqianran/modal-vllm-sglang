@@ -75,6 +75,7 @@ class Model:
                 f"http://127.0.0.1:{spec['port']}/health",
                 timeout=spec["startup_timeout"] - 60,
                 headers=headers,
+                **({"require_loaded": True} if spec.get("health_requires_loaded") else {}),
             )
         except BaseException:
             self._cleanup()
