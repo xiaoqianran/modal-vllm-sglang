@@ -161,6 +161,7 @@ def create_llm_app(config_path):
             scaledown_window=spec["scaledown_window"],
             startup_timeout=spec["startup_timeout"],
             timeout=spec["timeout"],
+            **({"routing_region": spec["routing_region"]} if "routing_region" in spec else {}),
         )(Model)
     finally:
         Model.serve = original_serve

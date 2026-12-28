@@ -27,6 +27,8 @@ uv run python run.py stop 023 --dry-run
 - 类别内三位编号表示模型家族，默认方案不变；可用 `--profile` 精确选择同模型的现有引擎，例如 `inspect image-002 --profile vllm`。源码目录可调整，原服务、App、端点、缓存和完整配置哈希保持不变。匹配不唯一、目标归档或方案不存在都会报错。
 - download 加 `--execute` 才调用云端，配合 `--check-only` 可检查缓存。deploy 去掉 `--dry-run` 后对目标 app.py 执行 Modal rolling 部署。info、logs 和 stop 直接调用 Modal CLI，stop 保留原生确认。
 - 上述 deploy 是单服务手动部署入口。受版本管理的分镜服务继续使用下文的 prepare 和 check-deployment。status 仍用于本地任务目录。
+
+- 独立 LLM HTTP 服务支持可选 `routing_region`，默认保留现有美国入口；非默认地区必须创建地域后缀新 App/端点，不能原地切换。详见 [Modal 区域路由与压测](docs/modal-routing.md)。
 - 旧 pipeline 导入与单模型脚本继续可用。工作流实现位于 orchestration，job_state 负责校验任务快照及写入状态。模型容器依赖仍由各自镜像和独立锁文件控制。
 
 ### 按执行顺序读代码
