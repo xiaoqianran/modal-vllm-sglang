@@ -45,8 +45,8 @@ uv run modal run models/030-hy41-flash-basalt/acceptance.py --stage preflight --
 uv run modal run models/030-hy41-flash-basalt/acceptance.py --stage gpu --receipt cpu-receipt.json
 ```
 
-The last command performs one short private acceptance (600s maximum function
-time, no retries). It is not a service deploy. The build/weight SHA can run in
+The last command performs one short private acceptance (570s maximum function
+time + 30s startup, no retries). It is not a service deploy. The build/weight SHA can run in
 parallel. Production API model alias is `hy4.1-flash`; the production route uses
 the existing shared API-key secret. Do not deploy without explicit approval.
 
@@ -101,3 +101,46 @@ A second CPU-only cache/model metadata preflight on that exact image, app
 the receipt; an earlier receipt no longer permits the GPU entrypoint.
 This fixes observability and false readiness, **not the native startup
 failure itself**; a new GPU test requires separate authorization.
+
+## One authorized diagnostic follow-up (2026-12-28, 17:42 CST)
+
+The second explicitly authorized, bounded call was
+`ap-crlgUgeBf43YepYVVxESLZ`, `fc-01MAY0EQW14BKZ09Z347MGN559`,
+17:42:04–17:42:14, on the same GPU type, pack and precompiled CUDA13.4.92
+environment. The host checks ran, but the new Python diagnostic logger used
+a conflicting keyword argument (`event() got multiple values for argument
+'name'`) **before either native CUDA probe could run**. Function elapsed
+0.304s, sampled GPU memory5 MiB, cgroup usage94 MiB. This was our acceptance
+script error, not evidence of a Basalt crash. No CUDA initialization,
+model loading, or generation was attempted by that call. No automatic retry.
+App stopped/tasks0, owned and account containers empty.
+
+Original diagnostic result SHA-256:
+`ce5ac6c0c8ad7c86676e1128856d701ada5b5bcddd1620573729f3be716f602b`.
+Original diagnostic local log SHA-256:
+`3edc329427a2d67b2d37783875d6661e9c868684e1fe0dd437ef4ea826ad15b6`.
+These are the preserved failure artifacts; no fabricated token rates.
+
+Host OS reported AMD AVX512, cgroup v1, memlock40 GiB. This limit does **not**
+alone establish a problem for the full-size CPU Engram range. The native
+Linux path (pinned source `src/core/ram_table.cpp:135-170`,
+`src/core/ram_load.cpp:276-290`, `include/basalt/core/ram_load.hpp:108-113`)
+allocates anonymous RAM, touches each page, then attempts portable mapped
+driver registration; unlike OS working-set locking, upstream explicitly
+documents that Linux's driver registration is not capped by process memlock.
+If registration fails, the private RAM stays resident but may be paged out;
+the code warns and continues. No evidence that this original first failure
+ever reached that stage.
+
+The acceptance logger conflict is corrected; the same public entrypoint now
+has CPU-only fixtures for exactly one spawn, fresh receipt enforcement,
+successful three-request control flow, first probe signal/timeout,
+GPU-plan rejection/signal/malformed JSON, server-unloaded failure,
+stdout/stderr capture and result receipt. They never execute GPU/HTTP I/O.
+A real CPU diagnostic-wrapper subprocess fixture also runs as part of fresh
+preflight. Future explicitly authorized diagnostics first run a statically
+linked CUDA13.4 64-byte mapped-memory/context probe (20s) and native
+`--gpu-plan` (30s) in the same allocated GPU container; no model load if
+either fails. Startup timeout30s, function timeout570s. No second GPU retry
+without a new explicit approval. The original native startup issue remains
+unresolved.

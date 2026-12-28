@@ -63,3 +63,113 @@ def test_native_loaded_health_fails_closed():
     assert spec["health_requires_loaded"] is True
     with pytest.raises(ValueError,match="health_requires_loaded"):
         validate({**spec,"health_requires_loaded":"true"})
+
+@pytest.mark.parametrize("outcome", ["passed", "cuda_signal", "plan_refused", "plan_signal", "timeout", "malformed_plan", "server_failed"])
+def test_acceptance_entrypoint_control_flow_cpu_fixture(monkeypatch,tmp_path,capsys,outcome):
+    """Actual Modal local function and real diagnostic/stream parsing; all GPU and HTTP I/O mocked."""
+    import importlib
+    import json
+    import subprocess
+    from unittest.mock import Mock
+    mod=importlib.import_module("models.030-hy41-flash-basalt.acceptance")
+    (tmp_path/mod.PACK).write_bytes(b"fixture")
+    monkeypatch.setattr(mod,"SIZE",7)
+    fp="fixture-cache"
+    receipt={"sha256":mod.SHA,"source_commit":mod.COMMIT,"fingerprint":fp,
+             "native_failure_fixture":"native startup exit: 42","cuda_probe_compiled":True,"control_fixture_passed":True}
+    monkeypatch.setattr(mod,"verify_cache",lambda spec,phase:({"model":tmp_path},fp))
+    monkeypatch.setattr(mod,"host_environment",lambda:{"fixture":True})
+    monkeypatch.setattr(mod,"cgroup_memory",lambda:99)
+    monkeypatch.setattr(mod,"shell",lambda *a,**kw: "PRO 6000, 97887 MiB, 620.70.10, 12.0" if "--query-gpu=name,memory.total,driver_version,compute_cap" in a else "5")
+    monkeypatch.setattr(mod,"auth_command",lambda argv,key,owner:list(argv))
+    calls=[]
+    def fake_run(argv,**kwargs):
+        calls.append(argv)
+        if argv[0]=="/opt/hy41-cuda-probe":
+            if outcome=="timeout": raise subprocess.TimeoutExpired(argv,20,output=b"BEGIN cudaSetDevice",stderr=b"fixture stderr")
+            if outcome=="cuda_signal": return subprocess.CompletedProcess(argv,-11,"BEGIN cudaSetDevice","fixture crash")
+            return subprocess.CompletedProcess(argv,0,"CUDA_PROBE_PASS\n","")
+        assert argv[-1]=="--gpu-plan"
+        if outcome=="plan_signal": return subprocess.CompletedProcess(argv,-9,"","fixture kill")
+        if outcome=="malformed_plan": return subprocess.CompletedProcess(argv,0,"not-json","")
+        mem={"verdict":"no" if outcome=="plan_refused" else "ram","why":"fixture","host":{"ple_mode":"ram"}}
+        return subprocess.CompletedProcess(argv,0,json.dumps({"memory":mem}),"")
+    monkeypatch.setattr(mod.subprocess,"run",fake_run)
+    process=Mock(returncode=0,stdout=iter(["native stdout fixture\n","native stderr fixture\n"]))
+    popen=Mock(return_value=process)
+    monkeypatch.setattr(mod.subprocess,"Popen",popen)
+    stop=Mock()
+    monkeypatch.setattr(mod,"stop_process",stop)
+    def fake_health(*a,**kw):
+        assert kw["require_loaded"] is True
+        if outcome=="server_failed": raise RuntimeError("fixture unloaded")
+    monkeypatch.setattr(mod,"wait_for_health",fake_health)
+    class Response:
+        def __init__(self,status,answer="",body=None):
+            self.status=status;self.answer=answer;self.body=body
+        def __enter__(self):return self
+        def __exit__(self,*args):pass
+        def read(self):return json.dumps(self.body).encode()
+        def __iter__(self):
+            yield b"data: "+json.dumps({"choices":[{"delta":{"content":self.answer[:1]}}]}).encode()+b"\n"
+            yield b"data: "+json.dumps({"choices":[{"delta":{"content":self.answer[1:]},"finish_reason":"stop"}],"usage":{"completion_tokens":300}}).encode()+b"\n"
+            yield b"data: [DONE]\n"
+    def fake_request(path,key=None,body=None,timeout=30):
+        if path=="/v1/models":return Response(401 if key in (None,"incorrect") else 200,body={"data":[{"status":{"value":"loaded"}}]})
+        assert path=="/v1/chat/completions" and body["stream"]
+        prompt=body["messages"][0]["content"]
+        if prompt.startswith("Return only"): answer=json.dumps({"numbers":list(range(1,41))})
+        else: answer=" ".join(["fixture"]*150)
+        return Response(200,answer)
+    monkeypatch.setattr(mod,"request",fake_request)
+    result=mod.gpu_test.local(receipt)
+    lines=capsys.readouterr().out.splitlines()
+    events=[json.loads(line) for line in lines if line.startswith("{")]
+    assert any(e["event"]=="PROBE_START" and e["name"]=="cuda_context_probe" for e in events)
+    assert any(e["event"]=="PROBE_RESULT" and e["name"]=="cuda_context_probe" for e in events)
+    assert result["status"]==("passed" if outcome=="passed" else "failed")
+    if outcome in ("cuda_signal","timeout"):
+        assert len(calls)==1 and not popen.called
+        if outcome=="cuda_signal":assert result["cuda_context_probe"]["signal"]=="SIGSEGV"
+        else:assert result["cuda_context_probe"]["timeout"] and "BEGIN cudaSetDevice" in result["cuda_context_probe"]["stdout"]
+    elif outcome in ("plan_refused","plan_signal","malformed_plan"):
+        assert len(calls)==2 and not popen.called
+        if outcome=="plan_signal":assert result["native_gpu_plan"]["signal"] in ("SIGKILL","signal 9")
+    else:
+        assert len(calls)==2 and popen.called and stop.called
+        assert result["server_log_tail"]==["native stdout fixture","native stderr fixture"]
+        if outcome=="passed":
+            assert result["auth"]=={"missing":401,"wrong":401,"correct":200}
+            assert all(result[case]["usage"]["completion_tokens"]==300 for case in ("conversation","structured","prose"))
+        else:assert "fixture unloaded" in result["error"]
+    assert "--gpu-plan" in mod.plan_native_argv(tmp_path/mod.PACK)
+    for flag in ("--gpu","--kv","--max-context","--max-running","--spec","--suffix-draft","--ple-io"):
+        native=mod.plan_native_argv(tmp_path/mod.PACK)
+        assert native[native.index(flag)+1]==mod.SPEC["command"][mod.SPEC["command"].index(flag)+1]
+
+def test_public_gpu_entrypoint_one_spawn_and_receipt_cpu_fixture(monkeypatch,tmp_path,capsys):
+    import importlib,json
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    mod=importlib.import_module("models.030-hy41-flash-basalt.acceptance")
+    p=tmp_path/"receipt.json"
+    prior={"sha256":mod.SHA,"source_commit":mod.COMMIT,"native_failure_fixture":"native startup exit: 42","cuda_probe_compiled":True,"control_fixture_passed":True}
+    p.write_text(json.dumps(prior),encoding="utf8")
+    result={"status":"failed","error":"fixture native exit","engine_logs":[{"text":"\x1b[31mfixture\x1b[0m"}]}
+    call=Mock(object_id="cpu-only-fixture")
+    call.get.return_value=result
+    spawn=Mock(return_value=call)
+    monkeypatch.setattr(mod,"gpu_test",SimpleNamespace(spawn=spawn))
+    monkeypatch.setattr(mod,"app",SimpleNamespace(app_id="cpu-only-fixture"))
+    mod.main(stage="gpu",receipt=str(p))
+    spawn.assert_called_once_with(prior)
+    call.get.assert_called_once_with()
+    assert json.loads((tmp_path/"gpu-diagnostic-result.json").read_text(encoding="utf8"))==result
+    output=capsys.readouterr().out
+    assert "GPU_CALL cpu-only-fixture" in output and "FINAL_RECEIPT" in output
+    assert "engine_logs" not in output
+    prior.pop("cuda_probe_compiled")
+    p.write_text(json.dumps(prior),encoding="utf8")
+    with pytest.raises(AssertionError,match="fresh CPU diagnostics"):
+        mod.main(stage="gpu",receipt=str(p))
+    spawn.assert_called_once_with({**prior,"cuda_probe_compiled":True})

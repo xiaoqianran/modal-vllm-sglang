@@ -1,4 +1,5 @@
 """One-shot private Basalt acceptance. No persistent endpoint, no automatic GPU retries."""
+import base64
 import collections
 import json
 import os
@@ -33,10 +34,15 @@ SHA = "42674d2f959a6d58eefc5b0c3e20f8ebad08a1a5c901623c761bf328befe44eb"
 COMMIT = "45e8a619fe1e4af994dc02286d91049dcde74857"
 ENGINE = "/opt/basalt/bin/basalt"
 app = modal.App("030-hy41-flash-basalt-acceptance")
-image = (build_image(SPEC, offline=True)
+probe_path = Path("/opt/hy41-cuda-probe.cu")
+if not probe_path.is_file(): probe_path = Path(__file__).with_name("cuda_probe.cu")
+probe_source = base64.b64encode(probe_path.read_bytes()).decode("ascii")
+probe_command = ("printf %s " + probe_source + " | base64 -d > /opt/hy41-cuda-probe.cu; "
+                 "nvcc -O2 -arch=sm_120 -cudart=static /opt/hy41-cuda-probe.cu -o /opt/hy41-cuda-probe")
+image = (build_image({**SPEC, "build_commands":[*SPEC["build_commands"],probe_command]},offline=True)
          .add_local_file(str(CONFIG), "/opt/hy41-model.json", copy=False))
-def event(name, **data):
-    print(json.dumps({"event": name, **data}, ensure_ascii=False), flush=True)
+def event(event_name, **data):
+    print(json.dumps({"event": event_name, **data}, ensure_ascii=False), flush=True)
 
 def shell(*argv, timeout=30, cwd=None):
     completed = subprocess.run(argv, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout, cwd=cwd)
@@ -51,6 +57,8 @@ def engine_probe():
     missing = [line for line in libs.splitlines() if "not found" in line and "libcuda.so" not in line]
     assert not missing, missing
     version = shell(ENGINE,"--version")
+    assert Path("/opt/hy41-cuda-probe").is_file()
+    shell("ldd","/opt/hy41-cuda-probe")
     helps = shell(ENGINE,"serve","--help") + "\n" + shell(ENGINE,"--list-flags")
     for flag in ("--max-context","--ple-io","--spec","--suffix-draft","--health-loading","--kv"):
         assert flag in helps or flag[2:] in helps.splitlines(), flag
@@ -74,9 +82,19 @@ with tempfile.TemporaryDirectory() as d:
     print(output.getvalue().strip())
 """
     diagnostic=shell("/opt/basalt/.venv/bin/python","-c",code,cwd="/opt/basalt",timeout=35)
+    # Invoke the exact diagnostic wrapper with CPU-only stand-ins before requesting a GPU.
+    fixture={}
+    diagnostic_run(fixture,"cpu_fixture_ok",["/bin/sh","-c","printf fixture-ok"],5)
+    try:
+        diagnostic_run(fixture,"cpu_fixture_signal",["/bin/sh","-c","printf fixture-start; kill -TERM $$"],5)
+    except RuntimeError:
+        assert fixture["cpu_fixture_signal"]["signal"]=="SIGTERM"
+        assert fixture["cpu_fixture_signal"]["stdout"]=="fixture-start"
+    else:
+        raise RuntimeError("CPU signal fixture was not detected")
     event("ENGINE_CPU_READY", version=version, commit=commit, native_failure_fixture=diagnostic,
           nvcc=shell("nvcc","--version"), uv=shell("uv","--version"))
-    return {"source_commit":commit, "engine_version":version, "nvcc":shell("nvcc","--version"), "uv":shell("uv","--version"), "native_failure_fixture":diagnostic}
+    return {"source_commit":commit, "engine_version":version, "nvcc":shell("nvcc","--version"), "uv":shell("uv","--version"), "native_failure_fixture":diagnostic, "cuda_probe_compiled":True, "control_fixture_passed":True}
 
 def fingerprint_pack(prior):
     paths, fp = verify_cache(SPEC, phase="cpu_preflight")
@@ -147,17 +165,59 @@ def stream(key,prompt,limit,deadline,**kwargs):
             "decode_client_tok_s":round((tokens-1)/(last-first),3) if last>first else None,
             "answer":"".join(parts),"reasoning_chars":len("".join(reasoning))}
 
+def read_text(path):
+    try: return Path(path).read_text().strip()
+    except OSError: return None
+
 def cgroup_memory():
-    try:return int(Path("/sys/fs/cgroup/memory.current").read_text())//2**20
-    except (OSError,ValueError):return None
+    for path in ("/sys/fs/cgroup/memory.current","/sys/fs/cgroup/memory/memory.usage_in_bytes"):
+        value=read_text(path)
+        try: return int(value)//2**20
+        except (TypeError,ValueError): pass
+    return None
+
+def host_environment():
+    from resource import getrlimit, RLIMIT_MEMLOCK
+    return {"cpuinfo":(read_text("/proc/cpuinfo") or "").split("\n\n")[0],
+            "meminfo":read_text("/proc/meminfo"),"self_cgroup":read_text("/proc/self/cgroup"),
+            "cg_memory_current":read_text("/sys/fs/cgroup/memory.current"),
+            "cg_memory_max":read_text("/sys/fs/cgroup/memory.max"),
+            "cg_v1_usage":read_text("/sys/fs/cgroup/memory/memory.usage_in_bytes"),
+            "cg_v1_limit":read_text("/sys/fs/cgroup/memory/memory.limit_in_bytes"),
+            "memory_events_before":read_text("/sys/fs/cgroup/memory.events"),
+            "memlock_limit":getrlimit(RLIMIT_MEMLOCK)}
+
+def diagnostic_run(result,name,argv,timeout):
+    t=time.monotonic()
+    event("PROBE_START",name=name,argv=argv,timeout=timeout)
+    try:
+        p=subprocess.run(argv,cwd="/opt/basalt",stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,timeout=timeout)
+        import signal
+        rc=p.returncode
+        try: sig=signal.Signals(-rc).name if rc<0 else None
+        except ValueError: sig=f"signal {-rc}"
+        report={"argv":argv,"returncode":rc,"signal":sig,"stdout":p.stdout,"stderr":p.stderr,
+                "seconds":round(time.monotonic()-t,3)}
+    except subprocess.TimeoutExpired as e:
+        def decoded(x):return x.decode(errors="replace") if isinstance(x,bytes) else (x or "")
+        report={"argv":argv,"timeout":True,"stdout":decoded(e.stdout),"stderr":decoded(e.stderr),"seconds":round(time.monotonic()-t,3)}
+    result[name]=report
+    event("PROBE_RESULT",name=name,**report)
+    if report.get("returncode") != 0: raise RuntimeError(f"{name} failed ({report.get('returncode')}, {report.get('signal')})")
+    return report
+
+def plan_native_argv(path):
+    return [ENGINE,"--serve","--model",str(path),"--gpu","0","--kv","fp16",
+            "--max-context","8192","--max-running","1","--spec","8","--suffix-draft","0","--ple-io","ram","--gpu-plan"]
+
 
 @app.function(image=image,volumes=model_mounts(SPEC),gpu="RTX-PRO-6000",cpu=8,memory=131072,
-              timeout=600,startup_timeout=600,min_containers=0,max_containers=1,buffer_containers=0,
+              timeout=570,startup_timeout=30,min_containers=0,max_containers=1,buffer_containers=0,
               retries=0,single_use_containers=True,scaledown_window=2)
 def gpu_test(pre):
-    started=time.monotonic(); deadline=started+580
+    started=time.monotonic(); deadline=started+550
     assert pre["sha256"]==SHA and pre["source_commit"]==COMMIT
-    assert "native startup exit: 42" in pre["native_failure_fixture"], "Run fresh CPU diagnostics first"
+    assert "native startup exit: 42" in pre["native_failure_fixture"] and pre.get("cuda_probe_compiled") is True and pre.get("control_fixture_passed") is True, "Run fresh CPU diagnostics first"
     paths,fp=verify_cache(SPEC,phase="engine_start")
     assert fp==pre["fingerprint"] and (paths["model"]/PACK).stat().st_size==SIZE
     gpu=shell("nvidia-smi","--query-gpu=name,memory.total,driver_version,compute_cap","--format=csv,noheader")
@@ -177,6 +237,16 @@ def gpu_test(pre):
     argv[argv.index("--host")+1]="127.0.0.1"
     proc=None; reader=None; server_lines=collections.deque(maxlen=300); result={"gpu":gpu,"fingerprint":fp, "server_argv":command_argv(SPEC, paths)}
     try:
+        result["host_before"]=host_environment()
+        event("HOST_PRECHECK",**result["host_before"])
+        probe=diagnostic_run(result,"cuda_context_probe",["/opt/hy41-cuda-probe"],20)
+        assert "CUDA_PROBE_PASS" in probe["stdout"],"CUDA probe did not finish"
+        planned=diagnostic_run(result,"native_gpu_plan",plan_native_argv(paths["model"]/PACK),30)
+        result["memory_plan"]=json.loads(planned["stdout"])
+        memory=result["memory_plan"].get("memory")
+        if not memory or memory.get("verdict") not in ("fits","ram"):
+            raise RuntimeError(f"Native plan refused or incomplete: {memory}")
+        event("NATIVE_MEMORY_PLAN",**memory)
         load_start=time.monotonic()
         proc=subprocess.Popen(argv,cwd="/opt/basalt", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
         def relay_server():
@@ -223,6 +293,7 @@ def gpu_test(pre):
         result["peak_vram_mib"]=max((v for v,_ in samples),default=None)
         result["peak_cgroup_ram_mib"]=max((m for _,m in samples if m is not None),default=None)
         result["samples"]=len(samples)
+        result["memory_events_after"]=read_text("/sys/fs/cgroup/memory.events")
         result["remote_total_s"]=round(time.monotonic()-started,3)
         logs=[]
         for path in (Path.home()/".cache"/"basalt").rglob("*.log"):
@@ -246,12 +317,12 @@ def main(stage:str="build", receipt:str="", cache_receipt:str=""):
         assert receipt,"Pass exact prior CPU receipt"
         prior=json.loads(Path(receipt).read_text(encoding="utf8"))
         assert prior["sha256"]==SHA and prior["source_commit"]==COMMIT
-        assert "native startup exit: 42" in prior["native_failure_fixture"], "Run fresh CPU diagnostics first"
+        assert "native startup exit: 42" in prior["native_failure_fixture"] and prior.get("cuda_probe_compiled") is True and prior.get("control_fixture_passed") is True, "Run fresh CPU diagnostics first"
         call=gpu_test.spawn(prior); print("GPU_CALL",call.object_id,flush=True)
         x=call.get()
     else: raise ValueError("stage must be build, preflight or gpu")
     print("APP_ID",app.app_id,flush=True)
     print("FINAL_RECEIPT",json.dumps({k:v for k,v in x.items() if k!="engine_logs"},ensure_ascii=False),flush=True)
     if receipt:
-        out=Path(receipt) if stage!="gpu" else Path(receipt).with_name("gpu-result.json")
+        out=Path(receipt) if stage!="gpu" else Path(receipt).with_name("gpu-diagnostic-result.json")
         out.write_text(json.dumps(x,indent=2,ensure_ascii=False),encoding="utf8")
