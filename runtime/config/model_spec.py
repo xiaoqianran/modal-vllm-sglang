@@ -71,7 +71,7 @@ def decision_load_options(spec):
 
 def validate(spec):
     required = {"service", "operation", "kind", "model", "revision", "image"}
-    if not isinstance(spec, dict) or spec.get("kind") not in {"decision", "tts", "foley"}:
+    if not isinstance(spec, dict) or spec.get("kind") not in {"decision", "tts", "foley", "mesh"}:
         required.add("command")
     if not isinstance(spec, dict) or required - spec.keys():
         raise ValueError(f"Model spec needs {sorted(required)}")
@@ -132,7 +132,7 @@ def validate(spec):
     for key in ("service", "operation"):
         if not isinstance(spec[key], str) or not IDENTIFIER.fullmatch(spec[key]):
             raise ValueError(f"Invalid model {key}")
-    if spec["kind"] not in {"image", "video", "audio", "llm", "decision", "tts", "foley"}:
+    if spec["kind"] not in {"image", "video", "audio", "llm", "decision", "tts", "foley", "mesh"}:
         raise ValueError("Unknown model kind")
     client_module = spec.get("client_module")
     if spec["kind"] == "audio":
@@ -200,6 +200,11 @@ def validate(spec):
                 or ("cpu" == gpu) != (spec["kind"] == "tts") or "gpu" not in spec
                 or spec.get("memory_snapshot", "off") != "off" or spec.get("max_inputs", 1) != 1):
             raise ValueError("Native audio requires an explicit device, private SDK and serial inference")
+    elif spec["kind"] == "mesh":
+        if (spec["operation"] != "i2mesh" or "command" in spec or spec.get("operations")
+                or spec.get("gpu") != "RTX-PRO-6000" or spec.get("research_only") is not True
+                or spec.get("memory_snapshot", "off") != "off"):
+            raise ValueError("Research mesh requires private native single GPU acceptance")
     elif not isinstance(spec["command"], list) or not spec["command"] or not all(isinstance(x, str) for x in spec["command"]):
         raise ValueError("command must be a nonempty argv list")
     if spec.get("pika_prefetch_mib"):
@@ -372,7 +377,7 @@ def validate(spec):
                 or spec["operation"] != "t2i"):
             raise ValueError("snapshot_warmup requires a text-to-image params object")
         parameters(spec, warmup["params"])
-    if spec["kind"] in {"decision", "tts", "foley"}:
+    if spec["kind"] in {"decision", "tts", "foley", "mesh"}:
         return spec
     for name, config in operations(spec).items():
         if not IDENTIFIER.fullmatch(name) or not isinstance(config, dict):
@@ -421,7 +426,7 @@ def discover(root=ROOT):
     for path in sorted(Path(root).glob("models/*/model.json")):
         require_current_directory(path.parent.name)
         spec = validate(read_json(path))
-        if not active_deployment(spec) or spec["kind"] in {"llm", "decision", "tts", "foley"}:
+        if not active_deployment(spec) or spec["kind"] in {"llm", "decision", "tts", "foley", "mesh"}:
             continue
         for operation in operations(spec):
             key = f"{spec['service']}.{operation}"
