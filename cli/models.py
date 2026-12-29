@@ -50,7 +50,8 @@ def dispatch(args):
         entry = directory / "app.py"
         if not entry.is_file():
             raise ValueError(f"Missing deployment entry: {entry}")
-        command.extend(["deploy", str(entry.relative_to(ROOT)), "--strategy", "rolling"])
+        strategy = "recreate" if spec.get("stateful_session") else "rolling"
+        command.extend(["deploy", str(entry.relative_to(ROOT)), "--strategy", strategy])
     else:
         command.extend(["app", action, spec["app_name"]])
     receipt_path = getattr(args, "image_receipt", None)

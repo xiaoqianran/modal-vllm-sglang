@@ -949,3 +949,34 @@ Images or production Volumes). No GPU or production deployment was started.
 Official reference: https://modal.com/docs/reference/modal.Image ,
 https://modal.com/docs/guide/images and
 https://modal.com/docs/guide/named-images .
+
+## Incremental compilation and reusable build artifacts (2026-12-29)
+
+Preserve validated environment recipes. Rebuild only affected layers or native
+extensions: stable OS, Python, CUDA and Torch first; separately pinned and hashed
+native wheels next; engine imports/preflight next; application source, runtime
+configuration and model weights outside expensive dependency layers whenever possible.
+A change to an early Modal Image layer can invalidate subsequent layers. For genuinely
+independent compilation, build each required extension as its own immutable wheel and
+assemble verified wheels in the final image. Prefer compatible upstream wheels to
+source compilation; use an isolated CPU builder if no compatible wheel exists.
+
+Cache keys must cover source/dependency hashes, compiler and ABI, Python/Torch/CUDA,
+actual target SM and build flags; one writer per key, publish only completed artifacts
+with SHA-256 and logs. Separate Image-layer caching, native wheel caching, and
+architecture/workload-specific runtime JIT/autotuning caches. Validate cache restore
+in a fresh container; CPU imports alone are not proof of real-GPU correctness.
+Do not force rebuild by default or replace a working environment on a cache miss.
+Measure full build, incremental layers, repeated deployment, GPU startup and hot
+inference separately. ccache/sccache and persisted JIT cache improvements require
+separate measured validation; do not equate existing wheel reuse with proven compiler
+cache speedup.
+
+Lumine2 SASH retains the validated portable and wheel configurations, with source
+as an explicit research path. Prefer explicit `--profile sash-wheels` for new
+deployments, leaving the bare selector and existing App identity unchanged. The
+portable incremental dependency layer took 9.89s, the wheel-specific incremental
+layers 61.22s, and the source build was stopped at 18m22s (incomplete). The actual
+PRO6000 hot direct-action P50 was 72.6065ms portable versus 66.8585ms wheels.
+These are separate cached-base observations, not a controlled full-build or
+compiler-cache benchmark. See the [Lumine2 SASH comparison](https://github.com/xiaoqianran/modal-vllm-sglang/tree/3a01656c0c8d653013c1e0c54f75f09cb0427aa1) and [Modal Skills](https://github.com/xiaoqianran/xiaoqianran-skills/blob/0d6adbdab7e5b0c02ac9a9a39bc18e7fe2561dc0/skills/modal-runtime/references/image-import.md#增量编译与可复用构建2026-12-29).

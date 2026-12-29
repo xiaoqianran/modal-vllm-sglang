@@ -8,7 +8,7 @@ from runtime.utils.files import read_json
 
 _FIELDS = ("service", "kind", "operation", "model", "revision", "app_name",
            "gpu", "region", "routing_region", "min_containers", "max_containers", "scaledown_window",
-           "memory_snapshot", "model_storage", "deployment_profile")
+           "memory_snapshot", "model_storage", "deployment_profile", "stateful_session")
 
 
 def catalog(selector=None, *, root=ROOT, profile=None):

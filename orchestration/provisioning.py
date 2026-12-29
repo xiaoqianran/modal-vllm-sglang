@@ -24,7 +24,7 @@ def model_paths(root=ROOT):
     result = {}
     for path in sorted(root.glob("models/*/model.json")):
         spec = validate(read_json(path))
-        if not active_deployment(spec):
+        if not active_deployment(spec) or spec.get("stateful_session"):
             continue
         if spec["service"] in result:
             raise ValueError("Duplicate model service: " + spec["service"])
@@ -99,6 +99,8 @@ class Provisioner:
 
     def start(self, spec=None, *, retry=False, batch=None):
         require_active_deployment(spec)
+        if spec is not None and spec.get("stateful_session"):
+            raise ValueError("Stateful session requires direct HTTP deployment")
         if not getattr(self, "prepare_enabled", True):
             if retry:
                 raise RuntimeError("Use the explicit prepare command to retry deployment")

@@ -28,12 +28,14 @@ _LEDGER_INTERVAL = 6
 
 def model_specs():
     return {spec["service"]: spec for path in ROOT.glob("models/*/model.json")
-            for spec in [validate(read_json(path))] if active_deployment(spec)}
+            for spec in [validate(read_json(path))] if active_deployment(spec) and not spec.get("stateful_session")}
 
 
 def check_deployment(spec, *, dry_run=False):
     """A separate diagnostic, never a generation submission mode."""
     require_active_deployment(spec)
+    if spec.get("stateful_session"):
+        raise ValueError("Stateful session requires direct HTTP verification")
     if dry_run:
         return {"mode": "check_deployment", "service": spec["service"], "starts_gpu": True}
     from runtime.config.storage import runtime_volume_name

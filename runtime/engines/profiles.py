@@ -6,6 +6,9 @@ def engine_name(spec):
     argv = spec.get("command") or []
     if not argv:
         return "python"
+    if (len(argv) >= 5 and PurePosixPath(argv[0]).name == "env"
+            and argv[1] == "MODEL_PATH={model_path}" and argv[2:5] == ["python", "-m", "sash.server"]):
+        return "sash"
     executable = PurePosixPath(argv[0]).name
     if executable in {"basalt", "vllm", "sglang"}:
         return executable

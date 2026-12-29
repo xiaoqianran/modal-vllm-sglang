@@ -118,7 +118,7 @@ class Model:
 
 
 def create_llm_app(config_path):
-    """Mount CPU-prepared model weights, start vLLM, and expose its HTTP API."""
+    """Mount CPU-prepared model weights and expose the native engine HTTP API."""
     config_path = Path(config_path)
     spec = validate(read_json(config_path))
     if spec["kind"] != "llm":
@@ -147,6 +147,10 @@ def create_llm_app(config_path):
         requires_proxy_auth=proxy_auth,
     )(serve)
     try:
+        # A stateful direct engine owns exactly one session. Let an overlapping
+        # HTTP request reach its native conflict guard, not a second GPU worker.
+        runtime_cls = (modal.concurrent(max_inputs=spec["max_inputs"], target_inputs=spec["target_inputs"])(Model)
+                       if spec.get("stateful_session") else Model)
         model_handle = app.cls(
             image=image,
             env=runtime_env,
@@ -162,7 +166,7 @@ def create_llm_app(config_path):
             startup_timeout=spec["startup_timeout"],
             timeout=spec["timeout"],
             **({"routing_region": spec["routing_region"]} if "routing_region" in spec else {}),
-        )(Model)
+        )(runtime_cls)
     finally:
         Model.serve = original_serve
 

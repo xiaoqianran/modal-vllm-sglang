@@ -161,6 +161,15 @@ def validate(spec):
                 value = spec.get(key)
                 if not isinstance(value, str) or not value.endswith("-" + route):
                     raise ValueError(f"Regional routing requires a new {key} ending in -{route}")
+    if "stateful_session" in spec:
+        if type(spec["stateful_session"]) is not bool:
+            raise ValueError("stateful_session must be boolean")
+        if spec["stateful_session"] and (
+                spec["kind"] != "llm" or spec.get("api_key_secret")
+                or spec.get("max_containers", 1) != 1
+                or spec.get("max_inputs") != 2 or spec.get("target_inputs") != 1
+                or spec.get("memory_snapshot", "off") != "off"):
+            raise ValueError("Stateful session requires one private direct HTTP service without snapshots")
     if "health_requires_loaded" in spec and (spec["kind"] != "llm" or type(spec["health_requires_loaded"]) is not bool):
         raise ValueError("health_requires_loaded must be boolean for LLM services")
     for key in ("model", "revision", "image"):
