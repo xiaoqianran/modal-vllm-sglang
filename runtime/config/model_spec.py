@@ -321,6 +321,13 @@ def validate(spec):
         parsed = urlsplit(url)
         if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.fragment or parsed.query:
             raise ValueError("uv_extra_index_url must be an HTTPS index URL without credentials")
+    if "persistent_kernel_cache" in spec:
+        if (spec["persistent_kernel_cache"] != "vllm"
+                or not any(p.startswith("vllm==") for p in spec.get("uv_packages", []))
+                or not isinstance(spec.get("gpu"), str) or ":" in spec["gpu"]
+                or spec.get("max_containers", 1) != 1
+                or spec.get("memory_snapshot", "off") != "off"):
+            raise ValueError("Persistent vLLM kernel cache requires a pinned single-GPU unsnapshotted service")
     if spec.get("proxy_port") == spec.get("port", 8000):
         raise ValueError("Proxy and engine must use distinct ports")
     if "proxy_port" not in spec and spec.get("port", 8000) == 65535:

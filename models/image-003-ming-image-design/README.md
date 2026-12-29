@@ -1,9 +1,28 @@
 # Ming-Image-0.2-Design
 
-Single-GPU vLLM-Omni 0.34.0 / cu130 + Triton deployment. Text-to-image only. B300 2K generation has passed smoke tests; snapshot restoration and other GPU types require separate validation.
+Single RTX PRO 6000 (96 GB, SM120) target; vLLM-Omni/vLLM 0.34.0, Python 3.12, PyTorch 2.14.0+cu130, BF16 and Triton. Prior B300 2K generation passed on the earlier recipe; PRO6000 and the updated wheel/cache recipe require real GPU acceptance. GPU Snapshot is off until restoration is independently validated.
 
 Stage 0 uses Triton MoE/attention and native sampling to avoid FlashInfer CUTLASS cold-start JIT. The Ming-specific dependency lock pins NVCC, CRT, NVVM and CCCL to CUDA 13.0-compatible versions. The image build compiles a CUDA probe including FlashInfer CCCL headers for SM90a, SM100a, SM103a and SM120a.
 
+
+## Build and incremental compilation
+
+Self-built Modal Debian Slim + uv, not a third-party OCI image. The hash-locked
+engine requirements use official FlashInfer 0.7.3 cubin, CUDA 13.0 shim and
+SM120f AOT provider wheels (release asset SHA-256 pinned). Keep the existing
+CUDA toolkit pins and compile only a small SM120a header/ABI probe; do not
+recompile vLLM or the FlashInfer provider from source. Other unseen runtime
+kernels/shapes can still require JIT. Modal caches unchanged image layers.
+
+The existing versioned dependency image tool can prepare a reusable immutable
+image with `tools/prepare_image.py` (plan first; build explicitly). Runtime
+vLLM/Inductor/Triton/CUDA/FlashInfer caches are isolated on model-store V2 by
+deployment version (including the lock), spec identity, actual GPU/driver and
+CPU flags. Startup and orderly shutdown commit the cache; SDK artifact
+publication also commits the Volume. Missing identity means local ephemeral
+cache rather than unsafe reuse. New resolution/shape or changed environment
+may need fresh compilation. Measure first and repeated requests in distinct
+containers before claiming a speedup.
 
 ## Studio / tasks
 

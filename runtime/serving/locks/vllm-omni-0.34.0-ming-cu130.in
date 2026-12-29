@@ -9,3 +9,8 @@ nvidia-cuda-nvcc==13.0.88
 nvidia-cuda-crt==13.0.88
 nvidia-nvvm==13.0.88
 nvidia-cuda-cccl==13.0.85
+
+# Official version-matched FlashInfer prebuilt kernels, only SM120f provider.
+flashinfer-cubin @ https://github.com/flashinfer-ai/flashinfer/releases/download/v0.7.3/flashinfer_cubin-0.7.3-py3-none-any.whl
+flashinfer-jit-cache @ https://github.com/flashinfer-ai/flashinfer/releases/download/v0.7.3/flashinfer_jit_cache-0.7.3%2Bcu130-cp39-abi3-manylinux_2_28_x86_64.whl
+flashinfer-jit-cache-sm120f @ https://github.com/flashinfer-ai/flashinfer/releases/download/v0.7.3/flashinfer_jit_cache_sm120f-0.7.3%2Bcu130-cp39-abi3-manylinux_2_28_x86_64.whl

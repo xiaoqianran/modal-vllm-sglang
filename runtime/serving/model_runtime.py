@@ -151,6 +151,11 @@ class ModelRuntime:
                 identity = snapshot_environment(spec)
                 self.engine_gpu_name = identity.get("gpu_name")
                 cache_env = client_kernel_cache_env(spec, identity)
+            if spec.get("persistent_kernel_cache") == "vllm":
+                from runtime.engines.vllm import kernel_cache_env
+                identity = snapshot_environment(spec)
+                self.engine_gpu_name = identity.get("gpu_name")
+                cache_env = kernel_cache_env(spec, kernel_cache_namespace(identity))
             if spec.get("environment_benchmark"):
                 from runtime.serving.environment_probe import configure
                 cache_env, self.bench_info, self.bench_cache = configure(spec, snapshot_environment(spec))
@@ -181,7 +186,8 @@ class ModelRuntime:
                     f"http://127.0.0.1:{spec.get('port', 8000)}/health",
                     timeout=startup - 60, **health_options,
                 )
-            if callable(client_cache_hook) and cache_env:
+            self.persistent_vllm_cache = bool(spec.get("persistent_kernel_cache") == "vllm" and cache_env)
+            if (callable(client_cache_hook) or self.persistent_vllm_cache) and cache_env:
                 from runtime.serving.modal_setup import model_volume
                 from runtime.serving.llm_runtime import commit_engine_cache
                 commit_engine_cache(model_volume(), spec["service"])
@@ -619,6 +625,9 @@ class ModelRuntime:
             for process in (getattr(self, "gateway", None), getattr(self, "process", None)):
                 if process is not None:
                     stop_process(process)
+        if getattr(self, "persistent_vllm_cache", False):
+            from runtime.serving.llm_runtime import commit_engine_cache
+            commit_engine_cache(self.volume, self.spec["service"])
 
 
 class BenchModel(ModelRuntime):

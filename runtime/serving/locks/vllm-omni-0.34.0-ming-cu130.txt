@@ -5474,3 +5474,11 @@ z3-solver==4.15.4.0 \
 zipp==4.1.2 \
     --hash=sha256:b30cb6cd253122169c47de245ca24a86bac2a5d3802ba15bf7ba6414eb9e144d \
     --hash=sha256:cf474b90b07ea932637e17c6b9479de2b2882900b0d311bdaf4f5c000a15a97f
+
+# Official v0.7.3 release-asset SHA-256; SM120f CUDA 13.0 provider only.
+flashinfer-cubin @ https://github.com/flashinfer-ai/flashinfer/releases/download/v0.7.3/flashinfer_cubin-0.7.3-py3-none-any.whl \
+    --hash=sha256:115b96065fa2dcc1674c74fcb0544ec2890a6fa4a8519b2251d1f6ab3d780093
+flashinfer-jit-cache @ https://github.com/flashinfer-ai/flashinfer/releases/download/v0.7.3/flashinfer_jit_cache-0.7.3%2Bcu130-cp39-abi3-manylinux_2_28_x86_64.whl \
+    --hash=sha256:567dc9a3fa1bc0f9856fbd7e2550ce3e4b169a69ca2accb6c6e0a45648c61c6c
+flashinfer-jit-cache-sm120f @ https://github.com/flashinfer-ai/flashinfer/releases/download/v0.7.3/flashinfer_jit_cache_sm120f-0.7.3%2Bcu130-cp39-abi3-manylinux_2_28_x86_64.whl \
+    --hash=sha256:2fbb367b27ce0964211d648592750f37758310be9ace3d0f4c0d189c1aeaec4b
