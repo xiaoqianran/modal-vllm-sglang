@@ -7,7 +7,7 @@ from runtime.config.model_cache import verify_cache
 from runtime.config.model_spec import validate
 from runtime.serving.modal_setup import model_mounts
 CONF=Path("/opt/hy41-phase-model.json")
-if not CONF.is_file():CONF=Path(__file__).with_name("model.json")
+if not CONF.is_file():CONF=Path(__file__).with_name("source-diagnostic.json")
 SPEC=validate(json.loads(CONF.read_text(encoding="utf8")))
 H=Path("/opt/phase_cpu_metadata.cpp")
 if not H.is_file():H=Path(__file__).with_name("phase_cpu_metadata.cpp")

@@ -18,7 +18,7 @@ from runtime.config.model_spec import validate
 from runtime.serving.modal_setup import model_mounts
 
 CONFIG=Path("/opt/hy41-phase-model.json")
-if not CONFIG.is_file(): CONFIG=Path(__file__).with_name("model.json")
+if not CONFIG.is_file(): CONFIG=Path(__file__).with_name("source-diagnostic.json")
 SPEC=validate(json.loads(CONFIG.read_text(encoding="utf8")))
 MODE=os.environ.get("HY41_PHASE_DETAIL","0")
 DETAIL=MODE in ("1","2")

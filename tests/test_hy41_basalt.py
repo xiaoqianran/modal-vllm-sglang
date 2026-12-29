@@ -17,12 +17,19 @@ def test_hy41_single_blackwell_profile():
     assert spec["model"] == "jesdga/Hy4.1-flash-Basalt"
     assert spec["revision"] == "1386b3f246767544392aa8f3c6ee0312dfd8689a"
     assert spec["gpu"] == "RTX-PRO-6000" and spec["memory"] == 131072
-    assert "sha256:cd530dd9b42a4866c2480b21cad7db0ff7b9c5b48c36455e7284328922963367" in spec["image"]
-    assert any("45e8a619fe1e4af994dc02286d91049dcde74857" in x for x in spec["build_commands"])
-    assert any("-DCMAKE_CUDA_ARCHITECTURES=120 -DBASALT_MODELS=hy4flash" in x for x in spec["build_commands"])
+    assert spec["image"] == "debian_slim" and spec["python_version"] == "3.12"
+    commands = " ".join(spec["build_commands"])
+    assert "basalt-v0.12.0-linux-x64.tar.gz" in commands
+    assert "09a63c28966a905ba28752d74fd99a7ce970c961" in commands
+    assert "c8366c300cf896b3bf5221b9a15a52dae27735c1429af51ae7b4712e5f948244" in commands
+    assert commands.index("minisign -Vm") < commands.index("sha256sum -c") < commands.index("tar -xzf")
+    assert "cmake" not in commands and "nvcc" not in commands
+    historical = read_json(MODEL.with_name("source-diagnostic.json"))
+    for key in ("model", "revision", "cache", "cache_directory", "app_name", "endpoint_label"):
+        assert historical[key] == spec[key]
     a=command_argv(spec, {"model":PurePosixPath("/data/test")})
     assert a[:3] == ["/opt/basalt/bin/basalt","serve","/data/test/Hy4.1-flash-NVFP4.basalt"]
-    for k,v in {"--gpu":"0","--kv":"fp16","--max-context":"8192","--max-running":"1","--spec":"8",
+    for k,v in {"--gpu":"0","--kv":"fp16","--max-context":"8192","--max-running":"1","--spec":"6",
                 "--suffix-draft":"0","--ple-io":"ram","--vision":"off","--health-loading":"503"}.items():
         assert a[a.index(k)+1] == v
     for n in ("language-002-muse-glimmer-15-basalt","language-003-qwen4-35b-basalt"):
@@ -40,7 +47,7 @@ def test_registry_python_is_explicit_and_existing_images_unchanged():
     profile=read_json(MODEL)
     with pytest.raises(ValueError,match="Registry Python injection"):
         validate({**profile,"image":"modal:im-Abc","python_version":"3.12"})
-    with pytest.raises(ValueError,match="Registry Python injection"):
+    with pytest.raises(ValueError,match="explicit Python minor"):
         validate({**profile,"python_version":"latest"})
 
 
@@ -187,7 +194,7 @@ def test_cuda1302_acceptance_overlay_preserves_default_engine_recipe(monkeypatch
     from types import SimpleNamespace
     from unittest.mock import Mock
     mod=importlib.import_module("models.language-004-hy41-flash-basalt.acceptance")
-    base=validate(read_json(MODEL))
+    base=validate(read_json(MODEL.with_name("source-diagnostic.json")))
     variant=read_json(MODEL.with_name("cuda1302.json"))
     candidate=mod.acceptance_spec(base,"cuda1302",variant)
     assert candidate["image"]=="nvidia/cuda@sha256:0eee3094c71518ad31d011a594ae6ed6de72959ee07e318cb31cffe71690e90c"

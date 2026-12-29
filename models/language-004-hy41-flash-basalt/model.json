@@ -7,28 +7,27 @@
   "operation": "chat",
   "model": "jesdga/Hy4.1-flash-Basalt",
   "revision": "1386b3f246767544392aa8f3c6ee0312dfd8689a",
-  "image": "nvidia/cuda@sha256:cd530dd9b42a4866c2480b21cad7db0ff7b9c5b48c36455e7284328922963367",
+  "image": "debian_slim",
   "python_version": "3.12",
   "uv_packages": [
-    "uv"
+    "uv",
+    "nvidia-cublas==13.8.1.7",
+    "nvidia-cuda-runtime==13.5.76"
   ],
   "apt_packages": [
     "ca-certificates",
-    "git",
-    "cmake",
-    "ninja-build",
-    "g++",
-    "ffmpeg"
+    "curl",
+    "ffmpeg",
+    "minisign"
   ],
   "env": {
     "UV_PYTHON_DOWNLOADS": "never",
-    "PYTHONUNBUFFERED": "1"
+    "PYTHONUNBUFFERED": "1",
+    "LD_LIBRARY_PATH": "/usr/local/lib/python3.12/site-packages/nvidia/cu13/lib"
   },
   "build_commands": [
-    "set -e; mkdir -p /opt/basalt; git -C /opt/basalt init; git -C /opt/basalt remote add origin https://github.com/jesdga95/basalt.git; git -C /opt/basalt fetch --depth=1 origin 45e8a619fe1e4af994dc02286d91049dcde74857; git -C /opt/basalt checkout --detach FETCH_HEAD; test \"$(git -C /opt/basalt rev-parse HEAD)\" = 45e8a619fe1e4af994dc02286d91049dcde74857",
-    "set -e; cd /opt/basalt; nvcc --version; g++ --version | head -1; uv --version; cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=120 -DBASALT_MODELS=hy4flash -DBASALT_PYTHON_ENV=OFF; cmake --build build -j 4; test -x bin/basalt",
-    "set -e; cd /opt/basalt; env -u UV_INDEX -u UV_INDEX_URL -u UV_EXTRA_INDEX_URL UV_PYTHON_DOWNLOADS=never uv sync --locked --default-index https://pypi.org/simple --python 3.12 --no-dev; .venv/bin/python -c 'import serve.doctor'; bin/basalt --version; rm -rf build",
-    "python -c 'from pathlib import Path; p=Path('\"'\"'/opt/basalt/serve/engine/process.py'\"'\"'); s=p.read_text(); old='\"'\"'            status = self._abort_start(kill=bool(failure))\\n'\"'\"'; assert s.count(old)==1; p.write_text(s.replace(old,'\"'\"'            status = self._abort_start(kill=bool(failure))\\n            print(f\"[server] native startup exit: {status!r} ({self._format_exit_status(status)})\", flush=True)\\n            print(\"[server] native startup argv:\", [engine_bin, \"--serve\", *args], flush=True)\\n'\"'\"'))'"
+    "set -eu; mkdir -p /opt/basalt /tmp/basalt-release; cd /tmp/basalt-release; for f in release.json release.json.minisig basalt-v0.12.0-linux-x64.tar.gz; do curl --fail --location --retry 2 --max-time 180 https://github.com/jesdga95/basalt/releases/download/v0.12.0/\"$f\" -o \"$f\"; done; minisign -Vm release.json -P RWRhA2IaIZdjqpYwsI09d0kn79OedZqql6BE0BIpxuM49IRvLdET+a65; printf '%s  %s\\n' c8366c300cf896b3bf5221b9a15a52dae27735c1429af51ae7b4712e5f948244 basalt-v0.12.0-linux-x64.tar.gz | sha256sum -c -; python -c 'import json; from pathlib import Path; m=json.loads(Path(\"release.json\").read_text()); assert m[\"schema\"]==1 and m[\"tag\"]==\"v0.12.0\" and m[\"version\"]==\"0.12.0\" and m[\"commit\"]==\"09a63c28966a905ba28752d74fd99a7ce970c961\" and m[\"min_driver\"]==580; a=[a for a in m[\"assets\"] if a[\"platform\"]==\"linux-x64\"]; assert len(a)==1 and a[0][\"name\"]==\"basalt-v0.12.0-linux-x64.tar.gz\" and a[0][\"size\"]==88526560 and a[0][\"sha256\"]==\"c8366c300cf896b3bf5221b9a15a52dae27735c1429af51ae7b4712e5f948244\" and a[0][\"cuda_version\"]==\"13.0.2\" and Path(a[0][\"name\"]).stat().st_size==a[0][\"size\"]'; tar -xzf basalt-v0.12.0-linux-x64.tar.gz -C /opt/basalt --strip-components 1; cp release.json release.json.minisig /opt/basalt/; rm -rf /tmp/basalt-release; test -x /opt/basalt/bin/basalt",
+    "set -eu; cd /opt/basalt; env -u UV_INDEX -u UV_INDEX_URL -u UV_EXTRA_INDEX_URL UV_PYTHON_DOWNLOADS=never uv sync --locked --default-index https://pypi.org/simple --python 3.12 --no-dev; .venv/bin/python -c 'import serve.doctor'; LD_LIBRARY_PATH=/usr/local/lib/python3.12/site-packages/nvidia/cu13/lib bin/basalt --version"
   ],
   "gpu": "RTX-PRO-6000",
   "cpu": 8,
@@ -71,7 +70,7 @@
     "--max-running",
     "1",
     "--spec",
-    "8",
+    "6",
     "--suffix-draft",
     "0",
     "--ple-io",

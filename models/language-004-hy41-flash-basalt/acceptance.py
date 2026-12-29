@@ -26,7 +26,7 @@ from runtime.serving.process_lifecycle import stop_process, wait_for_health
 
 CONFIG = Path("/opt/hy41-model.json")
 if not CONFIG.is_file():
-    CONFIG = Path(__file__).with_name("model.json")
+    CONFIG = Path(__file__).with_name("source-diagnostic.json")
 BASE_SPEC = validate(json.loads(CONFIG.read_text(encoding="utf-8")))
 PROFILE = os.environ.get("HY41_CUDA_PROFILE","default")
 CUDA1302_GPU_APPROVED = os.environ.get("HY41_CUDA_GPU_APPROVED")=="1"

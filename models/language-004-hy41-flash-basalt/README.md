@@ -1,5 +1,24 @@
 # 030 Hy4.1-flash · Basalt
 
+## Current profile: official Basalt v0.12.0 (2026-12-29)
+
+The production manifest now uses the upstream Linux x64 prebuilt release, not a local CUDA compilation. The signed release manifest pins commit `09a63c28966a905ba28752d74fd99a7ce970c961`, CUDA13.0.2 and the 88,526,560-byte archive SHA-256 `c8366c300cf896b3bf5221b9a15a52dae27735c1429af51ae7b4712e5f948244`. Verify the minisign signature against the upstream pinned public key and independently verify exact archive digest before extraction. The model pack and cache identity are unchanged. One RTX PRO6000, 8192 context, one slot, FP16 KV, RAM Engram and text-only mode remain; `--spec 6` follows the upstream DFly2.1 documented five drafts plus anchor cap. Host RAM remains 128GiB, which is not a proven fit.
+
+```powershell
+uv run python run.py inspect 030
+uv run python run.py download 030 --check-only --execute # CPU cache check only
+uv run modal run models/language-004-hy41-flash-basalt/release_preflight.py --receipt release-cpu.json
+uv run python run.py deploy 030 --dry-run
+```
+
+The preflight uses CPU only, verifies native version/flags, signature, loader/cuBLAS, cached pack size/metadata and Python server settings. It does not rehash the entire 159GB file or execute GPU inference. CPU evidence: app `ap-htvamdRofoiB23ChRFpHaj`, call `fc-01MAZSF357J9WW3GBXX8AZ703K`, 71s wall including image construction, 3.846s preflight. Binary SHA256 `9bf8138d9216e973a76b739c3573ffb35cc3cf8d735a8dc83ed98833f53a20e5`. Signature, cuBLAS, native flags, server configuration and Python doctor passed. Cache inventory 0.396s, fingerprint `9895908788e45965e8cd4943dc8380555ea75e996d50ac26046340b2d6ab41c0`; existing 158,758,767,345 bytes, metadata hy4flash with DFly logit correction rank128/vocabulary120832, no new download. App stopped, owned and account container lists empty. Receipt SHA256 `b725990e3312feeba0552b3d3f6598927114866d8d83d57fac315f1d0fe47bff`. No GPU allocated.
+
+Do not deploy until one separately approved PRO6000 acceptance passes native GPU plan, actual loaded health, API auth and real inference. Prior SIGSEGV is not established fixed by the new release alone.
+
+## Historical source-build investigation (superseded)
+
+The following records refer to the earlier 45e8 source build. Its isolated configuration is preserved as `source-diagnostic.json`; the historical acceptance and phase probes use that file, not the new release manifest. Do not use the historical commands as release acceptance instructions.
+
 Native Blackwell text inference using the project's existing LLM serving,
 authentication and CPU downloader. No public deployment was performed by this
 one-shot acceptance.
