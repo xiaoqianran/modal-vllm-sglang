@@ -198,6 +198,20 @@ def benchmark(spec, receipt_path, baseline_path, output):
                 (output/(name+".txt")).write_text(proc.stdout+"\n"+proc.stderr,encoding="utf8")
                 if name=="app-info" and proc.returncode==0: report["app_state"]=json.loads(proc.stdout)["lifecycle"]["state"]
                 if name=="owned" and proc.returncode==0: report["owned_containers"]=json.loads(proc.stdout)
+            # Modal may return a transitional "stopping..." state even after
+            # app.run exits and app stop succeeds. Bounded reads only, no GPU retries.
+            for attempt in range(6):
+                if report.get("app_state") == "stopped" and report.get("owned_containers") == []:
+                    break
+                time.sleep(5)
+                for name, args in (("app-info", ["app","info",appid,"--json"]),
+                                   ("owned", ["container","list","--app-id",appid,"--json"])):
+                    proc = subprocess.run([sys.executable,"-m","modal",*args], capture_output=True,
+                                          text=True,encoding="utf8",errors="replace",timeout=30)
+                    (output/f"{name}-release-{attempt+1}.txt").write_text(proc.stdout+"\n"+proc.stderr,encoding="utf8")
+                    if proc.returncode==0:
+                        if name=="app-info": report["app_state"]=json.loads(proc.stdout)["lifecycle"]["state"]
+                        else: report["owned_containers"]=json.loads(proc.stdout)
             report["release_verified"]=report.get("app_state")=="stopped" and report.get("owned_containers")==[]
             save()
         for row in report["results"]:

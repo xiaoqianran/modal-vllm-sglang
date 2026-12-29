@@ -74,3 +74,40 @@ Source authority for flags: [vLLM v0.34.0 multimodal config](https://github.com/
 [vLLM-Omni v0.34.0 stage config](https://github.com/vllm-project/vllm-omni/blob/v0.34.0/vllm_omni/config/stage_config.py),
 and [Omni diffusion FlashInfer autotuning](https://github.com/vllm-project/vllm-omni/blob/v0.34.0/vllm_omni/diffusion/worker/diffusion_worker.py).
 
+### Real PRO6000 comparison (2026-12-29)
+
+Same checkpoint, BF16 2048×2048, 12 steps, CFG=1, seed42, identical text
+prompt, one container per arm; baseline and candidate were separate
+PRO6000 allocations (not hardware-counter controlled repeated trials).
+
+| Metric | Baseline | Opt-in candidate |
+|---|---:|---:|
+| Native engine initialization | 214.413 s | 209.315 s |
+| SDK startup | 219.050 s | 217.719 s |
+| Native first image | 16.15 s | 16.69 s |
+| Native warm image | 11.44 s | 11.48 s |
+| SDK first image, incl. publication | 21.579 s | 26.359 s |
+| SDK warm image, incl. publication | 15.046 s | 17.641 s |
+| Peak sampled device VRAM | 89,354 MiB | 87,210 MiB |
+
+Both candidate PNGs were SHA-256 and pixel identical to the previous sample:
+`b8a29db3b41fe5a2ef4ce8463eddba9801e1f27d7ccd282a0efcb7205ee5ffab`.
+RGBA channel MAD/RMS=0, global RGB SSIM=1.0; this proves only the tested
+prompt/seed, not unrestricted numerical equivalence. The candidate's
+12-GiB KV budget reported 309,720 cache tokens and retained 4096 max context.
+The seven synthetic multimodal inputs no longer appeared in the stage0
+profiling log. Stage1's mandatory 512² two-step dummy run was still
+approximately 24 seconds despite disabling autotune; there was no
+material warm-speed gain. Publication latency varied, so SDK timing
+is not a pure engine metric.
+
+The unchanged wheel layers were reused: candidate CPU dependency image
+build 69.924 s (baseline cold build 276.712 s; not a same-cache benchmark),
+typed upstream YAML verification passed, private image was not rebuilt at
+publication. Single GPU app `ap-fEMFcZvZIjneINAp0Lnqs8` was verified
+terminal stopped, owned containers empty. No production switch is
+recommended. Further cold-start work should evaluate supported weight
+prefetch on Modal's 9P-backed Volume with sufficient host RAM, or GPU
+Snapshot where independently supported. Avoid patching out the official
+startup dummy run merely to move startup cost into the first user request.
+
