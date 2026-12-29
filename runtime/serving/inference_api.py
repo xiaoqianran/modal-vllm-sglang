@@ -6,9 +6,9 @@ HTTP protocol, response validation and asynchronous video-job lifecycle.
 import base64
 import binascii
 import urllib.error
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit, urlunsplit
 
-from runtime.utils.http import poll_job, request_bytes, request_json
+from runtime.utils.http import inference_headers, poll_job, request_bytes, request_json
 
 
 def omni_chat_payload(payload):
@@ -35,6 +35,11 @@ def omni_chat_result(body):
     return result
 
 
+def _api_url(endpoint, path):
+    parts = urlsplit(endpoint)
+    return urlunsplit(parts._replace(path=parts.path.rstrip("/") + path))
+
+
 class ImageGenerationClient:
     """Base64 image protocol shared by vLLM-Omni and SGLang.
 
@@ -45,7 +50,8 @@ class ImageGenerationClient:
         if not endpoint or not str(endpoint).strip():
             raise ValueError("Image API endpoint cannot be empty")
         self.endpoint = str(endpoint).rstrip("/")
-        self.options = {"headers": dict(headers)} if headers else {}
+        headers = inference_headers(self.endpoint, headers)
+        self.options = {"headers": headers} if headers else {}
         self.output_directory = output_directory
         self.edit_prompt_prefix = edit_prompt_prefix
 
@@ -53,7 +59,7 @@ class ImageGenerationClient:
         """Return (image_bytes, extension), validating the actual image format."""
         payload = self._transport_payload(payload)
         body = request_json(
-            self.endpoint + "/v1/images/generations", payload, timeout=timeout, **self.options
+            _api_url(self.endpoint, "/v1/images/generations"), payload, timeout=timeout, **self.options
         )
         return self._result(body)
 
@@ -68,7 +74,7 @@ class ImageGenerationClient:
         data = self._transport_payload(payload)
         data["prompt"] = self.edit_prompt_prefix + data["prompt"]
         with httpx.Client(timeout=timeout, headers=self.options.get("headers")) as client:
-            response = client.post(self.endpoint + "/v1/images/edits", data=data,
+            response = client.post(_api_url(self.endpoint, "/v1/images/edits"), data=data,
                                    files={"image": ("source" + suffix, source, mime)})
             if response.is_error:
                 if response.headers.get("X-Generation-Rejected") == "1":
@@ -125,7 +131,8 @@ class SGLangVideoClient:
         if not endpoint or not str(endpoint).strip():
             raise ValueError("Video API endpoint cannot be empty")
         self.endpoint = str(endpoint).rstrip("/")
-        self.options = {"headers": dict(headers)} if headers else {}
+        headers = inference_headers(self.endpoint, headers)
+        self.options = {"headers": headers} if headers else {}
 
     @staticmethod
     def _job_path(job_id):
@@ -135,7 +142,7 @@ class SGLangVideoClient:
 
     def submit(self, payload, *, timeout=3600):
         """Submit exactly once; an ambiguous timeout must not duplicate a job."""
-        response = request_json(self.endpoint + "/v1/videos", payload, timeout=timeout, **self.options)
+        response = request_json(_api_url(self.endpoint, "/v1/videos"), payload, timeout=timeout, **self.options)
         job_id = response.get("id") if isinstance(response, dict) else None
         if not isinstance(job_id, (str, int)) or not str(job_id).strip():
             raise ValueError("Video submission response has no id")
@@ -144,7 +151,7 @@ class SGLangVideoClient:
     def status(self, job_id, *, timeout=180, attempts=2):
         try:
             return request_json(
-                self.endpoint + self._job_path(job_id),
+                _api_url(self.endpoint, self._job_path(job_id)),
                 timeout=timeout, attempts=attempts, **self.options,
             )
         except RuntimeError as exc:
@@ -166,7 +173,7 @@ class SGLangVideoClient:
 
     def content(self, job_id, *, timeout=600, attempts=2):
         blob = request_bytes(
-            self.endpoint + self._job_path(job_id) + "/content",
+            _api_url(self.endpoint, self._job_path(job_id) + "/content"),
             timeout=timeout, attempts=attempts, **self.options,
         )
         if len(blob) < 32 or blob[4:8] != b"ftyp":

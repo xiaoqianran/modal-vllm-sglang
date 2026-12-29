@@ -1,6 +1,7 @@
 """Shared image/video admission gateway, with optional keyframe staging."""
 import json
 import os
+import re
 import shutil
 import threading
 import time
@@ -90,6 +91,35 @@ def prepare_request(payload, spec):
     return stage_frames(canonical)
 
 
+def tela_payload(payload, kind):
+    """Expose only the basic warm renderer, never local file or CLI options."""
+    allowed = {"prompt", "size", "seed"}
+    if kind == "video":
+        allowed.add("frames")
+    else:
+        allowed.add("response_format")
+    if payload.keys() - allowed:
+        raise ValueError("Unsupported Tela fields")
+    if not isinstance(payload.get("prompt"), str) or not payload["prompt"].strip():
+        raise ValueError("Nonempty prompt required")
+    if type(payload.get("seed")) is not int or not 0 <= payload["seed"] < 2**32:
+        raise ValueError("uint32 seed required")
+    size = payload.get("size")
+    if not isinstance(size, str) or not re.fullmatch(r"[1-9][0-9]{1,4}x[1-9][0-9]{1,4}", size):
+        raise ValueError("Expected WIDTHxHEIGHT")
+    w, h = map(int, size.split("x"))
+    if w % 32 or h % 32 or w*h > (4194304 if kind == "video" else 16777216):
+        raise ValueError("Invalid Tela dimensions")
+    if kind == "image":
+        if payload.get("response_format", "b64_json") != "b64_json":
+            raise ValueError("Only b64_json supported")
+        return dict(payload, response_format="b64_json", output_format="png", n=1)
+    frames = payload.get("frames", 124)
+    if type(frames) is not int or not 5 <= frames <= 362 or (frames - 5) % 17:
+        raise ValueError("Expected 5+17k frames")
+    return dict(payload, frames=frames, audio="generate")
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -112,6 +142,13 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _forward(self, method):
+        if SPEC.get("tela"):
+            # Modal selects the parameterized GPU pool using ?kind=image|video.
+            self.path = self.path.split("?", 1)[0]
+            if method == "GET" and not (self.path == "/health" or
+                    (SPEC["kind"] == "video" and
+                     re.fullmatch(r"/v1/videos/[A-Za-z0-9_-]+(/content)?", self.path))):
+                return self._fail(404, "Unknown Tela endpoint")
         edit = (method == "POST" and self.path == "/v1/images/edits"
                 and SPEC["kind"] == "image" and SPEC.get("enable_image_edits") is True)
         if not (edit or self.path == "/health" or self.path == "/v1/models"
@@ -143,6 +180,8 @@ class Handler(BaseHTTPRequestHandler):
                     payload = json.loads(body)
                     if not isinstance(payload, dict):
                         raise ValueError("Request must be a JSON object")
+                    if SPEC.get("tela"):
+                        payload = tela_payload(payload, SPEC["kind"])
                     if SPEC.get("frame_transport") == "keyframes":
                         payload = prepare_request(payload, SPEC)
                     if SPEC.get("image_protocol") == "omni_chat":
