@@ -49,3 +49,31 @@ installations and dependency consistency passed. FlexGEMM requires a real
 CUDA device even at import; CPU gate uses source/API inspection, not CUDA
 emulation. GPU kernel imports, behavior, performance and visual quality
 remain unverified. No GPU was allocated.
+
+## Single PRO6000 acceptance (2026-12-30)
+
+One single-use NVIDIA RTX PRO 6000 Blackwell Server Edition (95.03 GiB
+reported CUDA memory) ran native then Sage in the same resident process.
+Identical masked market input (SHA256 077daa7abf63b9fff1255e814d86893cb93b2e94430eed825c905a5269813648),
+seed 42, 1536 cascade, 12 steps, 69,323 actual tokens, two 4096x4096 PNG PBR maps.
+Six pinned CUDA wheels loaded and both complete GPU paths passed.
+
+| Metric | Native | Sage |
+| --- | ---: | ---: |
+| Generation (s) | 216.50 | 92.91 |
+| GLB postprocess/export (s) | 90.25 | 101.45 |
+| Total excluding shared load (s) | 306.76 | 194.36 |
+| Raw faces | 51,922,576 | 51,930,020 |
+| Exported faces | 1,994,069 | 1,997,231 |
+| Peak Torch allocated (GiB) | 53.94 | 53.96 |
+| Sage dispatches | 0 | 990 |
+
+Shared model load 64.06s; entire function (including receipt commits) 571.06s.
+Observed generation speedup 2.33x; complete GLB speedup 1.58x (36.6% less time).
+Both GLBs and source passed local SHA256 verification. Native ran first and
+Sage second: initial JIT, allocator and cache state confound attribution.
+This is an ordered single-pair observation, not a steady-state benchmark or
+proof of lossless output. Structural checks passed; visual parity is unproven.
+The export includes mesh remesh/simplification, UV and PBR baking; optimizing
+attention alone cannot remove that cost. Keep Sage an opt-in candidate.
+The ephemeral test app stopped, and no containers belonging to it remained.
