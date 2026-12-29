@@ -4,7 +4,7 @@ Private research-only candidate, not a production service. See [real single PRO6
 
 For the alternative Pixal3D route the native SDK runs a single Pixal3D task with Direct3D-V3 as its spatial postprocessor and SUPRA-Tex as its temporal postprocessor. This is important because WanGP carries the source object camera through the integrated mesh pipeline. No custom geometry, voxelization, decimation, UV unwrap, or texturing algorithms are introduced. No precision downgrade or network download is allowed at GPU time. Primary transformers and Qwen encoder use BF16, shared native TRELLIS.2 decoders remain upstream FP16, and native math can select FP32 where the source requires.
 
-Default CLI candidate: VecShape → Direct3D 512/1024 BF16 → SUPRA-Tex 4K PBR with the Sprint3D GPU atlas and strict all-stage CUDA-weight residency within one job. See [residency, memory bounds and validation](RESIDENCY.md); this policy has not yet passed a real-GPU run. Choose `--residency staged` for the GPU-validated offload baseline; choose `--shape-backend pixal3d --residency staged --uv-backend xatlas` for the original Pixal path.
+Default CLI candidate: VecShape → Direct3D 512/1024 BF16 → SUPRA-Tex 4K PBR with the Sprint3D GPU atlas and strict all-stage CUDA-weight residency within one job. See [residency, memory bounds and validation](RESIDENCY.md); this policy has passed one [same-input PRO6000 run](VALIDATION-RESIDENT-20261230.md). Choose `--residency staged` for the GPU-validated offload baseline; choose `--shape-backend pixal3d --residency staged --uv-backend xatlas` for the original Pixal path.
 
 - `model.candidate.json` pins four exact Hugging Face snapshots and allowed files.
 - `weight-lock.json` records the upstream SHA256 LFS object hashes and Git blob IDs.
