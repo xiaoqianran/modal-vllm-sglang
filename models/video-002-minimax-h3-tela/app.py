@@ -69,7 +69,7 @@ def request(path, data=None, timeout=1800, binary=False, method=None):
     return raw if binary else json.loads(raw)
 
 
-@app.cls(image=IMAGE, gpu="RTX-PRO-6000", memory=49152, cpu=4,
+@app.cls(image=IMAGE.add_local_python_source("runtime"), gpu="RTX-PRO-6000", memory=49152, cpu=4,
          volumes={"/volume": VOLUME}, timeout=3600, scaledown_window=60, max_containers=1)
 class H3:
     kind: str = modal.parameter()
@@ -108,8 +108,27 @@ class H3:
         self.stop()
         raise TimeoutError("Tela startup timed out")
 
+    @modal.web_server(8766, label="010-minimax-h3-tela-serve",
+                      startup_timeout=1500, requires_proxy_auth=True)
+    def serve(self):
+        import threading
+        from runtime.serving.inference_gateway import make_server
+
+        # Modal parameters select separate image and video engine pools.
+        self.http_server = make_server({"kind": self.kind, "port": 8765,
+                                        "proxy_port": 8766, "tela": True})
+        self.http_thread = threading.Thread(target=self.http_server.serve_forever, daemon=True)
+        self.http_thread.start()
+
     @modal.exit()
     def stop(self):
+        server = getattr(self, "http_server", None)
+        thread = getattr(self, "http_thread", None)
+        if server is not None:
+            if thread is not None and thread.is_alive():
+                server.shutdown()
+                thread.join(timeout=5)
+            server.server_close()
         proc = getattr(self, "proc", None)
         if proc and proc.poll() is None:
             proc.terminate()

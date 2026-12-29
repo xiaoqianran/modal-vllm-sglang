@@ -752,3 +752,57 @@ def test_invalid_basic_benchmark_count_never_prepares(monkeypatch):
     with pytest.raises(ValueError, match="count"):
         mod.main("hello", benchmark=True, count=0)
     prepare.remote.assert_not_called()
+
+
+
+@pytest.mark.parametrize("kind", ["image", "video"])
+def test_basic_http_gateway_preserves_native_engine_and_stops(monkeypatch, kind):
+    import threading
+    from types import SimpleNamespace
+    from runtime.serving import inference_gateway
+
+    stopped = threading.Event()
+    captured = []
+    events = []
+
+    class FakeServer:
+        def serve_forever(self):
+            stopped.wait(5)
+
+        def shutdown(self):
+            events.append("shutdown")
+            stopped.set()
+
+        def server_close(self):
+            events.append("close")
+
+    def make(spec):
+        captured.append(spec)
+        return FakeServer()
+
+    monkeypatch.setattr(inference_gateway, "make_server", make)
+    owner = SimpleNamespace(kind=kind)
+    raw = mod.H3._get_user_cls()
+    raw.serve._get_raw_f()(owner)
+    try:
+        assert captured == [{"kind": kind, "port": 8765, "proxy_port": 8766, "tela": True}]
+        assert owner.http_thread.is_alive()
+        assert owner.http_thread.daemon
+    finally:
+        raw.stop._get_raw_f()(owner)
+    assert events == ["shutdown", "close"]
+    assert not owner.http_thread.is_alive()
+
+
+def test_basic_http_gateway_requires_modal_proxy_auth():
+    import ast
+
+    tree = ast.parse((ROOT / "models/video-002-minimax-h3-tela/app.py").read_text(encoding="utf-8"))
+    h3 = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "H3")
+    serve = next(node for node in h3.body if isinstance(node, ast.FunctionDef) and node.name == "serve")
+    decorator = serve.decorator_list[0]
+    assert ast.unparse(decorator.func) == "modal.web_server"
+    assert decorator.args[0].value == 8766
+    options = {kw.arg: ast.literal_eval(kw.value) for kw in decorator.keywords}
+    assert options["requires_proxy_auth"] is True
+    assert options["label"] == "010-minimax-h3-tela-serve"
