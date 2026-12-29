@@ -26,12 +26,25 @@ SOURCE_HASHES = {
 _INSTALL_LOCK = threading.Lock()
 
 
-def _verify_source(completion):
-    root = Path(completion.__file__).resolve().parents[2]
+def verify_source(root):
+    """CPU-safe exact source gate; no import of native CUDA modules."""
+    root = Path(root)
     for name, expected in SOURCE_HASHES.items():
         content = (root / name).read_bytes().replace(b"\r\n", b"\n")
         if hashlib.sha256(content).hexdigest() != expected:
             raise RuntimeError(f"Unreviewed WanGP source for static K/V cache: {name}")
+    return dict(SOURCE_HASHES)
+
+
+def _verify_source(completion):
+    return verify_source(Path(completion.__file__).resolve().parents[2])
+
+
+def validate_preflight(receipt, enabled):
+    if receipt.get("supra_static_kv_enabled", False) is not enabled:
+        raise RuntimeError("CPU preflight SUPRA static K/V flag mismatch")
+    if enabled and receipt.get("supra_static_kv_source") != SOURCE_HASHES:
+        raise RuntimeError("CPU preflight SUPRA static K/V source mismatch")
 
 
 def _version(tensor):
@@ -268,6 +281,11 @@ def _install(completion, receipt, torch, memory_info, *, max_bytes, reserve, fra
     @functools.wraps(old_sample)
     def sample(model, noise, shape, prepared, *args, **kwargs):
         if model.training or torch.is_grad_enabled():
+            receipt.setdefault("supra_static_kv", []).append({
+                "backend": "native-eager", "reason": "training-or-grad-enabled",
+                "hits": 0, "misses": 0, "bypasses": 0, "hit_rate": 0.0,
+                "bytes": 0, "budget_bytes": 0, "peak_bytes": 0,
+            })
             return old_sample(model, noise, shape, prepared, *args, **kwargs)
         scope = _Cache(prepared, torch, memory_info, max_bytes, reserve, fraction, cpu_test)
         token = active.set(scope)

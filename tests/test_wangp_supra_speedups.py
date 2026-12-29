@@ -200,7 +200,7 @@ def test_training_or_grad_enabled_remains_native():
     with adapter(m,r,t):
         m.sample(model,1,None,p)
     assert sum(b.calls for b in model.blocks)==15
-    assert not r
+    assert r["supra_static_kv"][0]["reason"]=="training-or-grad-enabled"
 
 def test_exception_restores_and_frees():
     m,model,p,t=fixture(); r={}
@@ -260,3 +260,27 @@ def test_real_torch_cpu_bfloat16_numerical_if_installed():
         assert b.calls==1
     assert r["supra_static_kv"][0]["hits"]==24
     assert str(b.weight.device)=="cpu"
+
+def test_worker_thread_gets_independent_native_sample_scope():
+    from concurrent.futures import ThreadPoolExecutor
+    m,model,p,t=fixture(); r={}
+    with adapter(m,r,t):
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            worker.submit(m.sample,model,1,None,p).result()
+            worker.submit(m.sample,model,1,None,p).result()
+    assert len(r["supra_static_kv"])==2
+    assert all(x["hits"]==12 and x["misses"]==3 and x["bytes"]==0
+               for x in r["supra_static_kv"])
+
+
+def test_preflight_flag_and_source_match():
+    optim.validate_preflight({},False)
+    with pytest.raises(RuntimeError,match="flag mismatch"):
+        optim.validate_preflight({},True)
+    enabled={"supra_static_kv_enabled":True}
+    with pytest.raises(RuntimeError,match="source mismatch"):
+        optim.validate_preflight(enabled,True)
+    enabled["supra_static_kv_source"]=dict(optim.SOURCE_HASHES)
+    optim.validate_preflight(enabled,True)
+    with pytest.raises(RuntimeError,match="flag mismatch"):
+        optim.validate_preflight(enabled,False)

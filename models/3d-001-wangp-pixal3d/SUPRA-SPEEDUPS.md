@@ -21,22 +21,11 @@ In [completion.py](https://github.com/deepbeepmeep/WanGP/blob/2f8de1aa48df28b53c
 
 The admission ceiling is `min(8 GiB, 25% of measured free VRAM, free VRAM - 16 GiB)`, nonnegative. Storage bytes are conservatively counted; low-headroom rechecks happen periodically and on admission. System RAM expansion does not substitute for VRAM. For 1536 channels, one BF16 K/V pair costs approximately `6144 * observed_tokens` bytes per block. Caching 60 blocks with 10,000/20,000 observed cells costs about 3.4/6.9 GiB; larger inputs may intentionally cache only a subset. The 25-step sampler can call 60 static projections 1500 times; **at most** 1440 calls may be avoided when all 60 prefix pairs fit and native block storage remains stable. This is a call-count bound, not a measured speedup.
 
-## Minimal integration
+## Opt-in integration
 
-The module is deliberately independent so the current VecShape baseline is unaffected. A future acceptance option (e.g. `--supra-static-kv`, default false) should copy `supra_speedups.py` to `/opt/supra_speedups.py` with the already packaged runner files. CPU preflight can call the source guard using the local pinned source path (no GPU allocation). In the GPU runner after WanGP init and before submitting the job:
+The acceptance CLI now supports `--supra-static-kv`, default false. Supply the flag both for the CPU preflight and GPU execution of either shape backend. An enabled GPU run requires a matching preflight flag and source hashes; an older eager preflight remains compatible with the default. No dependencies or GPU image build commands change.
 
-```python
-from contextlib import nullcontext
-from models.supratex import completion
-from supra_speedups import static_observation_kv
-
-context = static_observation_kv(completion, receipt) if use_static_kv else nullcontext()
-with context:
-    job = session.submit_task(params)
-    # consume progress as usual, wait for job.result() inside this context
-```
-
-If the runner calls `completion.sample` directly, the same context can surround that call instead. Do not cache across jobs or change the proposed benchmark baseline. The receipt at `supra_static_kv` includes per-sample hits, misses, invalidations, bypasses, admission skips, free/peak/budget bytes, hit rate and host timing counters. Host timing is not synchronized CUDA kernel duration. End-to-end timing must come from the existing synchronized stage instrumentation.
+The GPU runner installs the adapter around both the gallery mesh postprocessing (VecShape) and native generation (Pixal3D) job paths, before submission and until `job.result()`. The wrapper creates the sample scope on the actual WanGP worker thread, not the caller thread. `receipt["supra_static_kv"]` records actual sampler hits/misses/invalidations, memory use, hit rate and host timing; a successful opt-in run must observe the sampler. Grad-enabled/training samples explicitly report an eager fallback. Host timing is not synchronized CUDA kernel duration; end-to-end timing must come from existing synchronized stage instrumentation.
 
 ## Verification
 

@@ -100,7 +100,7 @@ def _cache():
     spec=json.loads(SPEC.read_text())
     return verify_cache(spec,phase="wangp")
 
-def preflight(data,uv_backend="xatlas",shape_backend="pixal3d"):
+def preflight(data,uv_backend="xatlas",shape_backend="pixal3d",supra_static_kv=False):
     import importlib.metadata as md
     import sys
     import subprocess
@@ -123,6 +123,10 @@ def preflight(data,uv_backend="xatlas",shape_backend="pixal3d"):
     if uv_backend=="sprint3d":
         from uv_atlas import cpu_gate
         uv_gate=cpu_gate()
+    kv_source=None
+    if supra_static_kv:
+        from supra_speedups import verify_source
+        kv_source=verify_source(ROOT)
     shape_gate=None
     if shape_backend=="vecshape":
         import tempfile
@@ -134,9 +138,10 @@ def preflight(data,uv_backend="xatlas",shape_backend="pixal3d"):
             shape_gate=json.loads(output.read_text())
     return {"status":"passed","shape_backend":shape_backend,"shape_gate":shape_gate,"source":SOURCE,"input":check_image(data),"fingerprint":fingerprint,
             "uv_backend":uv_backend,"uv_gate":uv_gate,
+            "supra_static_kv_enabled":supra_static_kv,"supra_static_kv_source":kv_source,
             "direct3d":receipt,"versions":versions,"device":"cpu","gpu_session_tested":False}
 
-def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=131072,shape_backend="pixal3d"):
+def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=131072,shape_backend="pixal3d",supra_static_kv=False):
     import sys
     import subprocess
     import torch
@@ -164,6 +169,7 @@ def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=1310
     receipt={"status":"running","source":SOURCE,"input":reference,"fingerprint":actual,
              "gpu":gpu_name,"vram_bytes":int(vram_mib)*1024**2,
              "stage_events":events,"shape_backend":shape_backend,"uv_backend":uv_backend,"memory_request_mib":memory_request_mib,"cpu_request":8}
+    receipt["supra_static_kv_enabled"]=supra_static_kv
     receipt["cuda_runtime"]=torch.version.cuda
     receipt["driver"]=driver
     mem_stop=threading.Event()
@@ -291,34 +297,45 @@ def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=1310
         if shape_backend=="pixal3d": timed(supra,"_geometry","pixal3d_geometry",mesh=True)
         timed(direct,"refine_mesh","direct3d_v3_1.1_geometry",mesh=True)
         timed(supra,"_texture","supratex_4096_pbr",mesh=True)
-        if shape_backend=="vecshape":
-            original_place=supratex_main.place_mesh
-            @functools.wraps(original_place)
-            def place(*a,**kw):
-                begin=time.perf_counter()
-                result=original_place(*a,**kw)
-                receipt["silhouette_fit"]={"iou":result.iou,"yaw":result.yaw,"pitch":result.pitch,
-                    "camera_angle_x":result.camera_angle_x,"distance":result.distance,"seconds":time.perf_counter()-begin}
-                print("FIT "+json.dumps(receipt["silhouette_fit"]),flush=True)
-                return result
-            supratex_main.place_mesh=place
-            # Native gallery mesh postprocessing supports OBJ and performs native silhouette fitting.
-            job=session.submit_media_postprocessing(shape_file,spatial_upsampling="direct3d_v3",
-                    spatial_postprocessing_parameters={"direct3d_level":1024,"direct3d_max_faces":0},
-                    temporal_upsampling="supratex",
-                    temporal_postprocessing_parameters={"texture_size":4096,"texture_max_faces":0},
-                    postprocessing_reference_images=[str(p)],seed=42)
-        else:
-            params=session.get_default_settings("pixal3d")
-            params.update(settings(p))
-            job=session.submit_task(params)
-        for event in job.events.iter(timeout=0.5):
-            if event.kind=="progress":
-                data=event.data
-                print("PROGRESS",getattr(data,"phase",""),getattr(data,"current_step",None),getattr(data,"total_steps",None),flush=True)
-        result=job.result()
+        from contextlib import nullcontext
+        context=nullcontext()
+        if supra_static_kv:
+            from supra_speedups import static_observation_kv,verify_source
+            receipt["supra_static_kv_source"]=verify_source(ROOT)
+            # Install globally before queueing the job; the native sample
+            # wrapper creates/clears its cache in the actual WanGP worker.
+            context=static_observation_kv(supratex_main.completion,receipt)
+        with context:
+            if shape_backend=="vecshape":
+                original_place=supratex_main.place_mesh
+                @functools.wraps(original_place)
+                def place(*a,**kw):
+                    begin=time.perf_counter()
+                    result=original_place(*a,**kw)
+                    receipt["silhouette_fit"]={"iou":result.iou,"yaw":result.yaw,"pitch":result.pitch,
+                        "camera_angle_x":result.camera_angle_x,"distance":result.distance,"seconds":time.perf_counter()-begin}
+                    print("FIT "+json.dumps(receipt["silhouette_fit"]),flush=True)
+                    return result
+                supratex_main.place_mesh=place
+                # Native gallery mesh postprocessing supports OBJ and performs native silhouette fitting.
+                job=session.submit_media_postprocessing(shape_file,spatial_upsampling="direct3d_v3",
+                        spatial_postprocessing_parameters={"direct3d_level":1024,"direct3d_max_faces":0},
+                        temporal_upsampling="supratex",
+                        temporal_postprocessing_parameters={"texture_size":4096,"texture_max_faces":0},
+                        postprocessing_reference_images=[str(p)],seed=42)
+            else:
+                params=session.get_default_settings("pixal3d")
+                params.update(settings(p))
+                job=session.submit_task(params)
+            for event in job.events.iter(timeout=0.5):
+                if event.kind=="progress":
+                    data=event.data
+                    print("PROGRESS",getattr(data,"phase",""),getattr(data,"current_step",None),getattr(data,"total_steps",None),flush=True)
+            result=job.result()
         if not result.success:
             raise RuntimeError("; ".join(str(e) for e in result.errors))
+        if supra_static_kv and not receipt.get("supra_static_kv"):
+            raise RuntimeError("SUPRA static K/V sampler was not observed")
         choices=[Path(f) for f in result.generated_files if str(f).lower().endswith(".glb")]
         if len(choices)!=1: raise RuntimeError("Expected one generated GLB")
         dest=out/"result.glb"
