@@ -129,10 +129,58 @@ def test_batch_frozen_manifest_and_gate(tmp_path,monkeypatch):
     assert list(inputs)==["series-bookstore","series-cafe"]
     refs={name:ref for name,(_,ref) in inputs.items()}
     receipt={"inputs":refs,"shape_gate":{"input_checks":list(refs.values())}}
-    monkeypatch.setattr(batch,"validate_receipts",lambda *a:"fingerprint")
+    def staged_only(*args):
+        assert args[-1]=="staged"
+        return "fingerprint"
+    monkeypatch.setattr(batch,"validate_receipts",staged_only)
+    assert batch.RESIDENCY=="staged"
     assert batch.batch_gate(receipt,{},inputs,"workspace","main",True)=="fingerprint"
     receipt["shape_gate"]["input_checks"].reverse()
     with pytest.raises(RuntimeError,match="preprocessing"): batch.batch_gate(receipt,{},inputs,"workspace","main",True)
     entries[1]["sha256"]="bad"
     manifest.write_text(json.dumps(entries))
     with pytest.raises(ValueError,match="SHA"): batch.read_manifest(manifest,"series")
+
+
+def test_shared_receipt_gate_preserves_resident_requirements():
+    from acceptance import SOURCE,validate_receipts
+    from vecshape_runner import VECSHAPE_SOURCE,VECSHAPE_DEFAULTS,VECSHAPE_GRID
+    from uv_atlas import ATLAS_SOURCE,ATLAS_FILES
+    ref=check_image(png())
+    lock=json.loads((HERE/"weight-lock.vecshape.json").read_text())
+    audit={"status":"passed","fingerprint":"fingerprint",
+           "files":{f"{name}/{file}":{"bytes":item["size"],"sha256":item["sha256"] or "nonlfs-sha"}
+                    for name,files in lock.items() for file,item in files.items()}}
+    receipt={"status":"passed","source":SOURCE,"input":ref,"workspace":"workspace","environment":"main",
+             "shape_backend":"vecshape","uv_backend":"sprint3d","fingerprint":"fingerprint",
+             "supra_static_kv_enabled":False,
+             "uv_gate":{"source":ATLAS_SOURCE,"sha256":ATLAS_FILES["sprint_uv.py"],"fixture":{"topology_exact":True}},
+             "shape_gate":{"status":"passed","source":VECSHAPE_SOURCE,"sampling":VECSHAPE_DEFAULTS,
+                           "grid":VECSHAPE_GRID,"gpu_tested":False}}
+    def gate(residency):
+        return validate_receipts(receipt,audit,ref,"workspace","main","sprint3d","vecshape",False,residency)
+    assert gate("staged")=="fingerprint"
+    with pytest.raises(RuntimeError,match="residency policy"): gate("resident")
+    receipt["residency"]="resident"
+    with pytest.raises(RuntimeError,match="residency policy"): gate("staged")
+    with pytest.raises(RuntimeError,match="weight header"): gate("resident")
+    receipt["weight_plan"]={"selected_payload_bytes":1}
+    with pytest.raises(RuntimeError,match="residency/PLY"): gate("resident")
+    receipt["shape_gate"].update(binary_handoff={"triangle_corners_exact":True},
+                                 logical_weight_bytes={"dit":1,"decoder":1,"image_encoder":1})
+    assert gate("resident")=="fingerprint"
+
+
+def test_native_preview_contract_for_resident_and_staged(tmp_path):
+    from wangp_runner import copy_native_preview
+    for filename in ("result.glb","native-gallery-output.glb"):
+        glb=tmp_path/filename
+        with pytest.raises(RuntimeError,match="Missing native PNG"):
+            copy_native_preview(glb,tmp_path/"preview.png")
+        glb.with_suffix(".png").write_bytes(png(size=32))
+        with pytest.raises(RuntimeError,match="Invalid native preview"):
+            copy_native_preview(glb,tmp_path/"preview.png")
+        raw=png(size=512)
+        glb.with_suffix(".png").write_bytes(raw)
+        copy_native_preview(glb,tmp_path/"preview.png")
+        assert (tmp_path/"preview.png").read_bytes()==raw

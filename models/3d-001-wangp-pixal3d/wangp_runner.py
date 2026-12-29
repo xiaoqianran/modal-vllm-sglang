@@ -95,6 +95,18 @@ def inspect_glb(path,*,require_native_camera=True):
             raise ValueError("Missing geometry or native object camera")
         return {"faces":faces,"texture_sizes":sizes,"bytes":length,"sha256":digest_file(path)}
 
+def copy_native_preview(source_glb,destination):
+    """Validate and preserve the native preview from either execution path."""
+    import shutil
+    from PIL import Image
+    preview=Path(source_glb).with_suffix(".png")
+    if not preview.is_file(): raise RuntimeError("Missing native PNG preview")
+    with Image.open(preview) as im:
+        im.load()
+        if im.size!=(512,512) or im.format!="PNG":
+            raise RuntimeError("Invalid native preview")
+    shutil.copyfile(preview,destination)
+
 def _cache():
     from runtime.config.model_cache import verify_cache
     spec=json.loads(SPEC.read_text())
@@ -381,6 +393,8 @@ def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=1310
                 if resident:
                     from PIL import Image
                     from shared.mesh3d.glb import load_mesh, mesh_to_glb
+                    from shared.mesh3d.render import preview as render_preview
+                    from shared.utils.mesh_outputs import save_preview
                     from shared.attention import attention_shared_state
                     with Image.open(p) as inp, attention_shared_state():
                         ref=inp.convert("RGBA")
@@ -388,7 +402,9 @@ def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=1310
                         verify_residency("after_geometry")
                         mesh=stages.supra.texture(mesh,"supratex",reference_image=ref,texture_size=4096,max_faces=0,seed=42)
                         verify_residency("after_texture")
-                        (out/"result.glb").write_bytes(mesh_to_glb(mesh.to("cpu")))
+                        resident_glb=out/"result.glb"
+                        resident_glb.write_bytes(mesh_to_glb(mesh.to("cpu")))
+                        save_preview(render_preview(mesh).cpu(),str(resident_glb))
                 else:
                     job=session.submit_media_postprocessing(shape_file,spatial_upsampling="direct3d_v3",
                         spatial_postprocessing_parameters={"direct3d_level":1024,"direct3d_max_faces":0},
@@ -428,14 +444,7 @@ def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=1310
                        glb=inspect_glb(dest,require_native_camera=shape_backend=="pixal3d"))
         if shape_backend=="vecshape" and "silhouette_fit" not in receipt:
             raise RuntimeError("Expected native camera fitting")
-        preview=choices[0].with_suffix(".png")
-        if not preview.is_file(): raise RuntimeError("Missing native PNG preview")
-        from PIL import Image
-        with Image.open(preview) as im:
-            im.load()
-            if im.size!=(512,512) or im.format!="PNG":
-                raise RuntimeError("Invalid native preview")
-        shutil.copyfile(preview,out/"preview.png")
+        copy_native_preview(dest if resident else choices[0],out/"preview.png")
         receipt["artifacts"]={name:digest_file(out/name) for name in ("reference.png","result.glb","preview.png")}
         persist()
         return receipt

@@ -12,7 +12,7 @@ Default CLI candidate: VecShape → Direct3D 512/1024 BF16 → SUPRA-Tex 4K PBR 
 - Native precompiled FlashAttention/WGPKernels/SageGP wheels are pinned with GitHub release SHA256.
 - CPU preflight only validates dependencies, source, cache, BF16 checkpoint header and input. It cannot load the full upstream WanGP session because the module requires a CUDA device on import.
 - `weights_audit.py` performs a streaming CPU hash check.
-- On GPU, exact phases are timed with CUDA synchronization, and the final GLB must have geometry, preserved source camera, and embedded 4096² base-color and metallic/roughness maps. The per-run private receipt records actual data.
+- On GPU, exact phases are timed with CUDA synchronization, and the final GLB must have geometry and embedded 4096² base-color and metallic/roughness maps. Pixal3D preserves its source camera; VecShape uses native external-mesh silhouette fit. The staged gallery path saves WanGP's own PNG; the resident direct-handler path uses the same native preview renderer and PNG writer on its textured mesh. Both paths validate and hash the GLB and 512² preview. The per-run private receipt records actual data.
 
 Usage (an authorized Modal profile, a separate local reference and receipt):
 
@@ -43,6 +43,6 @@ The candidate remains a private, bounded SDK experiment, not a deployed HTTP end
 
 ### Serial multi-image acceptance
 
-`batch_acceptance.py` accepts a JSON list of 1–5 entries, each with a unique `id`, `path`, and exact `sha256`. Run a shared `--phase preflight` first, then pass its receipt and the matching weight audit to `--phase gpu`, with explicit `--academic-research --execute`. The CPU gate runs actual VecShape preprocessing on every frozen image while auditing model imports and headers once. One App runs individual calls serially, with a fresh single-use PRO6000 container per image; it stops allocating further calls after a failure. No auto retry or cross-image model-state caching. Native preview, reference, GLB and receipt are individually hashed. See [five-scene real acceptance](VALIDATION-COMPLEX-BATCH-20261229.md) for quality limits and alpha input contract.
+`batch_acceptance.py` accepts a JSON list of 1–5 entries, each with a unique `id`, `path`, and exact `sha256`. Run a shared `--phase preflight` first, then pass its receipt and the matching weight audit to `--phase gpu`, with explicit `--academic-research --execute`. The CPU gate runs actual VecShape preprocessing on every frozen image while auditing model imports and headers once. The batch entry explicitly keeps the tested `staged` residency policy even though the single-image CLI now defaults to resident. One App runs individual calls serially, with a fresh single-use PRO6000 container per image; it stops allocating further calls after a failure. No auto retry or cross-image model-state caching. Native preview, reference, GLB and receipt are individually hashed. See [five-scene real acceptance](VALIDATION-COMPLEX-BATCH-20261229.md) for quality limits and alpha input contract.
 
 Use `--supra-static-kv` only as an explicit experimental option: it did not produce cache hits in five real runs with this WanGP/MMGP lifecycle. The safe default is still native eager sampling.
