@@ -24,3 +24,36 @@ acceptance; repeat byte identity within engine is useful, not a cross-engine
 requirement. Design-Layer is a different model/operation.
 
 Offline: uv run python -m pytest -q tests/test_ming_design_sglang.py
+
+## Real acceptance (2026-12-29)
+
+Single RTX PRO6000 / same BF16 checkpoint, 2048x2048, 12 steps, CFG1,
+matched teacup prompt and seed42. One cold and repeated identical request
+on the same engine container; both 2048x2048 RGBA PNGs passed size and
+SHA256 readback, repeated output byte-identical. No new weight download,
+no snapshot, no VAE tiling, no CPU offload, no torch.compile.
+
+| Metric | SGLang 1.0.1 candidate | vLLM-Omni 0.34 baseline |
+| --- | ---: | ---: |
+| Engine initialization | 63.03 s | 214.41 s |
+| Startup RPC | 71.28 s | 219.05 s |
+| First native inference | 39.81 s | 16.15 s |
+| Repeated native inference | 21.28 s | 11.44 s |
+| First SDK result | 50.312 s | 21.579 s |
+| Repeated SDK result | 27.187 s | 15.046 s |
+| Sampled peak GPU memory | 68,751 MiB | 89,354 MiB |
+
+Cold-start reduction ~70.6%, but repeated inference slower. This is a
+single seed and prompt, not a varied-input throughput benchmark. SGLang
+repeated conditioning took 0.0012 s; it should not be conflated with
+new-prompt performance. Both images are essentially similar in composition
+and cup detail. Both unexpectedly include poster typography despite the
+negative wording, and SGLang typography is slightly more distorted. Pixel
+RGB mean absolute difference ~6.49/255; 256px luminance block SSIM ~0.907
+between engines, not a quality ranking. Each engine's repeat is internally
+deterministic, but engines are not bit-equivalent. No corruption; alpha
+channel retained. This fixture intentionally produced an opaque scene.
+
+Temporary test app stopped and owned GPU container list empty. The candidate
+was not deployed into production. Retain vLLM as the default until the
+service owner decides; SGLang is useful when latency to first image is primary.
