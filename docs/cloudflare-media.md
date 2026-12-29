@@ -181,11 +181,14 @@ Deployment is disabled unless all separately approved settings are supplied:
 - R2_DELIVERY_ENABLED=1
 - R2_DELIVERY_BUCKET=<dedicated private original-object bucket, not block cache>
 - R2_DELIVERY_ENDPOINT=https://<32 hex account id>.r2.cloudflarestorage.com
-- R2_DELIVERY_READER_SECRET and R2_DELIVERY_WRITER_SECRET: distinct Modal Secret
-  names containing AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY. Configure
-  least-privilege bucket-scoped reader and writer permissions; the writer
-  needs listing, multipart operations and verified readback. Both use the
-  fixed S3 endpoint, never caller-provided URLs.
+- R2_DELIVERY_READER_SECRET and R2_DELIVERY_WRITER_SECRET: Modal Secret names
+  containing AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY. Separate reader and
+  writer credentials are recommended for least privilege. To deliberately use
+  one bucket-scoped read/write credential, set both names to the same existing
+  Secret (for example, cloudflare-r2). Both processes then hold its permissions.
+  The writer needs listing, multipart operations and verified readback; neither
+  needs account-wide privileges. Both use the fixed S3 endpoint, never caller-
+  provided URLs.
 
 The operator must independently verify the bucket has public access disabled,
 set object/unfinished multipart expiry and validate provider behavior before

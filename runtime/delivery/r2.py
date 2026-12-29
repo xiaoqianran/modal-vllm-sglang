@@ -1,6 +1,6 @@
 """Optional private original-object delivery; HTTP remains the fallback.
 
-The private deployment owns separate reader/writer secrets and one bounded CPU
+The private deployment may use separate or shared secrets and one bounded CPU
 worker. No bucket, credential or service is created by importing this module.
 """
 import os
@@ -31,8 +31,8 @@ def config():
     if (not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]", bucket)
             or bucket == "modal-media-cache-1229"
             or not re.fullmatch(r"https://[a-f0-9]{32}\.r2\.cloudflarestorage\.com", endpoint)
-            or not reader or not writer or reader == writer):
-        raise ValueError("R2 delivery requires a dedicated private bucket and distinct reader/writer secrets")
+            or not reader or not writer):
+        raise ValueError("R2 delivery requires a dedicated private bucket and configured reader/writer secrets")
     return {"R2_DELIVERY_ENABLED": "1", "R2_DELIVERY_BUCKET": bucket,
             "R2_DELIVERY_ENDPOINT": endpoint, "R2_DELIVERY_READER_SECRET": reader,
             "R2_DELIVERY_WRITER_SECRET": writer}

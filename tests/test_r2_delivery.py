@@ -1,4 +1,5 @@
 from hashlib import sha256
+import pytest
 from unittest.mock import MagicMock
 from fastapi.testclient import TestClient
 
@@ -110,7 +111,7 @@ def test_changed_record_does_not_publish(monkeypatch, tmp_path):
     assert not any(key[0] == "ready" for key in registry)
 
 
-def test_config_default_and_distinct_secret_boundary(monkeypatch):
+def test_config_default_and_shared_or_distinct_secrets(monkeypatch):
     monkeypatch.delenv("R2_DELIVERY_ENABLED", raising=False)
     assert r2.config() is None
     assert r2.deployment_options(MagicMock(), MagicMock()) == {}
@@ -120,30 +121,33 @@ def test_config_default_and_distinct_secret_boundary(monkeypatch):
     monkeypatch.setenv("R2_DELIVERY_READER_SECRET", "read")
     monkeypatch.setenv("R2_DELIVERY_WRITER_SECRET", "write")
     assert r2.config()["R2_DELIVERY_BUCKET"] == BUCKET
-    monkeypatch.setenv("R2_DELIVERY_WRITER_SECRET", "read")
-    import pytest
+    monkeypatch.setenv("R2_DELIVERY_READER_SECRET", "cloudflare-r2")
+    monkeypatch.setenv("R2_DELIVERY_WRITER_SECRET", "cloudflare-r2")
+    assert r2.config()["R2_DELIVERY_READER_SECRET"] == r2.config()["R2_DELIVERY_WRITER_SECRET"]
+    monkeypatch.delenv("R2_DELIVERY_WRITER_SECRET")
     with pytest.raises(ValueError):
         r2.config()
 
 
-def test_opt_in_registers_one_bounded_cpu_worker(monkeypatch):
+@pytest.mark.parametrize("read,write", [("read", "write"), ("cloudflare-r2", "cloudflare-r2")])
+def test_opt_in_registers_one_bounded_cpu_worker(monkeypatch, read, write):
     import modal
     monkeypatch.setenv("R2_DELIVERY_ENABLED", "1")
     monkeypatch.setenv("R2_DELIVERY_BUCKET", BUCKET)
     monkeypatch.setenv("R2_DELIVERY_ENDPOINT", ENDPOINT)
-    monkeypatch.setenv("R2_DELIVERY_READER_SECRET", "read")
-    monkeypatch.setenv("R2_DELIVERY_WRITER_SECRET", "write")
+    monkeypatch.setenv("R2_DELIVERY_READER_SECRET", read)
+    monkeypatch.setenv("R2_DELIVERY_WRITER_SECRET", write)
     app, image, source = MagicMock(), MagicMock(), MagicMock()
     app.name = "modal-vllm-sglang-tasks"
     monkeypatch.setattr(modal.Volume, "from_name", MagicMock(return_value=source))
     monkeypatch.setattr(modal.Secret, "from_name", MagicMock(side_effect=lambda name, **kw: name))
     options = r2.deployment_options(app, image)
-    assert options["secrets"] == ["read"]
+    assert options["secrets"] == [read]
     app.function.assert_called_once()
     args = app.function.call_args.kwargs
     assert args["cpu"] == .5 and args["min_containers"] == 0
     assert args["max_containers"] == 1 and args["timeout"] == 600
-    assert args["secrets"] == ["write"] and "gpu" not in args
+    assert args["secrets"] == [write] and "gpu" not in args
     source.with_mount_options.assert_called_once_with(read_only=True, sub_path="/inference")
 
 
