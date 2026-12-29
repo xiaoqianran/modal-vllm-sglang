@@ -64,7 +64,7 @@ def _signature(tensor):
     )
 
 
-def _weights(block):
+def _weights(block, stats=None):
     # Include every registered parameter/buffer, not just the currently
     # known K/V projections. Unknown versions fail closed; MMGP changing
     # tensor identity, dtype, address, device or version invalidates reuse.
@@ -74,8 +74,12 @@ def _weights(block):
             signature = _signature(tensor)
             ref = weakref.ref(tensor)
         except (RuntimeError, TypeError, AttributeError):
+            if stats is not None:
+                stats["weight_signature_unavailable"] += 1
             return None
         if signature[1] is None:
+            if stats is not None:
+                stats["weight_version_unavailable"] += 1
             return None
         refs.append(ref)
         signatures.append(signature)
@@ -134,6 +138,8 @@ class _Cache:
             "free_vram_min_bytes": free, "peak_bytes": 0, "bytes": 0,
             "hits": 0, "misses": 0, "bypasses": 0, "budget_skips": 0,
             "invalidations": 0, "headroom_evictions": 0,
+            "weight_signature_unavailable": 0, "weight_version_unavailable": 0,
+            "result_guard_failed": 0, "weights_changed_during_projection": 0,
             "projection_host_seconds": 0.0, "lookup_host_seconds": 0.0,
             "inference_input_versions_unavailable": sum(s[1] is None for s in self.input_signatures),
         }
@@ -199,7 +205,7 @@ class _Cache:
             self.stats["lookup_host_seconds"] += time.perf_counter() - start
             return self._native(original, block, args)
 
-        weights = _weights(block)
+        weights = _weights(block, self.stats)
         execution = (
             self.torch.is_inference_mode_enabled(),
             self.torch.is_autocast_enabled(self.device.type),
@@ -235,10 +241,12 @@ class _Cache:
             or result[0].shape != result[1].shape
             or result[0].shape[0] != 1 or result[0].shape[1] != len(self.inputs[0])
         ):
+            self.stats["result_guard_failed"] += 1
             self.disabled_blocks.add(key)
             return result
-        after = _weights(block)
+        after = _weights(block, self.stats)
         if after is None or not _same_weights(weights, after):
+            self.stats["weights_changed_during_projection"] += 1
             self.stats["invalidations"] += 1
             self.disabled_blocks.add(key)
             return result

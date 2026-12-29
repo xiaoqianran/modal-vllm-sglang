@@ -167,6 +167,8 @@ def test_versionless_weight_fails_closed_but_pinned_inference_inputs_work():
     s=r["supra_static_kv"][0]
     assert s["hits"]==6 and s["bypasses"]==3
     assert s["inference_input_versions_unavailable"]==3
+    assert s["weight_version_unavailable"]==1
+    assert s["result_guard_failed"]==0
 
 
 def test_gpu_budget_math_no_cuda_fixture():
@@ -284,3 +286,31 @@ def test_preflight_flag_and_source_match():
     optim.validate_preflight(enabled,True)
     with pytest.raises(RuntimeError,match="flag mismatch"):
         optim.validate_preflight(enabled,False)
+
+@pytest.mark.parametrize("reason", ["weight_signature_unavailable", "result_guard_failed", "weights_changed_during_projection"])
+def test_disabled_block_receipt_explains_first_rejection(reason):
+    m, model, p, t = fixture()
+    block = model.blocks[0]
+    if reason == "weight_signature_unavailable":
+        def unavailable():
+            raise RuntimeError("signature unavailable")
+        block.weight.data_ptr = unavailable
+    else:
+        original = m.Block.observation_kv
+        def changed(self, *args):
+            result = original(self, *args)
+            if self is block:
+                if reason == "result_guard_failed":
+                    result[0].dtype = "fp16"
+                else:
+                    self.weight.version += 1
+            return result
+        m.Block.observation_kv = changed
+    expected = m.sample(model, 1, None, p, steps=4)
+    receipt = {}
+    with adapter(m, receipt, t):
+        assert m.sample(model, 1, None, p, steps=4) == expected
+    stats = receipt["supra_static_kv"][0]
+    assert stats[reason] == 1
+    assert stats["bypasses"] == 3 and stats["hits"] == 6
+    assert stats["bytes"] == 0
