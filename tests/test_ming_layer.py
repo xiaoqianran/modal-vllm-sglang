@@ -1,0 +1,108 @@
+"""Offline SGLang Ming layer request and artifact contracts; no cloud/GPU."""
+import base64
+import hashlib
+import importlib.util
+import io
+from pathlib import Path
+
+import httpx
+import pytest
+from PIL import Image
+
+from runtime.config.catalog import catalog
+from runtime.config.model_spec import validate
+from runtime.serving.ming_layer import decode_layers, decompose_http, kernel_cache_env, request_fields, store_layers
+from runtime.utils.files import read_json
+
+ROOT = Path(__file__).resolve().parents[1]
+FOLDER = ROOT / "models/image-003-ming-image-design-layer-sglang"
+
+
+def png(mode="RGBA", value=(255, 0, 0, 80), size=(12, 8)):
+    value = Image.new(mode, size, value)
+    data = io.BytesIO()
+    value.save(data, format="PNG")
+    return data.getvalue()
+
+
+def response(*images):
+    return {"data": [{"b64_json": base64.b64encode(image).decode()} for image in images]}
+
+
+def test_multipart_order_and_rgba_roundtrip(tmp_path):
+    src, first, second = png(), png(value=(0, 0, 255, 127)), png(value=(0, 255, 0, 255))
+    fields = request_fields("Layer 1: blue. Layer 2: green.", 2, 512, 42)
+    def handler(req):
+        assert req.method == "POST"
+        assert req.url == httpx.URL("http://127.0.0.1:30000/v1/images/edits")
+        body = req.read()
+        assert b'name="num_layers"\r\n\r\n2\r\n' in body
+        assert b'name="n"\r\n\r\n1\r\n' in body
+        assert b'name="size"\r\n\r\n512x512\r\n' in body
+        assert b'name="response_format"\r\n\r\nb64_json\r\n' in body
+        assert src in body
+        return httpx.Response(200, json=response(first, second))
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        layers = decompose_http(30000, src, fields, timeout=1, client=client)
+    assert [item[0] for item in layers] == [first, second]
+    out = tmp_path / "output"
+    manifest = store_layers(out, layers, receipt={"path": "/model-results/ming-design-layer/run"})
+    assert manifest["order"] == "front-to-back"
+    assert sorted(p.name for p in out.iterdir()) == ["layer_01.png", "layer_02.png", "manifest.json"]
+    for name, content, entry, alpha in zip(("layer_01.png", "layer_02.png"), (first, second), manifest["layers"], (127, 255)):
+        assert (out / name).read_bytes() == content
+        assert entry["sha256"] == hashlib.sha256(content).hexdigest()
+        assert entry["mode"] == "RGBA"
+        with Image.open(out / name) as im:
+            assert im.getpixel((0, 0))[-1] == alpha
+    assert read_json(out / "manifest.json") == manifest
+    with pytest.raises(FileExistsError):
+        store_layers(out, layers, receipt={})
+
+
+@pytest.mark.parametrize("body", [
+    {"data": []}, {"data": [{"b64_json": "bad!"}, {"b64_json":"bad!"}]},
+    response(png()), response(png(), png(mode="RGB", value=(0,0,0))),
+    response(png(), png(size=(12, 9))), response(png(), png(), png()),
+])
+def test_incomplete_or_invalid_response(body):
+    with pytest.raises((ValueError, TypeError)):
+        decode_layers(body, 2)
+
+
+@pytest.mark.parametrize("args", [
+    ("", 0, 512, 42), ("", 1, 513, 42), ("", 2, 512, -1),
+    ("Decompose this image into 3 layers.", 2, 512, 42),
+    ("Number of layers: 3", 2, 512, 42),
+])
+def test_request_constraints(args):
+    with pytest.raises(ValueError):
+        request_fields(*args)
+
+
+def test_manifest_app_lock_and_default():
+    spec = validate(read_json(FOLDER / "model.candidate.json"))
+    assert spec["gpu"] == "RTX-PRO-6000"
+    assert spec["memory_snapshot"] == "off"
+    assert spec["uv_only_binary"] is True
+    lock = (ROOT / "runtime/serving/locks" / spec["uv_requirements"]).read_text()
+    assert "sglang==1.0.1" in lock and "torch==2.15.0+cu134" in lock
+    assert "flashinfer_jit_cache_sm120f-0.7.7%2Bcu134" in lock
+    assert "diffusers==0.37.0" in lock
+    assert catalog("image-003")["directory"] == "image-003-ming-image-design"
+    module = importlib.util.spec_from_file_location("ming_layer_app", FOLDER / "app.py")
+    app = importlib.util.module_from_spec(module)
+    module.loader.exec_module(app)
+    assert app.app.name == "008-ming-image-design-layer"
+
+
+def test_kernel_cache_recipe_and_hardware_isolation():
+    spec = validate(read_json(FOLDER / "model.candidate.json"))
+    identity = dict(spec_hash="spec", gpu_name="RTX PRO 6000", driver_version="driver",
+                    cpu_model="cpu", cpu_flags_hash="flags")
+    original = kernel_cache_env(spec, identity, "recipe")
+    assert len(set(original.values())) == 6
+    assert original == kernel_cache_env(spec, identity, "recipe")
+    assert original != kernel_cache_env(spec, identity, "other")
+    assert original != kernel_cache_env(spec, identity | {"gpu_name":"H200"}, "recipe")
+    assert not kernel_cache_env(spec, identity | {"cpu_flags_hash":None}, "recipe")
