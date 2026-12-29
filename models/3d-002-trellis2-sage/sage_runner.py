@@ -112,10 +112,14 @@ def env_only():
     if result["cuda_available"]: raise RuntimeError("CPU gate allocated GPU")
     return {"status":"passed","environment_gate":result,"gpu_tested":False}
 
-def preflight(data, spec, lock):
+def preflight(data, spec, lock, export_ab=False):
     gate=env_only()
     paths,fp=cached(spec,lock,audit=True)
     config(paths)
+    if export_ab:
+        from uv_atlas import cpu_gate
+        from export_pair import verify_export_source
+        gate["export_gate"]={"ovoxel_source":verify_export_source(),"atlas":cpu_gate()}
     return {**gate,"fingerprint":fp,"input":image_info(data),"settings":SETTINGS,
             "weight_hashes":{e["root"]+"/"+e["name"]:e["sha256"] for e in lock}}
 
@@ -132,6 +136,13 @@ def run_gpu(run_id,data,spec,lock,gate):
     from runtime.utils.files import atomic_json
     from wangp_runner import inspect_glb
 
+    export_ab = bool(gate.get("export_gate"))
+    if export_ab:
+        from export_pair import verify_export_source, run_pair
+        from uv_atlas import ATLAS_SOURCE,load_atlas
+        if (gate["export_gate"]["ovoxel_source"]!=verify_export_source() or
+            gate["export_gate"]["atlas"]["source"]!=ATLAS_SOURCE): raise RuntimeError("Export gate mismatch")
+        load_atlas()
     evidence=environment_gate()
     if not evidence["cuda_available"] or evidence["versions"]!=gate["environment_gate"]["versions"]:
         raise RuntimeError("Environment mismatch")
@@ -173,7 +184,8 @@ def run_gpu(run_id,data,spec,lock,gate):
                 return old_sage(*args,**kwargs)
             sageattention.sageattn=observed
             try:
-                for profile in SETTINGS["profiles"]:
+                names=["reference.png"]
+                for profile in (("sage",) if export_ab else SETTINGS["profiles"]):
                     torch.cuda.reset_peak_memory_stats()
                     pipe.configure_profile(profile,pipeline_type=SETTINGS["pipeline"])
                     if pipe.enable_faster or pipe.low_vram:
@@ -195,12 +207,20 @@ def run_gpu(run_id,data,spec,lock,gate):
                         raise RuntimeError("Wrong Sage kernel dispatch")
                     del latents
                     mesh=meshes[0]; raw_faces=len(mesh.faces)
+                    if export_ab:
+                        receipt["experiment"]="export-uv"
+                        receipt["runs"].append({"profile":profile,"actual_resolution":actual,
+                            "tokens":tokens,"generation_seconds":generated-t,"sage_calls":dispatch[0]})
+                        persist()
+                        names.extend(run_pair(mesh,out,SETTINGS,receipt,persist))
+                        break
                     mesh.simplify(16777216)
                     glb=to_glb(vertices=mesh.vertices,faces=mesh.faces,attr_volume=mesh.attrs,
                         coords=mesh.coords,attr_layout=mesh.layout,voxel_size=mesh.voxel_size,
                         aabb=[[-.5,-.5,-.5],[.5,.5,.5]],decimation_target=SETTINGS["faces"],
                         texture_size=SETTINGS["texture_size"],remesh=SETTINGS["remesh"],verbose=True)
                     filename=profile+".glb"
+                    names.append(filename)
                     glb.export(str(out/filename),extension_webp=False)
                     torch.cuda.synchronize()
                     ended=time.perf_counter()
@@ -214,8 +234,9 @@ def run_gpu(run_id,data,spec,lock,gate):
                     gc.collect(); torch.cuda.empty_cache()
                     persist()
             finally: sageattention.sageattn=old_sage
-        receipt.update(status="passed",total_seconds=time.perf_counter()-start,
-            artifacts={n:digest(out/n) for n in ("reference.png","native.glb","sage.glb")})
+        accepted=not export_ab or receipt["export_ab"]["sampled_quality_gate"]
+        receipt.update(status="passed" if accepted else "candidate_rejected",total_seconds=time.perf_counter()-start,
+            artifacts={n:digest(out/n) for n in names})
         persist();return receipt
     except BaseException as exc:
         receipt.update(status="failed",error=str(exc),total_seconds=time.perf_counter()-start)

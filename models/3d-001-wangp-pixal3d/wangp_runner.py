@@ -67,7 +67,7 @@ def check_direct3d(path):
         raise ValueError("Direct3D V3 1.1 repack SHA256 mismatch")
     return {"sha256":DIRECT3D_SHA,"tensors":len(keys)}
 
-def inspect_glb(path,*,require_native_camera=True):
+def inspect_glb(path,*,require_native_camera=True,expected_pbr_maps=None):
     from PIL import Image
     with Path(path).open("rb") as f:
         magic, version, length=struct.unpack("<4sII",f.read(12))
@@ -88,6 +88,10 @@ def inspect_glb(path,*,require_native_camera=True):
             f.seek(base+view.get("byteOffset",0))
             with Image.open(io.BytesIO(f.read(view["byteLength"]))) as img:
                 img.load(); sizes.append(list(img.size))
+                if expected_pbr_maps is not None:
+                    import numpy as np
+                    if img.format!="PNG" or not np.array_equal(np.asarray(img),expected_pbr_maps[len(sizes)-1]):
+                        raise ValueError("Exported PBR pixels differ from baked map: "+name)
         if sizes != [[4096,4096],[4096,4096]]:
             raise ValueError("PBR export is not 4096虏")
         faces=sum(doc["accessors"][p["indices"]]["count"]//3 for m in doc["meshes"] for p in m["primitives"] if p.get("mode",4)==4)

@@ -5,6 +5,8 @@ WanGP native PBR route is unchanged. Source pinned to Archerkattri/fast-trellis2
 8641f9e3a30e5e95035ddc4ed7cd6da9adda720d. This is the native unified pipeline,
 not an attention patch on WanGP's separate geometry/texturing workflow.
 
+The [same-mesh export UV benchmark](EXPORT-UV.md) is separately opt-in; it does not alter inference or export defaults.
+
 ## Fidelity and reproducibility
 
 - Original Microsoft BF16 flow files, native FP16 decoders, official DINOv3.
