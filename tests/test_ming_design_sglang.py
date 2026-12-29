@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_candidate_exact_model_weight_cache_and_quality():
     legacy = validate(json.loads((ROOT / "models/image-003-ming-image-design/model.json").read_text()))
     layer = validate(json.loads((ROOT / "models/image-003-ming-image-design-layer-sglang/model.candidate.json").read_text()))
-    spec = validate(json.loads((ROOT / "models/image-003-ming-image-design-sglang/model.candidate.json").read_text()))
+    spec = validate(json.loads((ROOT / "models/image-003-ming-image-design-sglang/model.json").read_text()))
     assert spec["model"] == legacy["model"]
     assert spec["revision"] == legacy["revision"] == REVISION
     assert cache_directory(spec) == cache_directory(legacy)
@@ -27,6 +27,8 @@ def test_candidate_exact_model_weight_cache_and_quality():
     assert spec["gpu"] == "RTX-PRO-6000"
     assert spec["memory_snapshot"] == "off"
     assert catalog("image-003")["directory"] == "image-003-ming-image-design"
+    assert catalog("image-003", profile="sglang")["directory"] == "image-003-ming-image-design-sglang"
+    assert catalog("image-003", profile="vllm")["directory"] == "image-003-ming-image-design"
 
 
 def test_reject_wrong_checkpoint(tmp_path):

@@ -18,8 +18,10 @@ Upstream:
 
 The SGLang native sampler preserves official CPU RNG, BF16 plus float32
 latent stream, CFG1, 12 steps, 2048x2048, PNG RGBA. The model is a private,
-separately deployable candidate and not added to the default generic catalog
-until actual acceptance. Test matched prompt and seed42 from prior Design
+separately deployable optional engine profile in the generic catalog.
+Use `uv run python run.py inspect image-003 --profile sglang`; the short
+selector without a profile retains vLLM. Deployment is explicitly opt-in via
+`uv run python run.py deploy image-003 --profile sglang --dry-run`. Test matched prompt and seed42 from prior Design
 acceptance; repeat byte identity within engine is useful, not a cross-engine
 requirement. Design-Layer is a different model/operation.
 

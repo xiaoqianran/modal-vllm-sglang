@@ -10,6 +10,8 @@ def engine_name(spec):
             and argv[1] == "MODEL_PATH={model_path}" and argv[2:5] == ["python", "-m", "sash.server"]):
         return "sash"
     executable = PurePosixPath(argv[0]).name
+    if argv[:3] == ["python", "-m", "runtime.engines.ming_design_launcher"]:
+        return "sglang"
     if executable in {"basalt", "vllm", "sglang"}:
         return executable
     if len(argv) >= 3 and argv[1] == "-m":
