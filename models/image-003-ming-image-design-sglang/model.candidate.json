@@ -1,0 +1,137 @@
+{
+  "volume_name": "model-store",
+  "revision": "3538f4c311cf8f5256d631ddb7f47793f741aa2e",
+  "gpu": "RTX-PRO-6000",
+  "cpu": 4,
+  "max_inputs": 1,
+  "max_containers": 1,
+  "buffer_containers": 0,
+  "memory": 98304,
+  "port": 30000,
+  "proxy_port": 30020,
+  "timeout": 1080,
+  "startup_timeout": 900,
+  "scaledown_window": 15,
+  "memory_snapshot": "off",
+  "service": "ming-design-sglang",
+  "app_name": "008-ming-image-design-sglang",
+  "operation": "t2i",
+  "operations": {
+    "t2i": {
+      "inputs": {
+        "prompt": "string"
+      }
+    }
+  },
+  "kind": "image",
+  "enable_image_edits": false,
+  "model": "inclusionAI/Ming-Image-0.2-Design",
+  "image": "debian_slim",
+  "uv_packages": [
+    "sglang[diffusion]==1.0.1",
+    "torch==2.15.0+cu134"
+  ],
+  "command": [
+    "python",
+    "-m",
+    "runtime.engines.ming_design_launcher",
+    "{model_path}",
+    "{port}"
+  ],
+  "defaults": {
+    "size": "2048x2048",
+    "num_inference_steps": 12,
+    "guidance_scale": 1.0,
+    "response_format": "b64_json",
+    "output_format": "png",
+    "generator_device": "cpu"
+  },
+  "options": {
+    "size": {
+      "type": "string",
+      "enum": [
+        "1024x1024",
+        "2048x2048",
+        "2560x1440",
+        "2432x1824",
+        "1664x2496"
+      ]
+    },
+    "num_inference_steps": {
+      "type": "integer",
+      "enum": [
+        12
+      ]
+    }
+  },
+  "cache": {
+    "mode": "hf",
+    "allow_patterns": [
+      "config.json",
+      "mllm/*",
+      "mlp/*",
+      "connector/*",
+      "scheduler/*",
+      "transformer/*",
+      "vae/*"
+    ],
+    "required_files": [
+      "config.json",
+      "mllm/*.safetensors",
+      "mlp/model.safetensors",
+      "connector/*.safetensors",
+      "scheduler/scheduler_config.json",
+      "transformer/*.safetensors",
+      "vae/*.safetensors"
+    ]
+  },
+  "endpoint_label": "008-ming-image-design-sglang-serve",
+  "modal_class": "Model",
+  "service_directory": "008-ming-image-design-sglang",
+  "python_version": "3.12",
+  "uv_torch_backend": "cu134",
+  "uv_requirements": "sglang-1.0.1-diffusion-cu134.txt",
+  "uv_only_binary": true,
+  "build_commands": [
+    "/.uv/uv pip install --python $(command -v python) --no-deps --require-hashes 'flashinfer-jit-cache @ https://github.com/flashinfer-ai/flashinfer/releases/download/v0.7.7/flashinfer_jit_cache-0.7.7%2Bcu134-cp39-abi3-manylinux_2_28_x86_64.whl#sha256=e0e7fbb00a6bff5eeb5c77449c05df5096e250f7258ce6589e1b064b226eeb7b'",
+    "set -e; CUDA_ROOT=/usr/local/lib/python3.12/site-packages/nvidia/cu13; test -x \"$CUDA_ROOT/bin/nvcc\"; test -f \"$CUDA_ROOT/lib/libcudart.so.13\"; test -e \"$CUDA_ROOT/lib64\" || ln -s lib \"$CUDA_ROOT/lib64\"; test -e \"$CUDA_ROOT/lib/libcudart.so\" || ln -s libcudart.so.13 \"$CUDA_ROOT/lib/libcudart.so\"",
+    "python -c \"import importlib.metadata as m, importlib.util as u; from pathlib import Path; import diffusers, sglang.multimodal_gen, flashinfer_jit_cache; assert m.version('sglang') == '1.0.1'; assert m.version('flashinfer-jit-cache') == '0.7.7+cu134'; assert any('120f' in x.provider_id for x in flashinfer_jit_cache.get_jit_cache_providers()); assert m.version('flashinfer-jit-cache-sm120f') == '0.7.7+cu134'; assert m.version('flashinfer-cubin') == '0.7.7'; p=Path(u.find_spec('sglang').origin).parent; assert (p/'multimodal_gen/runtime/pipelines/ming_image_pipeline.py').is_file()\""
+  ],
+  "env": {
+    "CUDA_HOME": "/usr/local/lib/python3.12/site-packages/nvidia/cu13",
+    "SGLANG_EXTERNAL_MODEL_PACKAGE": "runtime.engines.ming_design_registration"
+  },
+  "resolution_profiles": {
+    "1k": {
+      "1:1": [
+        1024,
+        1024
+      ]
+    },
+    "2k": {
+      "1:1": [
+        2048,
+        2048
+      ],
+      "16:9": [
+        2560,
+        1440
+      ],
+      "4:3": [
+        2432,
+        1824
+      ],
+      "2:3": [
+        1664,
+        2496
+      ]
+    }
+  },
+  "apt_packages": [
+    "ffmpeg",
+    "g++",
+    "libgl1",
+    "libglib2.0-0"
+  ],
+  "cache_directory": "/data/models/ming-design"
+}
