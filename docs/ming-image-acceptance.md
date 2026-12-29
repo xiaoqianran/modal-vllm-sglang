@@ -59,3 +59,36 @@ CPU image construction and one bounded real device smoke test are separate
 acceptance stages; passing offline fixtures alone does not establish GPU support.
 For subsequent cold-start cache benefits, measure fresh containers independently;
 no cross-container speedup is asserted here.
+
+## Design-Layer native quality bucket acceptance
+
+The official author CLI defaults to a 1024 working bucket for decomposition.
+SGLang 1.0.1 uses the native aspect buckets and restores input aspect; 512
+remains the explicit lower-resolution option. On 2026-12-29, one additional
+approved single RTX PRO 6000 app ran all three two-layer tests in the same
+container using the verified BF16 wheel image, 12 steps and native CFG 2.
+
+| Fixture / working bucket | Output canvas | Inference | SDK RPC | Composite MAE at source resolution |
+| --- | --- | ---: | ---: | ---: |
+| Fine-detail square / 1024 | 1024x1024 | 43.128 s | 138.468 s | 2.419 / 255 |
+| Different rectangular source / 1024 | 1152x864 | 29.099 s | 34.610 s | 1.305 / 255 |
+| Same square / 512 | 512x512 | 10.381 s | 16.375 s | 3.261 / 255 |
+
+Engine initialization was 81.901 s. Peak sampled VRAM was 63,346 MiB
+(61.86 GiB). The distinct rectangular call changed input, prompt and seed;
+the encoder stage took 0.912 s rather than the repeated-conditioning cache hit.
+Its new denoise shape still included first-use overhead. The matched square
+comparison held source, prompt and seed constant, composited front-to-back and
+rescaled the 512 output with Lanczos to the 1024 source for MAE measurement.
+The 1024 reconstruction error was 25.8% lower on this synthetic fixture only.
+All six ordered RGBA files passed SHA256 readback and alpha validation.
+There was no source build; only an environment layer rebuilt in 8.00 s.
+
+No approximation flags, quantization, offload, or VAE tiling were enabled.
+The existing native BF16 eager path automatically fuses eligible norm,
+scale and residual operations. The SGLang default numerical policy enables
+cuDNN TF32 and BF16 reduced-precision reductions; this test did not assert
+strict FP32 reduction equivalence. Exact prompt conditioning reuse remains
+enabled. Breakable CUDA graphs and direct GPU weight loading are separate
+candidate optimizations that require a measured quality/speed/VRAM comparison
+on this checkpoint and hardware, not silently enabled in the default.
