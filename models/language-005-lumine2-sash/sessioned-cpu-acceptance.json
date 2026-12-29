@@ -1,0 +1,59 @@
+{
+  "app": "lumine-session-cpu-probe-1229-136addff",
+  "sdk": "1.7.1",
+  "checks": [
+    {
+      "label": "no_token_rejected",
+      "ok": true,
+      "status": 401
+    },
+    {
+      "label": "first_spoof_rejected_or_overwritten",
+      "ok": true,
+      "status": 200,
+      "injected_matches": true
+    },
+    {
+      "label": "honest_a",
+      "ok": true,
+      "status": 200
+    },
+    {
+      "label": "duplicate_spoof_rejected_or_overwritten",
+      "ok": true,
+      "status": 200
+    },
+    {
+      "label": "header_alone_rejected",
+      "ok": true,
+      "status": 401
+    },
+    {
+      "label": "invalid_token_rejected",
+      "ok": true,
+      "status": 401
+    },
+    {
+      "label": "a_writes_state",
+      "ok": true,
+      "status": 200
+    },
+    {
+      "label": "a_reconnect_same_instance",
+      "ok": true,
+      "status": 200
+    },
+    {
+      "label": "terminated_a_rejected",
+      "ok": true,
+      "status": 404
+    },
+    {
+      "label": "b_refused_or_fresh",
+      "ok": true,
+      "status": 409,
+      "reused_refused": true
+    }
+  ],
+  "ok": true
+}

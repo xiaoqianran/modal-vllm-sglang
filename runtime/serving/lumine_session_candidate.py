@@ -47,7 +47,6 @@ def wait_for_listen(process, port, *, timeout):
     raise TimeoutError("SASH port did not become ready")
 
 
-@modal.sessioned()
 class SessionedSash:
     @modal.enter()
     def start(self):
@@ -97,5 +96,5 @@ def create_candidate(config_path):
         unauthenticated=False, restrict_modal_access=True,
         enable_memory_snapshot=False,
         serialized=False,
-    )(SessionedSash)
+    )(modal.sessioned()(SessionedSash))
     return app, server

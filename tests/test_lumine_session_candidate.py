@@ -196,3 +196,15 @@ def test_actual_sdk_registration_and_explicit_opt_in(monkeypatch):
     result = runpy.run_path(str(script))
     assert isinstance(result["app"], modal.App)
     assert isinstance(result["SessionedSash"], modal.Server)
+
+
+def test_remote_import_keeps_native_classes_callable(monkeypatch):
+    import inspect
+    import modal
+    import runpy
+    monkeypatch.delenv("LUMINE_CPU_PROBE_APP", raising=False)
+    monkeypatch.setattr(modal, "is_local", lambda: False)
+    result = runpy.run_path(str(ROOT / "tools/lumine_session_cpu_probe.py"))
+    assert inspect.isclass(result["Probe"])
+    assert "app" not in result
+    assert inspect.isclass(candidate.SessionedSash)

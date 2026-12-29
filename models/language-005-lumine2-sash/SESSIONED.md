@@ -1,6 +1,6 @@
 # Lumine2 Sessioned Server / GPU Snapshot 评估
 
-状态：**实验候选，默认禁用；无线上部署、无新 GPU 运行。** 现有
+状态：**实验候选，默认禁用；已完成真实 CPU 会话安全门槛，无生产部署、无新 GPU 运行。** 现有
 `sash-portable` / `sash-wheels` / `sash-source` 和 `run.py`
 入口完全不变。新部署继续推荐已真实验收的 wheels direct HTTP 配方。
 
@@ -41,7 +41,7 @@ KV 和上下文统计。故仅在 session 转移时调用 /reset 不足以证明
   ID 或游戏历史打进守卫日志。
 - **此守卫信任已认证的 Modal Sessioned ingress 注入的 ID，不是独立认证机制。**
   若绕过 ingress 直接访问进程，任意请求头不具备身份认证能力。
-  必须先通过 CPU 云端试验验证代理覆盖/去除客户端伪造头；本地模拟不能证明此点。
+  已通过下方 CPU 云端试验验证代理覆盖客户端伪造头；本地模拟不能证明此点。
 - **旧 session 结束不表示容器被销毁**：Modal 可能将下一 session 分配给旧容器。
   旧容器永远拒绝新 owner；下一 session 可能已经成功建立却收取 409。
   这是安全优于可用性的明确取舍，不是可自动复用的多用户产品。
@@ -72,7 +72,7 @@ PC2 本轮使用真 SDK 1.7.1 + modal-benchmark 1.5.6，26/26 离线测试通过
 或会话 token 写入代码、URL、日志；不使用不安全的本地转发来适配旧客户端。**
 此处不提供自动分配 GPU 的 CLI 路径。
 
-### CPU 云端验收门槛（尚未执行；需要短时独立 App）
+### CPU 云端验收门槛（已通过；短时独立 App）
 
 先使用完全合成的状态 ASGI fixture 加同一 middleware，CPU-only
 Sessioned Server，min=0、max=1、max_concurrency=1、独立唯一 App。
@@ -122,3 +122,44 @@ SASH warmup 中涉及 CUDA Graph、Triton/CuTeDSL JIT、FP8 KV arena、线程池
 `if spec.get("kind") != "llm" or spec.get("stateful_session"): continue`
 并测试三个 SASH profile 均不可被通用 gateway 发现或提交任务。
 旧 feature 的 orchestration SDK / provisioner 已排除；未改动用户未提交文件。
+
+### 2026-12-29 阶段6 预检结果：云端阻塞（未部署）
+
+PC2 当前 profile 确认 `zhangchenzer`、SDK 1.7.1；针对该 profile 的 App、Container、main Proxy Token 三次独立只读查询均返回 `Could not connect to the Modal server`。HTTPS 官方 API 收到 envoy HTTP 响应，但不证明 SDK/gRPC 可用；进程没有 HTTP_PROXY/HTTPS_PROXY/ALL_PROXY/MODAL_SERVER_URL 配置。本次没有修改代理、没有切换账户或搬运凭据。PC1 当前为 zhiyuqqq 且没有 zhangchenzer profile；已登录的 AU 节点当前为 seachenxyt 且没有该 profile；其余在线 Nexus 节点无 Modal CLI，CNB/Lightning 离线。
+
+实际 SDK 1.7.1 源码确认 `sessions.start` 和 `terminate` 使用底层 Function 的短时鉴权 token，无需另行创建长期 Proxy Token，返回的 session token 仅用于实际会话请求。不应输出该 token。候选没有部署，没有新增 App、CPU 或 GPU；账户已有资源因控制面查询失败而未知，不宣称其为空。
+
+新增 `tools/lumine_session_cpu_probe.py` 与 `tools/lumine_session_cpu_client.py` 供控制面恢复后复验：唯一 App 环境变量、真实 protected Sessioned Server、同一 guard、合成状态，无模型或 GPU。部署和 client 执行均须显式，先检查实际账户资源及 SDK 版本，后执行并在 finally/外层清理该 App；若 token 建立超时或失败，也须按唯一 App ID 停止并核实容器。测试结果只记录状态码、合成布尔验证，不打印 token 或 session ID。客户端对真实 start/get_url/terminate 有界等待，HTTP 时间限制；不是自动 GPU 或常驻服务脚本。未进行真实云端协议验证，阶段6安全门槛仍未通过，不能据此继续阶段5/4。
+
+### 阶段6 最终恢复与真实结果（09:41 北京时间）
+
+官方 SDK1.7.1 实际控制 RPC 异常链为 ConnectionError → ImportError → ModuleNotFoundError；
+TLS 1.3/ALPN h2 握手成功。使用已存在 Windows 系统代理配置，仅在当前命令进程设置
+HTTP_PROXY/HTTPS_PROXY，加装官方 api-proxy-support extra 后只读 App 查询恢复；
+未修改系统代理或凭据。首次查询全账户容器为空、已有生产 Apps 不动。
+临时进程 UTF8 输出解决 Windows GBK 编码错误。四个独立 CPU App 均已停止：
+
+| App ID | 结果 |
+|---|---|
+| ap-ocEIdZhTX9SFCfrKyQIYOO | Windows CLI GBK 编码错误，未部署 server，停止且 owned=[] |
+| ap-ObI3Wl4jPjl6RMRwsieZX1 | 真实 HTTP401，remote hydrate 未收到本地 env，停止且 owned=[] |
+| ap-PgiewGflQknT4uZTVE939x | 真实 HTTP401，remote hydrate 把全局 PartialFunction 当类实例化报错，停止且 owned=[] |
+| ap-Vy9kKpAZTcwgdGWNKksLYF | **真实 CPU 10/10**，已停止；owned=[]、account=[] |
+
+关键修复：远端模块必须保留原始可实例化 class；只在本地 registration 执行
+`app.server(...)(modal.sessioned()(Probe))`。不能在全局 class 上单独使用
+`@modal.sessioned()` 并在 remote import 跳过 app.server 包装，否则 SDK hydration
+会收到不可调用 PartialFunction。同一问题已在真实 GPU 候选 factory/entrypoint 修复；
+单独测试 remote import 仅返回原始类，local 真 SDK 注册成功。
+
+成功 App 使用 0.125 CPU/256MiB/1 container/1 active session、真实 SDK flash auth，
+server info `authenticated=true, is_sessioned=true`，09:40:34 部署，09:40:47 ready，
+09:41:10 stopped（之后独立查证终态、owned 与 account 均空）。
+[真实客户端结果](sessioned-cpu-acceptance.json)，SHA256
+`2009fb3b542a5e50c568b10ecec17b602dc26c704db6567cc6c84b602645e1f1`。
+无 token 401；首次伪造 ID 被 Proxy 覆盖、200 且与真实 session ID 一致；重复头
+200 且代理注入 ID 一致；只有伪造头 401；错误 token 401；A 写入合成状态、重连
+同一容器均200；终止 A 后旧 token404；B 建立独立 token 后请求409，未获取旧状态。
+使用真实网络/SDK会话路由，原始结果不含 token/session ID。B 409 记录的是 HTTP 状态，
+未额外保存响应体；不是多租户生产验收。此次只使用 CPU，不加载权重、没有 GPU；
+真实模型只读挂载、正式 SASH GPU 会话和快照仍需各自独立批准与实测。
