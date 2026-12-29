@@ -100,7 +100,7 @@ def _cache():
     spec=json.loads(SPEC.read_text())
     return verify_cache(spec,phase="wangp")
 
-def preflight(data,uv_backend="xatlas",shape_backend="pixal3d",supra_static_kv=False,residency="staged"):
+def preflight(data,uv_backend="xatlas",shape_backend="pixal3d",supra_static_kv=False,residency="staged",extra_inputs=()):
     import importlib.metadata as md
     import sys
     import subprocess
@@ -137,12 +137,28 @@ def preflight(data,uv_backend="xatlas",shape_backend="pixal3d",supra_static_kv=F
         with tempfile.TemporaryDirectory() as td:
             folder=Path(td); image=folder/"reference.png"; image.write_bytes(data)
             output=folder/"shape_gate.json"
-            run_child(["preflight",paths["vecshape"],paths["dinov2"],image,folder/"unused.obj",output])
+            extras=[]
+            for i,extra in enumerate(extra_inputs):
+                check_image(extra)
+                path=folder/f"reference-{i}.png"
+                path.write_bytes(extra)
+                extras.extend(["--extra-reference",path])
+            run_child(["preflight",paths["vecshape"],paths["dinov2"],image,folder/"unused.obj",output,*extras])
             shape_gate=json.loads(output.read_text())
     return {"status":"passed","residency":policy,"weight_plan":plan,"shape_backend":shape_backend,"shape_gate":shape_gate,"source":SOURCE,"input":check_image(data),"fingerprint":fingerprint,
             "uv_backend":uv_backend,"uv_gate":uv_gate,
             "supra_static_kv_enabled":supra_static_kv,"supra_static_kv_source":kv_source,
             "direct3d":receipt,"versions":versions,"device":"cpu","gpu_session_tested":False}
+
+def preflight_batch(items,uv_backend="sprint3d",shape_backend="vecshape",supra_static_kv=True):
+    """Validate all frozen inputs in the same CPU container/ABI audit."""
+    if not 1<=len(items)<=5 or len({name for name,_ in items})!=len(items):
+        raise ValueError("Expected 1-5 unique batch items")
+    inputs={name:check_image(data) for name,data in items}
+    receipt=preflight(items[0][1],uv_backend,shape_backend,supra_static_kv,residency="staged",
+                      extra_inputs=[data for _,data in items[1:]])
+    receipt["inputs"]=inputs
+    return receipt
 
 def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=131072,shape_backend="pixal3d",supra_static_kv=False,residency="staged"):
     import sys
@@ -412,7 +428,15 @@ def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=1310
                        glb=inspect_glb(dest,require_native_camera=shape_backend=="pixal3d"))
         if shape_backend=="vecshape" and "silhouette_fit" not in receipt:
             raise RuntimeError("Expected native camera fitting")
-        receipt["artifacts"]={name:digest_file(out/name) for name in ("reference.png","result.glb")}
+        preview=choices[0].with_suffix(".png")
+        if not preview.is_file(): raise RuntimeError("Missing native PNG preview")
+        from PIL import Image
+        with Image.open(preview) as im:
+            im.load()
+            if im.size!=(512,512) or im.format!="PNG":
+                raise RuntimeError("Invalid native preview")
+        shutil.copyfile(preview,out/"preview.png")
+        receipt["artifacts"]={name:digest_file(out/name) for name in ("reference.png","result.glb","preview.png")}
         persist()
         return receipt
     except BaseException as e:

@@ -114,3 +114,25 @@ def test_vecshape_does_not_require_fabricated_native_camera(tmp_path):
     assert inspect_glb(p,require_native_camera=False)["faces"]==1
     with pytest.raises(ValueError,match="camera"):
         inspect_glb(p)
+
+
+def test_batch_frozen_manifest_and_gate(tmp_path,monkeypatch):
+    import hashlib
+    import batch_acceptance as batch
+    a=tmp_path/"a.png"; b=tmp_path/"b.png"
+    a.write_bytes(png(size=32)); b.write_bytes(png(size=48))
+    manifest=tmp_path/"inputs.json"
+    entries=[{"id":"bookstore","path":a.name,"sha256":hashlib.sha256(a.read_bytes()).hexdigest()},
+             {"id":"cafe","path":b.name,"sha256":hashlib.sha256(b.read_bytes()).hexdigest()}]
+    manifest.write_text(json.dumps(entries))
+    inputs=batch.read_manifest(manifest,"series")
+    assert list(inputs)==["series-bookstore","series-cafe"]
+    refs={name:ref for name,(_,ref) in inputs.items()}
+    receipt={"inputs":refs,"shape_gate":{"input_checks":list(refs.values())}}
+    monkeypatch.setattr(batch,"validate_receipts",lambda *a:"fingerprint")
+    assert batch.batch_gate(receipt,{},inputs,"workspace","main",True)=="fingerprint"
+    receipt["shape_gate"]["input_checks"].reverse()
+    with pytest.raises(RuntimeError,match="preprocessing"): batch.batch_gate(receipt,{},inputs,"workspace","main",True)
+    entries[1]["sha256"]="bad"
+    manifest.write_text(json.dumps(entries))
+    with pytest.raises(ValueError,match="SHA"): batch.read_manifest(manifest,"series")

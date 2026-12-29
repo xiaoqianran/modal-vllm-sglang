@@ -198,6 +198,7 @@ def main():
     p.add_argument("reference",type=Path)
     p.add_argument("output",type=Path)
     p.add_argument("receipt",type=Path)
+    p.add_argument("--extra-reference",type=Path,action="append",default=[])
     args=p.parse_args()
     import importlib.metadata as md
     import torch
@@ -243,11 +244,17 @@ def main():
         logical["image_encoder"]=tensor_bytes(model)
         with safe_open(args.dinov2/"model.safetensors",framework="pt",device="cpu") as f:
             if not len(f.keys()): raise RuntimeError("DINOv2 weights empty")
-        image=Image.open(args.reference)
-        if image.mode!="RGBA": raise RuntimeError("RGBA reference required")
         def no_rembg(_): raise RuntimeError("RGBA must bypass remover")
-        pixels=prepare_image(image,"cpu",index["conditioning"],no_rembg)
-        if tuple(pixels.shape)!=(1,3,1024,1024): raise RuntimeError("Unexpected reference preprocessing")
+        image_checks=[]
+        for source in [args.reference,*args.extra_reference]:
+            with Image.open(source) as image:
+                if image.mode!="RGBA": raise RuntimeError("RGBA reference required")
+                pixels=prepare_image(image,"cpu",index["conditioning"],no_rembg)
+                if tuple(pixels.shape)!=(1,3,1024,1024): raise RuntimeError("Unexpected reference preprocessing")
+                if not torch.isfinite(pixels).all(): raise RuntimeError("Invalid reference preprocessing")
+                import hashlib
+                image_checks.append({"sha256":hashlib.sha256(source.read_bytes()).hexdigest(),"size":list(image.size)})
+        receipt["input_checks"]=image_checks
         receipt.update(status="passed",checkpoint_headers=checks,encoder_model_type=config.model_type,
                        gpu_tested=False,binary_handoff=handoff_gate(),logical_weight_bytes=logical)
     else:

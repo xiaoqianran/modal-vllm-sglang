@@ -36,6 +36,55 @@ def image_commands(uv_backend="xatlas",shape_backend="pixal3d"):
         commands.extend(install_commands())
     return commands
 
+def validate_receipts(receipt,audit,reference,workspace,environment,uv_backend,shape_backend,supra_static_kv,residency):
+    """Shared fail-closed CPU/weight gate for single and serial batch execution."""
+    suffix=".vecshape" if shape_backend=="vecshape" else ""
+    for k,v in {"status":"passed","source":SOURCE,"input":reference,"workspace":workspace,"environment":environment}.items():
+        if receipt.get(k)!=v: raise RuntimeError("Preflight mismatch: "+k)
+    if receipt.get("residency","staged") != residency:
+        raise RuntimeError("Preflight residency policy mismatch")
+    if residency=="resident" and not (receipt.get("weight_plan") or {}).get("selected_payload_bytes"):
+        raise RuntimeError("Missing resident weight header plan")
+    if receipt.get("uv_backend","xatlas")!=uv_backend:
+        raise RuntimeError("CPU preflight UV backend mismatch")
+    if uv_backend=="sprint3d":
+        from uv_atlas import ATLAS_SOURCE,ATLAS_FILES
+        gate=receipt.get("uv_gate",{})
+        if gate.get("source")!=ATLAS_SOURCE or gate.get("sha256")!=ATLAS_FILES["sprint_uv.py"] or not gate.get("fixture",{}).get("topology_exact"):
+            raise RuntimeError("Sprint3D CPU gate mismatch")
+    if receipt.get("shape_backend","pixal3d")!=shape_backend:
+        raise RuntimeError("CPU preflight shape backend mismatch")
+    if shape_backend=="vecshape":
+        from vecshape_runner import VECSHAPE_SOURCE,VECSHAPE_DEFAULTS,VECSHAPE_GRID
+        gate=receipt.get("shape_gate") or {}
+        if residency=="resident" and (gate.get("binary_handoff",{}).get("triangle_corners_exact") is not True
+                                     or set(gate.get("logical_weight_bytes",{})) != {"dit","decoder","image_encoder"}):
+            raise RuntimeError("VecShape residency/PLY CPU validation missing")
+        if (gate.get("status")!="passed" or gate.get("source")!=VECSHAPE_SOURCE
+                or gate.get("sampling")!=VECSHAPE_DEFAULTS or gate.get("grid")!=VECSHAPE_GRID
+                or gate.get("gpu_tested") is not False):
+            raise RuntimeError("VecShape CPU gate mismatch")
+    from supra_speedups import validate_preflight
+    validate_preflight(receipt,supra_static_kv)
+    fingerprint=receipt["fingerprint"]
+
+    lock=read_json(HERE/f"weight-lock{suffix}.json")
+    expected={k+"/"+n:e for k,files in lock.items() for n,e in files.items()}
+    actual=audit.get("files",{})
+    if (audit.get("status")!="passed" or audit.get("fingerprint")!=fingerprint
+            or set(actual)!=set(expected)
+            or any(actual[n]["bytes"]!=e["size"] or (e["sha256"] and actual[n]["sha256"]!=e["sha256"]) for n,e in expected.items())):
+        raise RuntimeError("Weights audit does not match the CPU gate")
+    return fingerprint
+
+def build_image(specpath,uv_backend,shape_backend):
+    from runtime.serving.modal_setup import runtime_image
+    return runtime_image("debian_slim",python_version="3.11",uv_packages=["uv"],
+        apt_packages=["git","ffmpeg","libgl1","libglib2.0-0","libportaudio2","libsndfile1","build-essential","pkg-config"],
+        commands=image_commands(uv_backend,shape_backend),env={"HF_HUB_OFFLINE":"1","TRANSFORMERS_OFFLINE":"1","PYTHONUNBUFFERED":"1"},
+        files=[(specpath,"/opt/wangp-spec.json"),(HERE/"wangp_runner.py","/opt/wangp_runner.py"),(HERE/"uv_atlas.py","/opt/uv_atlas.py"),(HERE/"vecshape_runner.py","/opt/vecshape_runner.py"),
+               (HERE/"supra_speedups.py","/opt/supra_speedups.py"),(HERE/"resident_3d.py","/opt/resident_3d.py")])
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--phase",choices=["preflight","gpu"],default="preflight")
@@ -78,44 +127,10 @@ def main():
     if gpu:
         if not args.preflight or not args.weights_audit: p.error("GPU requires CPU and weights-audit receipts")
         receipt=read_json(args.preflight)
-        for k,v in {"status":"passed","source":SOURCE,"input":reference,"workspace":args.workspace,"environment":args.environment}.items():
-            if receipt.get(k)!=v: raise RuntimeError("Preflight mismatch: "+k)
-        if receipt.get("residency","staged") != policy:
-            raise RuntimeError("Preflight residency policy mismatch")
-        if policy=="resident" and not (receipt.get("weight_plan") or {}).get("selected_payload_bytes"):
-            raise RuntimeError("Missing resident weight header plan")
-        if receipt.get("uv_backend","xatlas")!=args.uv_backend:
-            raise RuntimeError("CPU preflight UV backend mismatch")
-        if args.uv_backend=="sprint3d":
-            from uv_atlas import ATLAS_SOURCE,ATLAS_FILES
-            gate=receipt.get("uv_gate",{})
-            if gate.get("source")!=ATLAS_SOURCE or gate.get("sha256")!=ATLAS_FILES["sprint_uv.py"] or not gate.get("fixture",{}).get("topology_exact"):
-                raise RuntimeError("Sprint3D CPU gate mismatch")
-        if receipt.get("shape_backend","pixal3d")!=args.shape_backend:
-            raise RuntimeError("CPU preflight shape backend mismatch")
-        if args.shape_backend=="vecshape":
-            from vecshape_runner import VECSHAPE_SOURCE,VECSHAPE_DEFAULTS,VECSHAPE_GRID
-            gate=receipt.get("shape_gate") or {}
-            if policy=="resident" and (gate.get("binary_handoff",{}).get("triangle_corners_exact") is not True
-                                      or set(gate.get("logical_weight_bytes",{})) != {"dit","decoder","image_encoder"}):
-                raise RuntimeError("VecShape residency/PLY CPU validation missing")
-            if (gate.get("status")!="passed" or gate.get("source")!=VECSHAPE_SOURCE
-                    or gate.get("sampling")!=VECSHAPE_DEFAULTS or gate.get("grid")!=VECSHAPE_GRID
-                    or gate.get("gpu_tested") is not False):
-                raise RuntimeError("VecShape CPU gate mismatch")
-        from supra_speedups import validate_preflight
-        validate_preflight(receipt,args.supra_static_kv)
-        fingerprint=receipt["fingerprint"]
-        audit=read_json(args.weights_audit)
-        lock=read_json(HERE/f"weight-lock{suffix}.json")
-        expected={k+"/"+n:e for k,files in lock.items() for n,e in files.items()}
-        actual=audit.get("files",{})
-        if (audit.get("status")!="passed" or audit.get("fingerprint")!=fingerprint
-                or set(actual)!=set(expected)
-                or any(actual[n]["bytes"]!=e["size"] or (e["sha256"] and actual[n]["sha256"]!=e["sha256"]) for n,e in expected.items())):
-            raise RuntimeError("Weights audit does not match the CPU gate")
+        fingerprint=validate_receipts(receipt,read_json(args.weights_audit),reference,args.workspace,args.environment,
+                                      args.uv_backend,args.shape_backend,args.supra_static_kv,policy)
     import modal
-    from runtime.serving.modal_setup import model_mounts,runtime_image,model_volume
+    from runtime.serving.modal_setup import model_mounts,model_volume
     from runtime.config.storage import volume_key
     from runtime.utils.files import download_volume_file
     from wangp_runner import preflight,generate
@@ -123,11 +138,7 @@ def main():
         raise RuntimeError("Modal workspace mismatch")
     specpath=HERE/f"model{suffix}.candidate.json"
     spec=validate(read_json(specpath))
-    image=runtime_image("debian_slim",python_version="3.11",uv_packages=["uv"],
-        apt_packages=["git","ffmpeg","libgl1","libglib2.0-0","libportaudio2","libsndfile1","build-essential","pkg-config"],
-        commands=image_commands(args.uv_backend,args.shape_backend),env={"HF_HUB_OFFLINE":"1","TRANSFORMERS_OFFLINE":"1","PYTHONUNBUFFERED":"1"},
-        files=[(specpath,"/opt/wangp-spec.json"),(HERE/"wangp_runner.py","/opt/wangp_runner.py"),(HERE/"uv_atlas.py","/opt/uv_atlas.py"),(HERE/"vecshape_runner.py","/opt/vecshape_runner.py"),
-               (HERE/"supra_speedups.py","/opt/supra_speedups.py"),(HERE/"resident_3d.py","/opt/resident_3d.py")])
+    image=build_image(specpath,args.uv_backend,args.shape_backend)
     app=modal.App("wangp-3d-"+args.phase+"-"+args.run_id)
     gpu_memory=65536 if args.uv_backend=="sprint3d" else 131072
     fn=app.function(image=image,gpu="RTX-PRO-6000" if gpu else None,cpu=8 if gpu else 2,
