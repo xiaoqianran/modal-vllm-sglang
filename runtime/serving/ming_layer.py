@@ -25,6 +25,7 @@ MAX_SOURCE = 8 * 1024**2
 MAX_LAYER = 16 * 1024**2
 MAX_RESPONSE = 128 * 1024**2
 MAX_PIXELS = 2048**2
+DEFAULT_RESOLUTION = 1024
 
 
 def png_size(data, *, rgba=False, limit=MAX_SOURCE):
@@ -38,6 +39,24 @@ def png_size(data, *, rgba=False, limit=MAX_SOURCE):
         size = image.size
         image.load()
         return size
+
+
+def source_size(data):
+    width, height = png_size(data)
+    if width * 4 < height or height * 4 < width:
+        raise ValueError("Ming input aspect ratio must be between 1:4 and 4:1")
+    return width, height
+
+
+def validate_output_canvas(source, output, resolution):
+    # Native SGLang selects the closest official aspect bucket and restores the
+    # input aspect ratio; allow integer rounding in either output dimension.
+    sw, sh = source
+    ow, oh = output
+    if sw == sh and (ow, oh) != (resolution, resolution):
+        raise ValueError("Square Ming output must match the requested working resolution")
+    if abs(ow * sh - oh * sw) > sw + sh:
+        raise ValueError("Ming returned a distorted reference aspect ratio")
 
 
 def request_fields(prompt, layers, resolution, seed):
@@ -55,6 +74,8 @@ def request_fields(prompt, layers, resolution, seed):
         raise ValueError("Prompt layer count disagrees with explicit layers")
     if not counts:
         prompt = f"Decompose this image into {layers} layers.\n{prompt}".strip()
+    # A square size is the *working bucket*, not a stretch/crop request.
+    # SGLang Ming restores non-square input aspect from its native table.
     return {"prompt": prompt, "num_layers": str(layers), "size": f"{resolution}x{resolution}",
             "num_inference_steps": "12", "seed": str(seed), "n": "1",
             "output_format": "png", "response_format": "b64_json"}
@@ -191,19 +212,22 @@ class MingLayer:
 
     @modal.method()
     def decompose(self, image: bytes, prompt: str = "", layers: int = 2,
-                  resolution: int = 512, seed: int = 42):
+                  resolution: int = DEFAULT_RESOLUTION, seed: int = 42):
         if self.start_error:
             raise RuntimeError(f"Ming layer startup failed: {self.start_error}")
-        png_size(image)
+        input_size = source_size(image)
         fields = request_fields(prompt, layers, resolution, seed)
         started = time.perf_counter()
         results = decompose_http(self.spec["port"], image, fields, timeout=self.spec["timeout"] - 60)
         seconds = time.perf_counter() - started
+        for _, dimensions in results:
+            validate_output_canvas(input_size, dimensions, resolution)
         relative = "/model-results/ming-design-layer/" + uuid4().hex
         manifest = store_layers("/data" + relative, results, receipt={
             "model": self.spec["model"], "revision": self.spec["revision"],
             "cache_fingerprint": self.cache_fingerprint, "gpu": self.gpu,
             "engine": "sglang-1.0.1", "resolution": resolution, "seed": seed,
+            "source_width": input_size[0], "source_height": input_size[1],
             "source_sha256": hashlib.sha256(image).hexdigest(), "startup_seconds": self.startup_seconds,
             "inference_seconds": seconds, "path": relative,
             "container_id": os.environ.get("MODAL_TASK_ID"),

@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from runtime.config.storage import volume_key
-from runtime.serving.ming_layer import MAX_LAYER, MAX_SOURCE, png_size, request_fields
+from runtime.serving.ming_layer import DEFAULT_RESOLUTION, MAX_LAYER, MAX_SOURCE, png_size, request_fields, source_size, validate_output_canvas
 from runtime.utils.files import atomic_json, download_volume_file, read_json
 from runtime.utils.outputs import validate_path_component
 
@@ -20,7 +20,7 @@ def main():
     p.add_argument("output", type=Path)
     p.add_argument("--prompt", default="")
     p.add_argument("--layers", type=int, default=2)
-    p.add_argument("--resolution", type=int, default=512)
+    p.add_argument("--resolution", type=int, choices=(512, 1024), default=DEFAULT_RESOLUTION, help="Native working bucket; defaults to 1024, preserves input aspect")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--execute", action="store_true")
     a = p.parse_args()
@@ -30,7 +30,7 @@ def main():
     if not 0 < a.input.stat().st_size <= MAX_SOURCE:
         raise ValueError("Input PNG exceeds byte limit")
     source = a.input.read_bytes()
-    png_size(source)
+    input_size = source_size(source)
     if not a.execute:
         print("Local input valid; use --execute to call the deployed GPU service.")
         return
@@ -58,8 +58,10 @@ def main():
         download_volume_file(volume, volume_key(f"{base}/{name}"), local,
                              expected_sha256=entry["sha256"], kind="image",
                              refuse_existing=True, max_bytes=MAX_LAYER)
-        if local.stat().st_size != entry["bytes"] or png_size(local.read_bytes(), rgba=True, limit=MAX_LAYER) != (entry["width"], entry["height"]):
+        dimensions = png_size(local.read_bytes(), rgba=True, limit=MAX_LAYER)
+        if local.stat().st_size != entry["bytes"] or dimensions != (entry["width"], entry["height"]):
             raise ValueError("Layer metadata mismatch")
+        validate_output_canvas(input_size, dimensions, a.resolution)
     atomic_json(a.output / "manifest.json", result)
     print(json.dumps(result, ensure_ascii=False))
 

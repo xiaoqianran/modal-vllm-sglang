@@ -174,3 +174,21 @@ def test_remote_worker_starts_without_modal_distribution_metadata(monkeypatch, t
         cache.assert_not_called()
     worker.resources.thread.is_alive.return_value = False
     worker._stop_engine()
+
+
+def test_quality_default_native_aspect_contract():
+    from runtime.serving.ming_layer import DEFAULT_RESOLUTION, source_size, validate_output_canvas
+    assert DEFAULT_RESOLUTION == 1024
+    assert request_fields("", 2, DEFAULT_RESOLUTION, 42)["size"] == "1024x1024"
+    assert source_size(png(size=(16, 4))) == (16, 4)
+    assert source_size(png(size=(4, 16))) == (4, 16)
+    for size in ((17, 4), (4, 17)):
+        with pytest.raises(ValueError, match="aspect ratio"):
+            source_size(png(size=size))
+    validate_output_canvas((1152, 864), (1200, 900), 1024)
+    validate_output_canvas((1001, 701), (1024, 717), 1024)
+    validate_output_canvas((512, 512), (1024, 1024), 1024)
+    with pytest.raises(ValueError, match="aspect ratio"):
+        validate_output_canvas((1152, 864), (1024, 1024), 1024)
+    with pytest.raises(ValueError, match="working resolution"):
+        validate_output_canvas((512, 512), (512, 512), 1024)

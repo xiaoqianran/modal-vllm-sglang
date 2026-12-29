@@ -13,10 +13,10 @@ default Design selector or expose decomposition through the single-image gateway
   No silent source builds; missing specialized modules may still require JIT.
   Modal caches image layers; runtime executable-cache directories isolate exact
   recipe, checkpoint, GPU/driver and CPU identity. No reuse without full identity.
-- One **RTX PRO 6000 96GB** by default, 512 working resolution, 2 layers for first
-  acceptance, native BF16 residency, 12 steps, model-native CFG 2, no VAE tiling,
+- One **RTX PRO 6000 96GB** by default, official 1024 working resolution, 2 layers,
+  native BF16 residency, 12 steps, model-native CFG 2, no VAE tiling,
   Snapshot, approximate caching or quantization. SGLang upstream verified H200
-  for this checkpoint. PRO6000 passed real two-layer 512px acceptance on 2026-12-29. L40S 48GB cannot
+  for this checkpoint. PRO6000 passed real two-layer 512px acceptance on 2026-12-29; 1024 is the quality candidate pending hardware validation. L40S 48GB cannot
   hold the complete BF16 weights (65,177,467,968 bytes; 60.701 GiB); encoder/DiT offload needs a separate test
   and may add transfer overhead.
 - Author also supplies native PyTorch inference. No matched same-checkpoint,
@@ -34,8 +34,13 @@ uv run modal deploy models/image-003-ming-image-design-layer-sglang/app.py
 # Validate input locally, no remote call
 uv run python models/image-003-ming-image-design-layer-sglang/infer.py input.png out --layers 2
 # Approved GPU call; retrieve every RGBA layer and manifest
-uv run python models/image-003-ming-image-design-layer-sglang/infer.py input.png out --layers 2 --resolution 512 --execute
+uv run python models/image-003-ming-image-design-layer-sglang/infer.py input.png out --layers 2 --resolution 1024 --execute
 ```
+
+The 1024 bucket is the model-author default, not a mandatory square canvas.
+Non-square references select the closest native SGLang aspect bucket and restore
+the reference ratio. Inputs outside 1:4–4:1 fail before GPU.
+512 is an explicit fast option.
 
 Pass a per-layer specification with `--prompt` (including front-to-back
 character rigging prompts). Explicit layer count must match any prompt
@@ -44,7 +49,7 @@ character rigging prompts). Explicit layer count must match any prompt
 kept as `layer_01.png` etc.; exact byte count, dimensions and SHA256 recorded,
 and no composite layer inserted. The receipt includes sampled peak GPU usage, host RAM, container identity, startup and inference timing. Output manifest committed last; no overwrite.
 
-Both the wheel image and GPU path were verified on 2026-12-29. The private SDK App is deployed with zero minimum containers. See [acceptance and regression record](../../docs/ming-image-acceptance.md).
+The wheel image and 512 GPU path were verified on 2026-12-29. The private SDK App is deployed with zero minimum containers. See [acceptance and regression record](../../docs/ming-image-acceptance.md).
 References: [SGLang 1.0.1 cookbook](https://github.com/sgl-project/sglang/blob/v1.0.1/docs/cookbook/diffusion/inclusionAI/Ming-Image.mdx),
 [upstream HTTP tests](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/multimodal_gen/test/server/test_server_ming_image.py),
 [author implementation](https://github.com/inclusionAI/Ming-Image),
