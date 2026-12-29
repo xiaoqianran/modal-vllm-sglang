@@ -1,5 +1,4 @@
 """CPU-only contract tests for Ming Design's SM120 wheel and cache recipe."""
-from copy import deepcopy
 import json
 from pathlib import Path
 from unittest.mock import patch
@@ -80,3 +79,27 @@ def test_reject_incompatible_cache_configuration(overlay):
 def test_actual_modal_image_graph_is_constructible():
     # Image definition only: no build/deployment or GPU allocation.
     build_image(spec(), offline=True)
+
+@pytest.mark.parametrize("failure", [None, OSError("cache volume unavailable")])
+def test_runtime_launch_passes_cache_env_and_commits_or_falls_back(failure):
+    from types import SimpleNamespace
+    from runtime.serving.model_runtime import ModelRuntime
+    s = spec()
+    expected = kernel_cache_env(s, kernel_cache_namespace(identity()))
+    with patch("runtime.serving.model_runtime.snapshot_environment", return_value=identity()), \
+         patch("runtime.serving.model_runtime.Path.mkdir", side_effect=failure), \
+         patch("runtime.serving.model_runtime.subprocess.Popen") as popen, \
+         patch("runtime.serving.process_lifecycle.wait_for_health") as health, \
+         patch("runtime.serving.modal_setup.model_volume") as volume, \
+         patch("runtime.serving.llm_runtime.commit_engine_cache") as commit:
+        runtime = SimpleNamespace(spec=s)
+        ModelRuntime._prepare_engine(runtime, {"model": Path("/data/model")})
+        health.assert_called_once()
+        if failure:
+            assert "env" not in popen.call_args.kwargs
+            assert not runtime.persistent_vllm_cache
+            commit.assert_not_called()
+        else:
+            assert runtime.persistent_vllm_cache
+            assert {k: popen.call_args.kwargs["env"][k] for k in expected} == expected
+            commit.assert_called_once_with(volume.return_value, "ming-design")
