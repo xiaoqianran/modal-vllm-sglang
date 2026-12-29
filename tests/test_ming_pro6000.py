@@ -31,10 +31,14 @@ def test_pro6000_self_built_pinned_wheel_recipe():
     assert s["defaults"]["size"] == "2048x2048"
     assert s["defaults"]["num_inference_steps"] == 12
     lock = (ROOT / "runtime/serving/locks" / s["uv_requirements"]).read_text()
-    for pkg in ("flashinfer-cubin", "flashinfer-jit-cache", "flashinfer-jit-cache-sm120f"):
+    for pkg in ("flashinfer-cubin", "flashinfer-jit-cache-sm120f"):
         req = next(p for p in s["uv_packages"] if p.startswith(pkg + " @ "))
         assert pkg in s["uv_only_binary"]
         assert req in lock and req + " " + chr(92) + "\n    --hash=sha256:" in lock
+    assert not any(p.startswith("flashinfer-jit-cache @ ") for p in s["uv_packages"])
+    assert not any(p.startswith("flashinfer-jit-cache @ ") for p in lock.splitlines())
+    assert "--no-deps --require-hashes --only-binary=:all:" in s["build_commands"][1]
+    assert "567dc9a3fa1bc0f9856fbd7e2550ce3e4b169a69ca2accb6c6e0a45648c61c6c" in s["build_commands"][1]
     assert "compute_120a,code=sm_120a" in s["build_commands"][0]
     assert "compute_100a" not in s["build_commands"][0]
     assert not any("install-cubin-wheel" in cmd for cmd in s["build_commands"])

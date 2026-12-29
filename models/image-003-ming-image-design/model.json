@@ -31,7 +31,6 @@
     "vllm-omni==0.34.0",
     "vllm==0.34.0",
     "flashinfer-cubin @ https://github.com/flashinfer-ai/flashinfer/releases/download/v0.7.3/flashinfer_cubin-0.7.3-py3-none-any.whl",
-    "flashinfer-jit-cache @ https://github.com/flashinfer-ai/flashinfer/releases/download/v0.7.3/flashinfer_jit_cache-0.7.3%2Bcu130-cp39-abi3-manylinux_2_28_x86_64.whl",
     "flashinfer-jit-cache-sm120f @ https://github.com/flashinfer-ai/flashinfer/releases/download/v0.7.3/flashinfer_jit_cache_sm120f-0.7.3%2Bcu130-cp39-abi3-manylinux_2_28_x86_64.whl"
   ],
   "command": [
@@ -106,7 +105,6 @@
     "flashinfer-python",
     "triton",
     "flashinfer-cubin",
-    "flashinfer-jit-cache",
     "flashinfer-jit-cache-sm120f",
     "torchaudio",
     "torchvision",
@@ -117,6 +115,7 @@
   ],
   "build_commands": [
     "set -e; CUDA_ROOT=/usr/local/lib/python3.12/site-packages/nvidia/cu13; test -x \"$CUDA_ROOT/bin/nvcc\"; test -f \"$CUDA_ROOT/lib/libcudart.so.13\"; test -e \"$CUDA_ROOT/lib64\" || ln -s lib \"$CUDA_ROOT/lib64\"; test -e \"$CUDA_ROOT/lib/libcudart.so\" || ln -s libcudart.so.13 \"$CUDA_ROOT/lib/libcudart.so\"; \"$CUDA_ROOT/bin/nvcc\" --version; printf \"%s\\n\" \"#include <cuda_runtime.h>\" \"#include <cuda/std/__cccl/cuda_toolkit.h>\" \"__global__ void probe() {}\" > /tmp/ming-cuda-probe.cu; \"$CUDA_ROOT/bin/nvcc\" -I/usr/local/lib/python3.12/site-packages/flashinfer/data/cccl/libcudacxx/include -c /tmp/ming-cuda-probe.cu -o /tmp/ming-cuda-probe.o -gencode arch=compute_120a,code=sm_120a; rm /tmp/ming-cuda-probe.cu /tmp/ming-cuda-probe.o",
+    "set -e; printf '%s\\n' 'flashinfer-jit-cache @ https://github.com/flashinfer-ai/flashinfer/releases/download/v0.7.3/flashinfer_jit_cache-0.7.3%2Bcu130-cp39-abi3-manylinux_2_28_x86_64.whl --hash=sha256:567dc9a3fa1bc0f9856fbd7e2550ce3e4b169a69ca2accb6c6e0a45648c61c6c' > /tmp/ming-flashinfer-shim.txt; /.uv/uv pip install --python $(command -v python) --no-deps --require-hashes --only-binary=:all: --requirements /tmp/ming-flashinfer-shim.txt; rm /tmp/ming-flashinfer-shim.txt",
     "python -c 'from importlib.metadata import version; import flashinfer_jit_cache; assert version(\"flashinfer-python\") == \"0.7.3\"; assert version(\"flashinfer-cubin\") == \"0.7.3\"; assert version(\"flashinfer-jit-cache\") == \"0.7.3+cu130\"; assert version(\"flashinfer-jit-cache-sm120f\") == \"0.7.3+cu130\"; assert any(\"120f\" in p.provider_id for p in flashinfer_jit_cache.get_jit_cache_providers()), \"SM120f AOT provider missing\"'",
     "python -c 'import cv2; from vllm_omni.entrypoints.cli.main import main; print(cv2.__version__); from importlib.util import find_spec; assert find_spec(\"vllm._C_stable_libtorch\") is not None, \"Missing vLLM CUDA extension\"'",
     "python -c \"import pathlib, yaml, vllm_omni; p=pathlib.Path(vllm_omni.__file__).parent / 'deploy' / 'ming_image.yaml'; d=yaml.safe_load(p.read_text()); d['stages'][1]['devices']='0'; d['stages'][0]['gpu_memory_utilization']=0.50; d['stages'][0]['max_model_len']=4096; d['stages'][0]['moe_backend']='triton'; d['stages'][0]['attention_backend']='TRITON_ATTN'; pathlib.Path('/opt/ming-single.yaml').write_text(yaml.safe_dump(d))\""
