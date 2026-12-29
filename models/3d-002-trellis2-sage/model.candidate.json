@@ -1,0 +1,96 @@
+{
+  "service": "trellis2-sage",
+  "service_directory": "3d-002-trellis2-sage",
+  "app_name": "3d-002-trellis2-sage-cache",
+  "model": "microsoft/TRELLIS.2-4B",
+  "revision": "af44b45f2e35a493886929c6d786e563ec68364d",
+  "model_storage": "shared",
+  "volume_name": "model-store",
+  "cache_directory": "/data/models/trellis2-sage",
+  "hf_secret_name": "huggingface-secret",
+  "gpu": "RTX-PRO-6000",
+  "cpu": 8,
+  "memory": 65536,
+  "timeout": 900,
+  "startup_timeout": 300,
+  "scaledown_window": 2,
+  "max_containers": 1,
+  "memory_snapshot": "off",
+  "kind": "mesh",
+  "operation": "i2mesh",
+  "image": "debian_slim",
+  "python_version": "3.11",
+  "cache": {
+    "mode": "hf",
+    "allow_patterns": [
+      "pipeline.json",
+      "ckpts/shape_dec_next_dc_f16c32_fp16.json",
+      "ckpts/shape_dec_next_dc_f16c32_fp16.safetensors",
+      "ckpts/slat_flow_img2shape_dit_1_3B_1024_bf16.json",
+      "ckpts/slat_flow_img2shape_dit_1_3B_1024_bf16.safetensors",
+      "ckpts/slat_flow_img2shape_dit_1_3B_512_bf16.json",
+      "ckpts/slat_flow_img2shape_dit_1_3B_512_bf16.safetensors",
+      "ckpts/slat_flow_imgshape2tex_dit_1_3B_1024_bf16.json",
+      "ckpts/slat_flow_imgshape2tex_dit_1_3B_1024_bf16.safetensors",
+      "ckpts/slat_flow_imgshape2tex_dit_1_3B_512_bf16.json",
+      "ckpts/slat_flow_imgshape2tex_dit_1_3B_512_bf16.safetensors",
+      "ckpts/ss_flow_img_dit_1_3B_64_bf16.json",
+      "ckpts/ss_flow_img_dit_1_3B_64_bf16.safetensors",
+      "ckpts/tex_dec_next_dc_f16c32_fp16.json",
+      "ckpts/tex_dec_next_dc_f16c32_fp16.safetensors"
+    ],
+    "required_files": [
+      "pipeline.json",
+      "ckpts/shape_dec_next_dc_f16c32_fp16.json",
+      "ckpts/shape_dec_next_dc_f16c32_fp16.safetensors",
+      "ckpts/slat_flow_img2shape_dit_1_3B_1024_bf16.json",
+      "ckpts/slat_flow_img2shape_dit_1_3B_1024_bf16.safetensors",
+      "ckpts/slat_flow_img2shape_dit_1_3B_512_bf16.json",
+      "ckpts/slat_flow_img2shape_dit_1_3B_512_bf16.safetensors",
+      "ckpts/slat_flow_imgshape2tex_dit_1_3B_1024_bf16.json",
+      "ckpts/slat_flow_imgshape2tex_dit_1_3B_1024_bf16.safetensors",
+      "ckpts/slat_flow_imgshape2tex_dit_1_3B_512_bf16.json",
+      "ckpts/slat_flow_imgshape2tex_dit_1_3B_512_bf16.safetensors",
+      "ckpts/ss_flow_img_dit_1_3B_64_bf16.json",
+      "ckpts/ss_flow_img_dit_1_3B_64_bf16.safetensors",
+      "ckpts/tex_dec_next_dc_f16c32_fp16.json",
+      "ckpts/tex_dec_next_dc_f16c32_fp16.safetensors"
+    ]
+  },
+  "components": {
+    "decoder": {
+      "model": "microsoft/TRELLIS-image-large",
+      "revision": "25e0d31ffbebe4b5a97464dd851910efc3002d96",
+      "mode": "hf",
+      "allow_patterns": [
+        "ckpts/ss_dec_conv3d_16l8_fp16.json",
+        "ckpts/ss_dec_conv3d_16l8_fp16.safetensors"
+      ],
+      "required_files": [
+        "ckpts/ss_dec_conv3d_16l8_fp16.json",
+        "ckpts/ss_dec_conv3d_16l8_fp16.safetensors"
+      ]
+    },
+    "dino": {
+      "model": "facebook/dinov3-vitl16-pretrain-lvd1689m",
+      "revision": "ea8dc2863c51be0a264bab82070e3e8836b02d51",
+      "mode": "hf",
+      "allow_patterns": [
+        "config.json",
+        "model.safetensors",
+        "preprocessor_config.json",
+        "LICENSE.md"
+      ],
+      "required_files": [
+        "config.json",
+        "model.safetensors",
+        "preprocessor_config.json",
+        "LICENSE.md"
+      ]
+    }
+  },
+  "uv_packages": [
+    "uv"
+  ],
+  "research_only": true
+}

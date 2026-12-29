@@ -1,0 +1,222 @@
+"""Native Fast-TRELLIS2 profile comparison, using immutable original weights."""
+import hashlib
+import io
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+SOURCE = "8641f9e3a30e5e95035ddc4ed7cd6da9adda720d"
+ROOT = Path("/opt/fast-trellis2")
+SETTINGS = {"pipeline":"1536_cascade","resolution":1536,"steps":12,"seed":42,
+            "max_num_tokens":98304,"faces":2000000,"texture_size":4096,
+            "low_vram":False,"remesh":True,"profiles":["native","sage"]}
+STAGES = ("sparse_structure", "shape_slat", "tex_slat")
+
+def image_info(data):
+    from PIL import Image
+    with Image.open(io.BytesIO(data)) as im:
+        im.load()
+        if im.mode != "RGBA" or im.getextrema()[3][0] == 255:
+            raise ValueError("RGBA foreground image required")
+        return {"sha256":hashlib.sha256(data).hexdigest(),"size":list(im.size),"mode":im.mode}
+
+def digest(path):
+    with Path(path).open("rb") as f:
+        return hashlib.file_digest(f,"sha256").hexdigest()
+
+def environment_gate():
+    import inspect
+    import importlib
+    from importlib.metadata import version
+    import torch
+    if torch.__version__.split("+")[0] != "2.10.0" or torch.version.cuda != "13.0":
+        raise RuntimeError("Wrong Torch/CUDA ABI")
+    if subprocess.check_output(["git","-C",str(ROOT),"rev-parse","HEAD"],text=True).strip()!=SOURCE:
+        raise RuntimeError("Fast-TRELLIS2 source mismatch")
+    sys.path.insert(0,str(ROOT))
+    from types import SimpleNamespace as NS
+    from transformers import DINOv3ViTModel
+    import ast
+    import runpy
+    if torch.cuda.is_available():
+        from trellis2.pipelines import Trellis2ImageTo3DPipeline
+        from trellis2.modules.attention.sage import set_sage_attention
+        from o_voxel.postprocess import to_glb
+        from flex_gemm.ops.spconv import sparse_submanifold_conv3d
+        from flex_gemm.ops.grid_sample import grid_sample_3d
+        from cumesh import CuMesh
+        import nvdiffrast.torch
+        import sageattention
+        import flash_attn
+        run_args=set(inspect.signature(Trellis2ImageTo3DPipeline.run).parameters)
+        export_args=set(inspect.signature(to_glb).parameters)
+    else:
+        # FlexGEMM selects GPU tuning tables on import; do not spoof CUDA
+        # on a CPU. Verify installed wheel files and source contracts instead.
+        from importlib.metadata import distribution
+        def function_args(path,name):
+            tree=ast.parse(Path(path).read_text())
+            node=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name==name)
+            return {a.arg for a in node.args.args+node.args.kwonlyargs}
+        for name in ("sageattention","flash_attn","cumesh","o_voxel","flex_gemm","nvdiffrast"):
+            if importlib.util.find_spec(name) is None: raise RuntimeError("Missing installed module "+name)
+        set_sage_attention=runpy.run_path(str(ROOT/"trellis2/modules/attention/sage.py"))["set_sage_attention"]
+        run_args=function_args(ROOT/"trellis2/pipelines/trellis2_image_to_3d.py","run")
+        export_args=function_args(distribution("o-voxel").locate_file("o_voxel/postprocess.py"),"to_glb")
+    m=NS(blocks=[NS(self_attn=NS(attn_mode="full",attn_backend=None),
+                     cross_attn=NS(attn_backend=None))])
+    assert set_sage_attention(m,"auto")==1
+    assert m.blocks[0].self_attn.attn_backend=="sage" and m.blocks[0].cross_attn.attn_backend is None
+    assert set_sage_attention(m,None)==1 and m.blocks[0].self_attn.attn_backend is None
+    assert {"return_latent","max_num_tokens"}.issubset(run_args)
+    assert {"texture_size","decimation_target","remesh"}.issubset(export_args)
+    return {"source":SOURCE,"versions":{name:version(name) for name in
+             ("torch","torchvision","transformers","triton","sageattention","flash-attn",
+              "cumesh","o-voxel","flex-gemm","nvdiffrast")},
+            "cuda_available":torch.cuda.is_available(),"sage_cpu_switch":True,"gpu_imports_verified":torch.cuda.is_available()}
+
+def cached(spec, lock, audit=False):
+    from runtime.config.model_cache import verify_cache
+    paths,fp=verify_cache(spec,phase="trellis2_sage")
+    for e in lock:
+        p=paths[e["root"]]/e["name"]
+        if p.stat().st_size!=e["size"] or (audit and digest(p)!=e["sha256"]):
+            raise RuntimeError("Weight integrity mismatch: "+e["name"])
+    return paths,fp
+
+def config(paths):
+    from runtime.utils.files import read_json
+    model=read_json(paths["model"]/"pipeline.json")
+    args=model["args"]
+    if args["image_cond_model"]["args"]["model_name"]!="facebook/dinov3-vitl16-pretrain-lvd1689m":
+        raise RuntimeError("Unexpected image encoder")
+    args["image_cond_model"]["args"]["model_name"]=str(paths["dino"])
+    args["rembg_model"]["args"]["model_name"]="/opt/disabled-rgba-rembg"
+    for k,v in args["models"].items():
+        if v.startswith("microsoft/TRELLIS-image-large/"):
+            v=paths["decoder"]/v.removeprefix("microsoft/TRELLIS-image-large/")
+        else:
+            v=paths["model"]/v
+        if not Path(str(v)+".json").is_file() or not Path(str(v)+".safetensors").is_file():
+            raise RuntimeError("Missing local checkpoint "+str(v))
+        args["models"][k]=str(v)
+    for stage in STAGES:
+        if args[stage+"_sampler"]["name"]!="FlowEulerGuidanceIntervalSampler" or args[stage+"_sampler"]["params"]["steps"]!=12:
+            raise RuntimeError("Unexpected upstream sampler")
+    args["low_vram"]=False
+    return model
+
+def env_only():
+    result=environment_gate()
+    if result["cuda_available"]: raise RuntimeError("CPU gate allocated GPU")
+    return {"status":"passed","environment_gate":result,"gpu_tested":False}
+
+def preflight(data, spec, lock):
+    gate=env_only()
+    paths,fp=cached(spec,lock,audit=True)
+    config(paths)
+    return {**gate,"fingerprint":fp,"input":image_info(data),"settings":SETTINGS,
+            "weight_hashes":{e["root"]+"/"+e["name"]:e["sha256"] for e in lock}}
+
+def run_gpu(run_id,data,spec,lock,gate):
+    import functools
+    import gc
+    import tempfile
+    import time
+    import torch
+    import modal
+    import sageattention
+    from PIL import Image
+    from runtime.config.storage import runtime_volume_name,VOLUME_VERSION
+    from runtime.utils.files import atomic_json
+    from wangp_runner import inspect_glb
+
+    evidence=environment_gate()
+    if not evidence["cuda_available"] or evidence["versions"]!=gate["environment_gate"]["versions"]:
+        raise RuntimeError("Environment mismatch")
+    if torch.cuda.device_count()!=1 or torch.cuda.get_device_capability()!=(12,0) or "RTX PRO 6000" not in torch.cuda.get_device_name():
+        raise RuntimeError("Wrong GPU")
+    paths,fp=cached(spec,lock)
+    if fp!=gate["fingerprint"] or image_info(data)!=gate["input"] or gate["settings"]!=SETTINGS:
+        raise RuntimeError("CPU gate mismatch")
+    from trellis2.pipelines import Trellis2ImageTo3DPipeline
+    from o_voxel.postprocess import to_glb
+    out=Path("/data/model-results/trellis2-sage")/run_id
+    out.mkdir(parents=True,exist_ok=False)
+    volume=modal.Volume.from_name(runtime_volume_name(),version=VOLUME_VERSION)
+    ref=out/"reference.png"; ref.write_bytes(data)
+    receipt={"status":"running","source":SOURCE,"settings":SETTINGS,"input":gate["input"],
+             "hardware":torch.cuda.get_device_name(),"gpu_memory_bytes":torch.cuda.get_device_properties(0).total_memory,
+             "versions":evidence["versions"],"runs":[]}
+    start=time.perf_counter()
+    def persist():
+        atomic_json(out/"receipt.json",receipt); volume.commit()
+    persist()
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            Path(td,"pipeline.json").write_text(json.dumps(config(paths)))
+            t=time.perf_counter()
+            pipe=Trellis2ImageTo3DPipeline.from_pretrained(td)
+            pipe.low_vram=False
+            pipe.cuda()
+            torch.cuda.synchronize()
+            receipt["load_seconds"]=time.perf_counter()-t
+            for model in list(pipe.models.values())+[pipe.image_cond_model.model]:
+                if any(p.device.type!="cuda" for p in model.parameters()):
+                    raise RuntimeError("Model parameters are not CUDA resident")
+            dispatch=[0]
+            old_sage=sageattention.sageattn
+            @functools.wraps(old_sage)
+            def observed(*args,**kwargs):
+                dispatch[0]+=1
+                return old_sage(*args,**kwargs)
+            sageattention.sageattn=observed
+            try:
+                for profile in SETTINGS["profiles"]:
+                    torch.cuda.reset_peak_memory_stats()
+                    pipe.configure_profile(profile,pipeline_type=SETTINGS["pipeline"])
+                    if pipe.enable_faster or pipe.low_vram:
+                        raise RuntimeError("Unexpected cache or offload")
+                    for stage in STAGES:
+                        if getattr(pipe,stage+"_sampler_params")["steps"]!=SETTINGS["steps"]:
+                            raise RuntimeError("Sampler step mismatch")
+                    dispatch[0]=0
+                    t=time.perf_counter()
+                    meshes,latents=pipe.run(Image.open(ref),seed=SETTINGS["seed"],
+                        pipeline_type=SETTINGS["pipeline"],max_num_tokens=SETTINGS["max_num_tokens"],
+                        return_latent=True)
+                    torch.cuda.synchronize()
+                    generated=time.perf_counter()
+                    actual=int(latents[2]); tokens=len(latents[0].coords)
+                    if actual!=SETTINGS["resolution"]:
+                        raise RuntimeError("Geometry resolution silently reduced: "+str(actual))
+                    if bool(dispatch[0])!=(profile=="sage"):
+                        raise RuntimeError("Wrong Sage kernel dispatch")
+                    del latents
+                    mesh=meshes[0]; raw_faces=len(mesh.faces)
+                    mesh.simplify(16777216)
+                    glb=to_glb(vertices=mesh.vertices,faces=mesh.faces,attr_volume=mesh.attrs,
+                        coords=mesh.coords,attr_layout=mesh.layout,voxel_size=mesh.voxel_size,
+                        aabb=[[-.5,-.5,-.5],[.5,.5,.5]],decimation_target=SETTINGS["faces"],
+                        texture_size=SETTINGS["texture_size"],remesh=SETTINGS["remesh"],verbose=True)
+                    filename=profile+".glb"
+                    glb.export(str(out/filename),extension_webp=False)
+                    torch.cuda.synchronize()
+                    ended=time.perf_counter()
+                    result={"profile":profile,"generation_seconds":generated-t,"export_seconds":ended-generated,
+                        "total_seconds":ended-t,"actual_resolution":actual,"tokens":tokens,"raw_faces":raw_faces,
+                        "sage_calls":dispatch[0],"peak_torch_allocated_bytes":torch.cuda.max_memory_allocated(),
+                        "glb":inspect_glb(out/filename,require_native_camera=False)}
+                    receipt["runs"].append(result)
+                    print("PROFILE_RESULT",json.dumps(result),flush=True)
+                    del mesh,meshes,glb
+                    gc.collect(); torch.cuda.empty_cache()
+                    persist()
+            finally: sageattention.sageattn=old_sage
+        receipt.update(status="passed",total_seconds=time.perf_counter()-start,
+            artifacts={n:digest(out/n) for n in ("reference.png","native.glb","sage.glb")})
+        persist();return receipt
+    except BaseException as exc:
+        receipt.update(status="failed",error=str(exc),total_seconds=time.perf_counter()-start)
+        persist();raise

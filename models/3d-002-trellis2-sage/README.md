@@ -1,0 +1,51 @@
+# Native Fast-TRELLIS2 / SageAttention
+
+Independent experimental engine for the TRELLIS.2 family (3d-002). The existing
+WanGP native PBR route is unchanged. Source pinned to Archerkattri/fast-trellis2
+8641f9e3a30e5e95035ddc4ed7cd6da9adda720d. This is the native unified pipeline,
+not an attention patch on WanGP's separate geometry/texturing workflow.
+
+## Fidelity and reproducibility
+
+- Original Microsoft BF16 flow files, native FP16 decoders, official DINOv3.
+- Shared Volume V2, three immutable HF revisions, nine weight SHA256 values.
+  RGBA inputs already contain a foreground mask; no RMBG model required.
+- 1536 cascade, 98,304 token cap, seed 42, native 12 steps for all samplers,
+  nominal 2,000,000-face decimation budget, 4096x4096 base color and
+  metallic/roughness maps, PNG export (no lossy WebP).
+- Disable low-VRAM stage offload, verify all model parameters on single SM120.
+  Both arms use identical settings. Reject automatic resolution reduction.
+- Native profile uses FlashAttention; Sage profile changes only final
+  1024-flow self-attention, keeps all sampling steps, no forecast/token cache.
+  Sage is approximate, so quality parity must be evaluated, not assumed.
+- Use six hash-pinned prebuilt Linux cp311 CUDA 13.0 / Torch 2.10 wheels,
+  including community CuMesh/FlexGEMM/O-Voxel/nvdiffrast.
+  CPU build/import is not proof that SM120 CUDA kernels execute.
+- Report load, generation, export, whole-job and Torch peak memory separately.
+  Native first / Sage second share resident weights; JIT/cache order is a
+  confound for comparing immediate first invocations. No claim of steady-state
+  speed without repeated same-condition samples.
+
+## Run
+
+All experiments are private SDK-only. A run without --execute is a local plan.
+Use the project's existing CPU download coordinator, then acceptance.py:
+
+    uv run python tools/download_models.py models/3d-002-trellis2-sage/model.candidate.json --execute --workers 4
+    uv run python models/3d-002-trellis2-sage/acceptance.py --phase cpu --profile PROFILE --workspace WORKSPACE --image input.png --run-id cpu-check --output cpu.json --execute
+
+Only after explicit GPU approval:
+
+    uv run python models/3d-002-trellis2-sage/acceptance.py --phase gpu --profile PROFILE --workspace WORKSPACE --image input.png --run-id sage-ab --output gpu.json --preflight cpu.json --execute
+
+One single-use PRO6000, 900s worker timeout, no retries, two sequential profiles.
+No always-on deployment. The GPU function validates input, cache fingerprint,
+environment and dispatch counts. Results are verified private GLBs.
+Model weights retain their own licenses (especially DINOv3).
+
+CPU gate on 2026-12-30: verified 21 cached files/16,180,039,256 bytes
+(24.222s coordinator), SHA256 checked all nine weight tensors, six prebuilt wheel
+installations and dependency consistency passed. FlexGEMM requires a real
+CUDA device even at import; CPU gate uses source/API inspection, not CUDA
+emulation. GPU kernel imports, behavior, performance and visual quality
+remain unverified. No GPU was allocated.
