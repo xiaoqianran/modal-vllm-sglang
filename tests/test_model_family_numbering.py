@@ -116,7 +116,7 @@ def test_categories_have_contiguous_family_numbers_and_keep_previous_full_select
             assert canonical_selector(previous) == folder.name
             for manifest in folder.glob("*.json"):
                 assert resolve_model_file(ROOT / "models" / previous / manifest.name, ROOT) == manifest
-    assert set(groups) == {"image", "video", "video-enhance", "audio", "music", "language", "world"}
+    assert set(groups) == {"image", "video", "video-enhance", "audio", "music", "language", "world", "3d"}
     for numbers in groups.values():
         assert numbers == set(range(1, len(numbers) + 1))
     for previous, current in LEGACY_GROUPS.items():

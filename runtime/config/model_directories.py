@@ -44,7 +44,7 @@ FAMILY_DEFAULTS = {
     "language-005": "language-005-lumine2-sash",
 }
 
-CATEGORY_PATTERN = r"(?:image|video-enhance|video|audio|music|language|world)"
+CATEGORY_PATTERN = r"(?:image|video-enhance|video|audio|music|language|world|3d)"
 DIRECTORY_PATTERN = re.compile(rf"({CATEGORY_PATTERN}-[0-9]{{3}})-[a-z0-9]+(?:[.-][a-z0-9]+)*")
 
 

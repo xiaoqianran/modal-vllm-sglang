@@ -1,0 +1,26 @@
+# WanGP Pixal3D → Direct3D-V3 1.1 → SUPRA-Tex
+
+Private research-only candidate, not a production service. See [real single PRO6000 acceptance](VALIDATION-20261229.md). WanGP source is fixed at `2f8de1aa48df28b53c6e7b0a775895307c83e584` (24.11). The SUPRA-Tex material estimator uses Qwen research weights; check upstream license before any commercial use.
+
+The native SDK runs a single Pixal3D task with Direct3D-V3 as its spatial postprocessor and SUPRA-Tex as its temporal postprocessor. This is important because WanGP carries the source object camera through the integrated mesh pipeline. No custom geometry, voxelization, decimation, UV unwrap, or texturing algorithms are introduced. No precision downgrade or network download is allowed at GPU time. Primary transformers and Qwen encoder use BF16, shared native TRELLIS.2 decoders remain upstream FP16, and native math can select FP32 where the source requires.
+
+Defaults: Pixal3D native single-image 1536 geometry, Direct3D 1024 15 steps per stage, SUPRA-Tex 4096 PBR (25 steps), warm stage-specific high-RAM/high-VRAM profile and dynamic 3D postprocessor preloading. The current WanGP lifecycle releases earlier GPU weights between stages; this isn't a claim of all-weight residency.
+
+- `model.candidate.json` pins four exact Hugging Face snapshots and allowed files.
+- `weight-lock.json` records the upstream SHA256 LFS object hashes and Git blob IDs.
+- `acceptance.py` uses the project's common Modal image/Volume V2 utility, latest uv and WanGP's Python 3.11, PyTorch 2.10 CUDA 13.0 ABI.
+- Native precompiled FlashAttention/WGPKernels/SageGP wheels are pinned with GitHub release SHA256.
+- CPU preflight only validates dependencies, source, cache, BF16 checkpoint header and input. It cannot load the full upstream WanGP session because the module requires a CUDA device on import.
+- `weights_audit.py` performs a streaming CPU hash check.
+- On GPU, exact phases are timed with CUDA synchronization, and the final GLB must have geometry, preserved source camera, and embedded 4096² base-color and metallic/roughness maps. The per-run private receipt records actual data.
+
+Usage (an authorized Modal profile, a separate local reference and receipt):
+
+```powershell
+$env:PYTHONUTF8='1'
+uv run python tools/download_models.py models/3d-001-wangp-pixal3d/model.candidate.json --execute
+uv run python models/3d-001-wangp-pixal3d/weights_audit.py --profile YOUR_PROFILE --workspace YOUR_WORKSPACE --run-id weight-check --output weights.json --execute
+uv run python models/3d-001-wangp-pixal3d/acceptance.py --profile YOUR_PROFILE --workspace YOUR_WORKSPACE --image REF.png --run-id cpu-check --output cpu.json --academic-research --execute
+# Only after a successful CPU gate and explicit GPU validation authorization:
+uv run python models/3d-001-wangp-pixal3d/acceptance.py --phase gpu --profile YOUR_PROFILE --workspace YOUR_WORKSPACE --image REF.png --run-id one-gpu --output gpu.json --preflight cpu.json --weights-audit weights.json --academic-research --execute
+```

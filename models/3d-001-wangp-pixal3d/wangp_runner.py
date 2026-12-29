@@ -1,0 +1,265 @@
+"""Native WanGP one-shot acceptance. No model/network fallback."""
+import functools
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import struct
+import time
+
+SOURCE = "2f8de1aa48df28b53c6e7b0a775895307c83e584"
+DIRECT3D_SHA = "58ff4c194972c83b12d3b1b836c32ced535979be126c1c7c39735e4d3736d286"
+ROOT = Path("/opt/wangp-src")
+SPEC = Path("/opt/wangp-spec.json")
+MAX_IMAGE_BYTES = 10 * 1024 * 1024
+
+def digest_file(path):
+    with Path(path).open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+def settings(image, seed=42):
+    return dict(model_type="pixal3d", prompt="Ornamental ceramic vessel", image_mode=1,
+                video_prompt_type="I", image_refs=[str(image)], num_inference_steps=12,
+                guidance_scale=7.5, seed=seed, batch_size=1, prompt_enhancer="",
+                remove_background_images_ref=1, custom_settings={"max_faces":500000},
+                spatial_upsampling="direct3d_v3",
+                spatial_postprocessing_parameters={"direct3d_level":1024,"direct3d_max_faces":0},
+                temporal_upsampling="supratex",
+                temporal_postprocessing_parameters={"texture_size":4096,"texture_max_faces":0})
+
+def source_configuration(roots):
+    return {"attention_mode":"sdpa", "transformer_types":[],
+        "transformer_quantization":"bf16","text_encoder_quantization":"bf16",
+        "compile":"disabled","profile":1,"image_profile":1,"video_profile":1,"audio_profile":3,
+        "image_preload_mode":"dynamic","video_preload_mode":"dynamic","audio_preload_mode":"default",
+        "postprocessor_preload_mode":"dynamic","checkpoints_paths":[str(p) for p in roots],
+        "enabled_plugins":[],"keep_models_loaded":True,"prompt_enhancer_quantization":"quanto_int8",
+        "save_queue_if_crash":0,"metadata_type":"metadata","boost":1,
+        "save_path":"outputs","image_save_path":"outputs","audio_save_path":"outputs"}
+
+def check_image(data):
+    from PIL import Image
+    if not isinstance(data,bytes) or not 0 < len(data) <= MAX_IMAGE_BYTES:
+        raise ValueError("Reference must be a nonempty PNG up to 10 MiB")
+    with Image.open(io.BytesIO(data)) as image:
+        if image.format != "PNG" or image.width*image.height > 4096*4096:
+            raise ValueError("Reference must be a PNG up to 4096²")
+        image.load()
+        if image.mode != "RGBA" or image.getextrema()[3][0] == 255:
+            raise ValueError("Choose an isolated RGBA object with a transparent background")
+        return {"size":list(image.size),"sha256":hashlib.sha256(data).hexdigest()}
+
+def check_direct3d(path):
+    with path.open("rb") as f:
+        raw=f.read(8)
+        length=struct.unpack("<Q",raw)[0]
+        if not 1 < length < 50_000_000: raise ValueError("invalid safetensors header")
+        header=json.loads(f.read(length))
+    keys={k:v for k,v in header.items() if k != "__metadata__"}
+    for prefix in ("stage512.","stage1024.","stage1536."):
+        stage={k:v for k,v in keys.items() if k.startswith(prefix)}
+        if not stage or not all(v["dtype"]=="BF16" for v in stage.values()):
+            raise ValueError("Direct3D V3 checkpoint not 3-stage BF16")
+        if not all(any(s in key for key in stage) for s in (".adaLN_input.",".adaLN_output.")):
+            raise ValueError("Missing documented 1.1 decoder conversion")
+    if digest_file(path) != DIRECT3D_SHA:
+        raise ValueError("Direct3D V3 1.1 repack SHA256 mismatch")
+    return {"sha256":DIRECT3D_SHA,"tensors":len(keys)}
+
+def inspect_glb(path):
+    from PIL import Image
+    with Path(path).open("rb") as f:
+        magic, version, length=struct.unpack("<4sII",f.read(12))
+        if magic!=b"glTF" or version!=2 or length!=Path(path).stat().st_size:
+            raise ValueError("Invalid GLB")
+        jlen,jtype=struct.unpack("<I4s",f.read(8))
+        if jtype!=b"JSON": raise ValueError("Missing GLB JSON")
+        doc=json.loads(f.read(jlen))
+        blen,btype=struct.unpack("<I4s",f.read(8))
+        if btype!=b"BIN\0": raise ValueError("Missing GLB BIN")
+        base=f.tell()
+        mats=doc["materials"]
+        textures=doc["textures"]
+        sizes=[]
+        for name in ("baseColorTexture","metallicRoughnessTexture"):
+            info=mats[0]["pbrMetallicRoughness"][name]
+            view=doc["bufferViews"][doc["images"][textures[info["index"]]["source"]]["bufferView"]]
+            f.seek(base+view.get("byteOffset",0))
+            with Image.open(io.BytesIO(f.read(view["byteLength"]))) as img:
+                img.load(); sizes.append(list(img.size))
+        if sizes != [[4096,4096],[4096,4096]]:
+            raise ValueError("PBR export is not 4096²")
+        faces=sum(doc["accessors"][p["indices"]]["count"]//3 for m in doc["meshes"] for p in m["primitives"] if p.get("mode",4)==4)
+        if not faces or not doc.get("asset",{}).get("extras",{}).get("wangp_object_camera"):
+            raise ValueError("Missing geometry or native object camera")
+        return {"faces":faces,"texture_sizes":sizes,"bytes":length,"sha256":digest_file(path)}
+
+def _cache():
+    from runtime.config.model_cache import verify_cache
+    spec=json.loads(SPEC.read_text())
+    return verify_cache(spec,phase="wangp")
+
+def preflight(data):
+    import importlib.metadata as md
+    import sys
+    import subprocess
+    import torch
+    import xatlas
+    import fast_simplification
+    if torch.cuda.is_available(): raise RuntimeError("CPU preflight must not allocate GPU")
+    if torch.__version__.split("+")[0]!="2.10.0" or torch.version.cuda!="13.0":
+        raise RuntimeError("Unexpected official WanGP ABI")
+    if subprocess.check_output(["git","-C",str(ROOT),"rev-parse","HEAD"],text=True).strip()!=SOURCE:
+        raise RuntimeError("WanGP source mismatch")
+    sys.path.insert(0,str(ROOT))
+    from shared.api import init, WanGPSession
+    from shared.mesh3d.glb import mesh_to_glb
+    # Native wgp.py requires GPU even during import; no simulated CUDA.
+    versions={name:md.version(name) for name in ("torch","torchvision","torchaudio","triton","wgpkernels","sagegp","flash-attn","xatlas","fast-simplification","transformers","diffusers")}
+    paths, fingerprint=_cache()
+    receipt=check_direct3d(paths["model"]/"direct3d_v3_bf16.safetensors")
+    return {"status":"passed","source":SOURCE,"input":check_image(data),"fingerprint":fingerprint,
+            "direct3d":receipt,"versions":versions,"device":"cpu","gpu_session_tested":False}
+
+def generate(run_id,data,fingerprint):
+    import sys
+    import subprocess
+    import torch
+    import shutil
+    import psutil
+    import threading
+    from runtime.config.storage import runtime_volume_name,VOLUME_VERSION
+    import modal
+    # Driver-only probe before WanGP installs its native pluggable allocator.
+    # torch.cuda.get_device_properties would initialize CUDA too early.
+    hardware=subprocess.check_output(["nvidia-smi","--query-gpu=name,memory.total,compute_cap,driver_version","--format=csv,noheader,nounits"],text=True).strip().splitlines()
+    if len(hardware)!=1: raise RuntimeError("Expected exactly one GPU")
+    gpu_name,vram_mib,capability,driver=[x.strip() for x in hardware[0].split(",")]
+    if "RTX PRO 6000" not in gpu_name or capability!="12.0":
+        raise RuntimeError("Expected RTX PRO6000 SM120")
+    reference=check_image(data)
+    paths, actual=_cache()
+    if actual!=fingerprint: raise RuntimeError("Cache changed after CPU preflight")
+    out=Path("/data/model-results/wangp-3d")/run_id
+    out.mkdir(parents=True,exist_ok=False)
+    volume=modal.Volume.from_name(runtime_volume_name(),version=VOLUME_VERSION)
+    p=out/"reference.png"; p.write_bytes(data)
+    events=[]
+    started=time.perf_counter()
+    receipt={"status":"running","source":SOURCE,"input":reference,"fingerprint":actual,
+             "gpu":gpu_name,"vram_bytes":int(vram_mib)*1024**2,
+             "stage_events":events}
+    receipt["cuda_runtime"]=torch.version.cuda
+    receipt["driver"]=driver
+    mem_stop=threading.Event()
+    peaks={"rss_bytes":0,"gpu_bytes":0}
+    memory_stage={"active":None,"peaks":{}}
+    def sample_memory():
+        import pynvml
+        pynvml.nvmlInit()
+        handle=pynvml.nvmlDeviceGetHandleByIndex(0)
+        process=psutil.Process()
+        while not mem_stop.is_set():
+            peaks["rss_bytes"]=max(peaks["rss_bytes"],process.memory_info().rss)
+            used=pynvml.nvmlDeviceGetMemoryInfo(handle).used
+            peaks["gpu_bytes"]=max(peaks["gpu_bytes"],used)
+            label=memory_stage["active"]
+            if label is not None:
+                stage_peaks=memory_stage["peaks"]
+                stage_peaks[label]=max(stage_peaks.get(label,0),used)
+            mem_stop.wait(0.2)
+        pynvml.nvmlShutdown()
+    monitor=threading.Thread(target=sample_memory,daemon=True)
+    monitor.start()
+    def persist():
+        tmp=out/"receipt.tmp"
+        tmp.write_text(json.dumps(receipt,indent=2))
+        tmp.replace(out/"receipt.json")
+        volume.commit()
+    def timed(cls,name,label,*,mesh=False):
+        old=getattr(cls,name)
+        @functools.wraps(old)
+        def wrapped(*a,**kw):
+            torch.cuda.synchronize()
+            beg=time.perf_counter()
+            memory_stage["active"]=label
+            result=old(*a,**kw)
+            torch.cuda.synchronize()
+            memory_stage["active"]=None
+            event={"stage":label,"seconds":time.perf_counter()-beg,
+                   "nvml_peak_bytes":memory_stage["peaks"].get(label)}
+            if mesh:
+                obj=result[0] if isinstance(result,tuple) else result
+                event["faces"]=int(obj.faces.shape[0])
+            events.append(event)
+            print("STAGE "+json.dumps(event),flush=True)
+            return result
+        setattr(cls,name,wrapped)
+    persist()
+    try:
+        sys.path.insert(0,str(ROOT))
+        from shared.api import init
+        config=Path("/tmp/wangp-run/wgp_config.json")
+        config.parent.mkdir(exist_ok=True)
+        config.write_text(json.dumps(source_configuration(paths.values())))
+        session=init(root=ROOT,config_path=config,output_dir=out/"native",
+                     cli_args=["--offline","--attention","sdpa","--profile","1"],console_isatty=False)
+        receipt["session_seconds"]=time.perf_counter()-started
+        import wgp
+        from shared.cuda_memory import VRAM_ALLOCATOR
+        receipt["native_vram_allocator"]=VRAM_ALLOCATOR
+        if torch.cuda.device_count()!=1 or torch.cuda.get_device_capability(0)!=(12,0):
+            raise RuntimeError("Expected RTX PRO6000 CUDA capability")
+        selections={}
+        for name,sub in (("pixal3d",1),("direct3d_v3",1),("supratex_texture",1),("supratex_texture",2)):
+            selection=wgp.get_model_filename(name,quantization="bf16",dtype_policy="bf16",submodel_no=sub)
+            if "bf16" not in str(selection).lower() or "int8" in str(selection).lower():
+                raise RuntimeError("Unexpected main checkpoint selection: "+str(selection))
+            selections[name+":"+str(sub)]=str(selection)
+        receipt["model_selections"]=selections
+        # Native offload loads remain unchanged; instrument their wall time.
+        original_load=wgp.load_models
+        @functools.wraps(original_load)
+        def load_models(*a,**kw):
+            begin=time.perf_counter()
+            result=original_load(*a,**kw)
+            torch.cuda.synchronize()
+            event={"model_type":str(kw.get("model_type",a[0] if a else "")),"seconds":time.perf_counter()-begin}
+            receipt.setdefault("load_events",[]).append(event)
+            print("LOAD "+json.dumps(event),flush=True)
+            return result
+        wgp.load_models=load_models
+        from models.supratex.supratex_main import model_factory as supra
+        from models.direct3d_v3.direct3d_v3_main import model_factory as direct
+        timed(supra,"_geometry","pixal3d_geometry",mesh=True)
+        timed(direct,"refine_mesh","direct3d_v3_1.1_geometry",mesh=True)
+        timed(supra,"_texture","supratex_4096_pbr",mesh=True)
+        params=session.get_default_settings("pixal3d")
+        params.update(settings(p))
+        job=session.submit_task(params)
+        for event in job.events.iter(timeout=0.5):
+            if event.kind=="progress":
+                data=event.data
+                print("PROGRESS",getattr(data,"phase",""),getattr(data,"current_step",None),getattr(data,"total_steps",None),flush=True)
+        result=job.result()
+        if not result.success:
+            raise RuntimeError("; ".join(str(e) for e in result.errors))
+        choices=[Path(f) for f in result.generated_files if str(f).lower().endswith(".glb")]
+        if len(choices)!=1: raise RuntimeError("Expected one generated GLB")
+        dest=out/"result.glb"
+        shutil.copyfile(choices[0],dest)
+        if len(events)!=3: raise RuntimeError("Expected all three native stages")
+        mem_stop.set(); monitor.join(timeout=5)
+        receipt["peak_process_memory"]=peaks
+        receipt.update(status="passed",total_seconds=time.perf_counter()-started,
+                       glb=inspect_glb(dest))
+        receipt["artifacts"]={name:digest_file(out/name) for name in ("reference.png","result.glb")}
+        persist()
+        return receipt
+    except BaseException as e:
+        mem_stop.set(); monitor.join(timeout=5)
+        receipt["peak_process_memory"]=peaks
+        receipt.update(status="failed",error=str(e),total_seconds=time.perf_counter()-started)
+        persist()
+        raise
