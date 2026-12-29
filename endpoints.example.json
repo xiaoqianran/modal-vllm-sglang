@@ -1,29 +1,24 @@
 {
-  "version": 1,
+  "version": 2,
   "services": {
     "minimax": {
       "endpoint_env": "MINIMAX_ENDPOINT",
       "revision": "unified-v1-384ef35563da",
-      "headers_env": {
-        "Modal-Key": "MINIMAX_MODAL_KEY",
-        "Modal-Secret": "MINIMAX_MODAL_SECRET"
-      }
+      "bearer_token_env": "MODAL_PROXY_TOKEN"
     },
     "moss": {
       "endpoint_env": "MOSS_ENDPOINT",
       "revision": "unified-v1-e4ab12efda9a",
-      "headers_env": {
-        "Modal-Key": "MOSS_MODAL_KEY",
-        "Modal-Secret": "MOSS_MODAL_SECRET"
-      }
+      "bearer_token_env": "MODAL_PROXY_TOKEN"
     },
     "pika": {
       "endpoint_env": "PIKA_ENDPOINT",
       "revision": "unified-v1-416db09a6e79",
-      "headers_env": {
-        "Modal-Key": "PIKA_MODAL_KEY",
-        "Modal-Secret": "PIKA_MODAL_SECRET"
-      }
+      "bearer_token_env": "MODAL_PROXY_TOKEN"
+    },
+    "minimax-omni": {
+      "endpoint_env": "MINIMAX_OMNI_ENDPOINT",
+      "bearer_token_env": "MODAL_PROXY_TOKEN"
     }
   }
 }

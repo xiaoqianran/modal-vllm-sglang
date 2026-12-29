@@ -8,6 +8,17 @@
 
 [029 WorldCrafter Base/Fast](models/world-001-worldcrafter/README.md)：原生单卡离线世界模型（仅限学术研究；Base/Fast 均通过单 PRO 6000 真 GPU 验收）。
 
+### 异步媒体 HTTP API
+
+部署 `pipeline/deploy_shot.py` 时，`tasks` 与长工作流同属编排 App，使用独立容器池。旧域名迁移期间可单独部署 `task_api.py`，两个入口需使用同一个 Modal 环境和 Volume。先升级旧入口再切流，原版入口不识别新版记录。SDK 与模型直连无需经过此入口。
+
+通过启用 Proxy Auth 的 URL 访问。每个逻辑任务生成一个随机 UUID 作为可选的 `Idempotency-Key`，超时重试沿用原值和请求体。该字段不用于认证。省略时每次请求独立提交。
+
+- POST `/v1/images/generations`、`/v1/videos`、`/v1/audio/generations`，例如 `{"prompt":"sunrise over a lake"}`。202 返回任务 ID 和 Location。相同键不同参数返回 409。去重依赖共享记录仍存在，不保证永久有效。
+- GET `/v1/tasks/{id}` 查询最新状态。提交响应仅是接单回执。遇到 uncertain 请保留原 ID 核查 SDK 回执和 Volume，避免换键重复计费。
+- completed 后 GET `/v1/tasks/{id}/content` 流式下载。未完成返回 409。收到 429 时遵循 Retry-After 并随机错开重试。
+- 单个 HTTP 容器最多 16 个并发输入，其中提交上限 8，下载上限 4。跨容器总量随扩容变化。
+
 ### 统一管理命令
 
 在仓库根目录执行 `uv sync`。以下示例只查询本地配置或预览操作。
@@ -422,3 +433,41 @@ HF 图片从 Modal `model-store` 的 `/inference` 子目录经 CPU 归档直接�
 `worker --task` 仅调度指定 Task，不恢复仓库历史任务。
 
 第一次尝试的 021 批次绑定旧版推理部署、未执行成功；保留作审计。022 是在新部署已验证后创建的独立任务，避免重放旧云端调用。
+
+## Private HTTP inference and SDK
+
+Use the workspace-api Modal Proxy Token in the client only. Export MODAL_PROXY_TOKEN
+as wk-<id>.ws-<secret> without Bearer and MODAL_TRUSTED_ORIGINS as a comma-separated
+list of exact trusted HTTPS origins. Send Authorization: Bearer <token>.
+SDK callers retain their separate account credentials. Existing clients may still pass
+explicit Modal-Key and Modal-Secret headers. Bearer acceptance is a deployment-side
+Modal capability; local request tests do not establish production authorization.
+
+The separate language endpoint in task_api.py serves /v1/models and
+/v1/chat/completions with the qwen4-shared-api-key Modal Secret. Its
+LLM_API_KEY is not the workspace Proxy Token. Only active stateless LLMs
+are listed; archived Qwen Pi and stateful Lumine2 are deliberately excluded.
+The endpoint returns 503 for unavailable models and never deploys them on demand.
+
+~~~python
+import os
+from pathlib import Path
+from runtime.serving.inference_api import ImageGenerationClient, SGLangVideoClient
+images = ImageGenerationClient(os.environ["MINIMAX_OMNI_ENDPOINT"])
+blob, ext = images.generate(dict(model="MiniMaxAI/MiniMax-H3-Image",
+    prompt="A paper boat", size="2048x1152", seed=42,
+    num_inference_steps=6, response_format="b64_json"))
+Path("result" + ext).write_bytes(blob)
+videos = SGLangVideoClient(os.environ["PIKA_ENDPOINT"])
+job = videos.submit(dict(task="t2va", prompt="A paper boat floats downstream", seed=42))
+print(job)
+videos.wait(job)
+Path("result.mp4").write_bytes(videos.content(job))
+~~~
+
+Native proxy protection applies after redeployment.
+For the Tela MiniMax H3 app prepare weights and deploy the updated app. Append ?kind=image or
+?kind=video to the base URL passed to these clients. Raw HTTP callers append
+it to every route including polling and download. Use prompt, size (864x480),
+seed and optionally frames (video default 124). Only basic warm generation
+is exposed. Fetch video promptly before scale-down.

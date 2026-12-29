@@ -20,15 +20,20 @@ deployment_version = os.environ.get("MODEL_DEPLOY_VERSION", "manual")
 image = (modal.Image.debian_slim(python_version="3.12")
          .pip_install("modal>=1.6.3,<2")
          .env({"PYTHONPATH": "/opt", "MODEL_DEPLOY_VERSION": deployment_version}))
-image = image.add_local_dir(str(root / "runtime"), "/opt/runtime", copy=False)
-image = image.add_local_dir(str(root / "orchestration"), "/opt/orchestration", copy=False)
-image = image.add_local_dir(str(root / "pipeline"), "/opt/pipeline", copy=False)
-for config in root.glob("models/*/model.json"):
-    image = image.add_local_file(str(config), "/opt/" + config.relative_to(root).as_posix(), copy=False)
-    validator = json.loads(config.read_text(encoding="utf-8")).get("validator_module")
-    if validator:
-        source = Path(*validator.split(".")).with_suffix(".py")
-        image = image.add_local_file(str(root / source), "/opt/" + source.as_posix(), copy=False)
+def mount_sources(image):
+    image = image.add_local_dir(str(root / "runtime"), "/opt/runtime", copy=False)
+    image = image.add_local_dir(str(root / "orchestration"), "/opt/orchestration", copy=False)
+    image = image.add_local_dir(str(root / "pipeline"), "/opt/pipeline", copy=False)
+    for config in root.glob("models/*/model.json"):
+        image = image.add_local_file(str(config), "/opt/" + config.relative_to(root).as_posix(), copy=False)
+        validator = json.loads(config.read_text(encoding="utf-8")).get("validator_module")
+        if validator:
+            source = Path(*validator.split(".")).with_suffix(".py")
+            image = image.add_local_file(str(root / source), "/opt/" + source.as_posix(), copy=False)
+    return image
+
+control_image = mount_sources(image.pip_install("fastapi==0.165.0", "httpx>=0.27,<1"))
+image = mount_sources(image)
 app = modal.App(APP_NAME)
 
 
@@ -84,3 +89,7 @@ resume_shot = app.function(name="resume_shot", **_workflow_options)(_resume_entr
 _resume_tag = versioned_name("resume_shot", deployment_version)
 if _resume_tag != "resume_shot":
     app.function(name=_resume_tag, **_workflow_options)(_resume_entry)
+
+# Same deployment, separate HTTP and long-running workflow pools.
+from pipeline.control_api import register as register_control_api
+tasks = register_control_api(app, control_image)
