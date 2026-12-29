@@ -1,0 +1,38 @@
+{
+  "service": "wangp-trellis2",
+  "service_directory": "3d-002-wangp-trellis2",
+  "app_name": "3d-002-wangp-trellis2-cache",
+  "model": "DeepBeepMeep/3D",
+  "revision": "b20f6455b3ce47d983dc5c1865b6dd0a91f2a8d5",
+  "model_storage": "shared",
+  "volume_name": "model-store",
+  "cache_directory": "/data/models/wangp-trellis2",
+  "hf_secret_name": "huggingface-secret",
+  "gpu": "RTX-PRO-6000",
+  "cpu": 8,
+  "memory": 131072,
+  "timeout": 1800,
+  "startup_timeout": 300,
+  "scaledown_window": 2,
+  "max_containers": 1,
+  "memory_snapshot": "off",
+  "kind": "mesh",
+  "operation": "i2mesh",
+  "image": "debian_slim",
+  "python_version": "3.11",
+  "research_only": true,
+  "cache": {
+    "mode": "hf",
+    "allow_patterns": [
+      "trellis2_shape_bf16.safetensors",
+      "trellis2_texture_bf16.safetensors"
+    ],
+    "required_files": [
+      "trellis2_shape_bf16.safetensors",
+      "trellis2_texture_bf16.safetensors"
+    ]
+  },
+  "uv_packages": [
+    "uv"
+  ]
+}

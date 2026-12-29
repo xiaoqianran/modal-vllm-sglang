@@ -1,0 +1,44 @@
+[
+  {
+    "size": 7753599256,
+    "root": "primary",
+    "name": "trellis2_shape_bf16.safetensors",
+    "sha256": "a9d8fb7c56ce5042b17ba5f45b0321177de7ee90052178106eb6d9dc95d6199f"
+  },
+  {
+    "size": 5169360736,
+    "root": "primary",
+    "name": "trellis2_texture_bf16.safetensors",
+    "sha256": "c95c76ccc8271413d23c34066304d715c289a03f7ec833a493c4e76847195331"
+  },
+  {
+    "size": 147592004,
+    "root": "shared",
+    "name": "trellis2/trellis2_ss_decoder_fp16.safetensors",
+    "sha256": "f538e5a9e923c7d6cf3bb56d111ae2838451335bbf43f4f4351c825dd9fe95f0"
+  },
+  {
+    "size": 948490526,
+    "root": "shared",
+    "name": "trellis2/trellis2_shape_decoder_fp16.safetensors",
+    "sha256": "64e54fd1b26983a778db9808ae217c30cb8c0759a39033079ececddceda02046"
+  },
+  {
+    "size": 708797208,
+    "root": "shared",
+    "name": "trellis2/trellis2_shape_encoder_fp16.safetensors",
+    "sha256": "f37c5ff5b983b68e9946060000f09bc131f3e84318a2c8b7430a81e4b4636c41"
+  },
+  {
+    "size": 948458836,
+    "root": "shared",
+    "name": "trellis2/trellis2_texture_decoder_fp16.safetensors",
+    "sha256": "4bc8e45fda35678314e451df5006c3f35b062e9291eefa3d5806f491fcfadd21"
+  },
+  {
+    "size": 1212559808,
+    "root": "shared",
+    "name": "dinov3_vitl16/dinov3_vitl16_lvd1689m.safetensors",
+    "sha256": "dcb2e45127cccbf1601e5f42fef165eea275c8e5213197e8dcf3f48822718179"
+  }
+]
