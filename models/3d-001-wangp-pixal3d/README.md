@@ -40,3 +40,9 @@ Cache and compatibility details:
 - VecShape's MIT original code and checkpoint do not eliminate the separate Tencent Hunyuan FlashVDM license on its derived region-attention and grid code; respect that NOTICE and the SUPRA-Tex material research license.
 
 The candidate remains a private, bounded SDK experiment, not a deployed HTTP endpoint. No always-on GPU and no automatic retry.
+
+### Serial multi-image acceptance
+
+`batch_acceptance.py` accepts a JSON list of 1–5 entries, each with a unique `id`, `path`, and exact `sha256`. Run a shared `--phase preflight` first, then pass its receipt and the matching weight audit to `--phase gpu`, with explicit `--academic-research --execute`. The CPU gate runs actual VecShape preprocessing on every frozen image while auditing model imports and headers once. One App runs individual calls serially, with a fresh single-use PRO6000 container per image; it stops allocating further calls after a failure. No auto retry or cross-image model-state caching. Native preview, reference, GLB and receipt are individually hashed. See [five-scene real acceptance](VALIDATION-COMPLEX-BATCH-20261229.md) for quality limits and alpha input contract.
+
+Use `--supra-static-kv` only as an explicit experimental option: it did not produce cache hits in five real runs with this WanGP/MMGP lifecycle. The safe default is still native eager sampling.
