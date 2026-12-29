@@ -132,9 +132,23 @@ def kernel_cache_env(spec, identity, recipe):
 class MingLayer:
     @modal.enter()
     def start(self):
-        self.spec = validate(read_json(Path("/opt/model.candidate.json")))
+        self.initialize()
+
+    def initialize(self):
+        # A failed Modal @enter can be rescheduled independently of function retries.
+        # Keep the failure on this worker and report it through the actual method.
         self.process = None
         self.model_view = None
+        self.start_error = None
+        try:
+            self._start_engine()
+        except Exception as exc:
+            self.start_error = f"{type(exc).__name__}: {exc}"
+            self._stop_engine()
+            print(json.dumps({"event": "ming_layer_start_failed", "error": self.start_error}), flush=True)
+
+    def _start_engine(self):
+        self.spec = validate(read_json(Path("/opt/model.candidate.json")))
         self.volume = model_volume()
         # Query without initializing CUDA in the Python parent process.
         gpu = subprocess.check_output(["nvidia-smi", "--query-gpu=name,memory.total",
@@ -154,8 +168,10 @@ class MingLayer:
         try:
             argv = command_argv(self.spec, {**paths, "model": named_path})
             from runtime.serving.model_runtime import snapshot_environment
-            from runtime.serving.versioned_image import recipe_identity
-            cache_env = kernel_cache_env(self.spec, snapshot_environment(self.spec), recipe_identity(self.spec))
+            # Modal injects its SDK on workers without installed distribution metadata.
+            # Resolve the recipe on the local client; no identity means no persistent cache.
+            recipe = os.environ.get("MING_LAYER_RECIPE_ID", "")
+            cache_env = kernel_cache_env(self.spec, snapshot_environment(self.spec), recipe) if re.fullmatch(r"[a-f0-9]{64}", recipe) else {}
             try:
                 for directory in set(cache_env.values()):
                     Path(directory).mkdir(parents=True, exist_ok=True)
@@ -176,6 +192,8 @@ class MingLayer:
     @modal.method()
     def decompose(self, image: bytes, prompt: str = "", layers: int = 2,
                   resolution: int = 512, seed: int = 42):
+        if self.start_error:
+            raise RuntimeError(f"Ming layer startup failed: {self.start_error}")
         png_size(image)
         fields = request_fields(prompt, layers, resolution, seed)
         started = time.perf_counter()
@@ -216,7 +234,9 @@ def create_app(config_path):
             or spec["memory_snapshot"] != "off"):
         raise ValueError("Unexpected Ming layer candidate")
     app = modal.App(spec["app_name"])
-    image = build_image(spec, offline=True).add_local_file(
+    from runtime.serving.versioned_image import recipe_identity
+    image_spec = {**spec, "env": {**spec.get("env", {}), "MING_LAYER_RECIPE_ID": recipe_identity(spec)}}
+    image = build_image(image_spec, offline=True).add_local_file(
         str(path), "/opt/model.candidate.json", copy=False)
     handle = app.cls(image=image, serialized=False, gpu=spec["gpu"], cpu=spec["cpu"],
                      memory=spec["memory"], volumes=model_mounts(spec), min_containers=0,

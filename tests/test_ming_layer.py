@@ -109,3 +109,28 @@ def test_kernel_cache_recipe_and_hardware_isolation():
     assert original != kernel_cache_env(spec, identity, "other")
     assert original != kernel_cache_env(spec, identity | {"gpu_name":"H200"}, "recipe")
     assert not kernel_cache_env(spec, identity | {"cpu_flags_hash":None}, "recipe")
+
+
+def test_worker_start_failure_returns_via_method_without_enter_retry(monkeypatch):
+    from runtime.serving.ming_layer import MingLayer
+    worker = MingLayer()
+    def fail():
+        raise RuntimeError("injected startup failure")
+    monkeypatch.setattr(worker, "_start_engine", fail)
+    worker.initialize()
+    assert worker.start_error == "RuntimeError: injected startup failure"
+    assert worker.process is None
+
+
+def test_recipe_identity_resolves_on_client(monkeypatch):
+    from runtime.serving import ming_layer
+    from runtime.serving.versioned_image import recipe_identity
+    spec = validate(read_json(FOLDER / "model.candidate.json"))
+    original = ming_layer.build_image
+    recorded = []
+    def capture(image_spec, **kwargs):
+        recorded.append(image_spec["env"]["MING_LAYER_RECIPE_ID"])
+        return original(image_spec, **kwargs)
+    monkeypatch.setattr(ming_layer, "build_image", capture)
+    ming_layer.create_app(FOLDER / "model.candidate.json")
+    assert recorded == [recipe_identity(spec)]
