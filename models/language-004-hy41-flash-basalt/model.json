@@ -31,7 +31,7 @@
   ],
   "gpu": "RTX-PRO-6000",
   "cpu": 8,
-  "memory": 131072,
+  "memory": 163840,
   "port": 8000,
   "startup_timeout": 1800,
   "timeout": 14400,

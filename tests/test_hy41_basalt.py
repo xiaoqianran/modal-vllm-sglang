@@ -16,7 +16,7 @@ def test_hy41_single_blackwell_profile():
     assert catalog("030", profile="basalt") == catalog("030")
     assert spec["model"] == "jesdga/Hy4.1-flash-Basalt"
     assert spec["revision"] == "1386b3f246767544392aa8f3c6ee0312dfd8689a"
-    assert spec["gpu"] == "RTX-PRO-6000" and spec["memory"] == 131072
+    assert spec["gpu"] == "RTX-PRO-6000" and spec["memory"] == 163840
     assert spec["image"] == "debian_slim" and spec["python_version"] == "3.12"
     commands = " ".join(spec["build_commands"])
     assert "basalt-v0.12.0-linux-x64.tar.gz" in commands
@@ -255,3 +255,34 @@ def test_stdio1302_gpu_gate_requires_differential_receipt(monkeypatch):
     monkeypatch.setattr(mod,"CUDA1302_GPU_APPROVED",False)
     with pytest.raises(RuntimeError,match="explicit one-shot approval"):
         mod.require_gpu_permission(prior)
+
+def test_official_release_gpu_entrypoint_requires_approval_and_exact_receipt(monkeypatch,tmp_path):
+    import hashlib,importlib,json
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    mod=importlib.import_module("models.language-004-hy41-flash-basalt.release_acceptance")
+    prior={"commit":mod.COMMIT,"signature_verified":True,"native_sha256":mod.BINARY,
+           "cache_fingerprint":mod.CACHE,"pack_bytes":mod.SIZE,"gpu":False}
+    cpu=tmp_path/"cpu.json"; output=tmp_path/"gpu.json"
+    raw=json.dumps(prior).encode(); cpu.write_bytes(raw)
+    monkeypatch.setattr(mod,"CPU_RECEIPT_SHA",hashlib.sha256(raw).hexdigest())
+    call=Mock(object_id="cpu-fixture");call.get.return_value={"status":"passed"}
+    spawn=Mock(return_value=call)
+    monkeypatch.setattr(mod,"accept",SimpleNamespace(spawn=spawn))
+    monkeypatch.setattr(mod,"APP",SimpleNamespace(app_id="cpu-fixture"))
+    with pytest.raises(ValueError,match="approval"):
+        mod.main(str(cpu),str(output))
+    cpu.write_bytes(raw+b" ")
+    with pytest.raises(ValueError,match="receipt hash"):
+        mod.main(str(cpu),str(output),approved=True)
+    spawn.assert_not_called()
+    cpu.write_bytes(raw)
+    mod.main(str(cpu),str(output),approved=True)
+    spawn.assert_called_once_with(prior)
+    assert json.loads(output.read_text())=={"status":"passed"}
+    with pytest.raises(FileExistsError):
+        mod.main(str(cpu),str(output),approved=True)
+    spawn.assert_called_once()
+    assert mod.MEMORY_MIB==mod.SPEC["memory"]==163840
+    argv=mod.plan_argv("/data/model")
+    assert argv[argv.index("--spec")+1]=="6" and "--gpu-plan" in argv

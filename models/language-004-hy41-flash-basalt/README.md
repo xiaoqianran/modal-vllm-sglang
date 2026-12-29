@@ -2,7 +2,7 @@
 
 ## Current profile: official Basalt v0.12.0 (2026-12-29)
 
-The production manifest now uses the upstream Linux x64 prebuilt release, not a local CUDA compilation. The signed release manifest pins commit `09a63c28966a905ba28752d74fd99a7ce970c961`, CUDA13.0.2 and the 88,526,560-byte archive SHA-256 `c8366c300cf896b3bf5221b9a15a52dae27735c1429af51ae7b4712e5f948244`. Verify the minisign signature against the upstream pinned public key and independently verify exact archive digest before extraction. The model pack and cache identity are unchanged. One RTX PRO6000, 8192 context, one slot, FP16 KV, RAM Engram and text-only mode remain; `--spec 6` follows the upstream DFly2.1 documented five drafts plus anchor cap. Host RAM remains 128GiB, which is not a proven fit.
+The production manifest now uses the upstream Linux x64 prebuilt release, not a local CUDA compilation. The signed release manifest pins commit `09a63c28966a905ba28752d74fd99a7ce970c961`, CUDA13.0.2 and the 88,526,560-byte archive SHA-256 `c8366c300cf896b3bf5221b9a15a52dae27735c1429af51ae7b4712e5f948244`. Verify the minisign signature against the upstream pinned public key and independently verify exact archive digest before extraction. The model pack and cache identity are unchanged. One RTX PRO6000, 8192 context, one slot, FP16 KV, RAM Engram and text-only mode remain; `--spec 6` follows the upstream DFly2.1 documented five drafts plus anchor cap. Host RAM defaults to 160GiB, the proven one-shot allocation.
 
 ```powershell
 uv run python run.py inspect 030
@@ -13,7 +13,25 @@ uv run python run.py deploy 030 --dry-run
 
 The preflight uses CPU only, verifies native version/flags, signature, loader/cuBLAS, cached pack size/metadata and Python server settings. It does not rehash the entire 159GB file or execute GPU inference. CPU evidence: app `ap-htvamdRofoiB23ChRFpHaj`, call `fc-01MAZSF357J9WW3GBXX8AZ703K`, 71s wall including image construction, 3.846s preflight. Binary SHA256 `9bf8138d9216e973a76b739c3573ffb35cc3cf8d735a8dc83ed98833f53a20e5`. Signature, cuBLAS, native flags, server configuration and Python doctor passed. Cache inventory 0.396s, fingerprint `9895908788e45965e8cd4943dc8380555ea75e996d50ac26046340b2d6ab41c0`; existing 158,758,767,345 bytes, metadata hy4flash with DFly logit correction rank128/vocabulary120832, no new download. App stopped, owned and account container lists empty. Receipt SHA256 `b725990e3312feeba0552b3d3f6598927114866d8d83d57fac315f1d0fe47bff`. No GPU allocated.
 
-Do not deploy until one separately approved PRO6000 acceptance passes native GPU plan, actual loaded health, API auth and real inference. Prior SIGSEGV is not established fixed by the new release alone.
+## Official-release single-GPU acceptance (2026-12-29)
+
+**Passed**, using the signed upstream binary and the unchanged NVFP4 pack on one RTX PRO 6000 Blackwell Server Edition (97,887 MiB, SM120, driver 620.70.10). This private acceptance did not deploy a public endpoint. Native GPU planner returned fits: all 20,992 experts, predicted GPU allocation 92.068GB (85.75GiB), host 147.331GB (137.22GiB). Actual loading 144.4GiB in 76.2s, loaded health at 82.237s; peak sampled GPU 88,911MiB and cgroup host memory 141,872MiB (138.55GiB), 187 samples. Requested 160GiB host memory (not a hard cap; billed allocation may differ from actual usage), now the default for this model only. The previous 128GiB would be below observed peak and is not validated for this workload. The engine reported expert hit 100%, PCIe 0% for all three requests; the native placement log also reports the 78.2GiB RAM staging and 59GiB RAM n-gram table.
+
+| Request | Completion tokens | TTFT | Total | Client decode | Native reported rate |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Cold explanation | 160 | 3.2065s | 4.6563s | 111.089 tok/s | 42.5 tok/s |
+| Warm structured JSON (1–40, validated) | 84 | 0.1184s | 0.4104s | 285.277 tok/s | 278.5 tok/s |
+| Warm ordinary prose | 511 | 0.0853s | 4.9769s | 104.275 tok/s | 104.3 tok/s |
+
+Local loopback streaming, output tokens including reported reasoning (zero here), client decode computed after first content event; native rate is a different server metric. No claim of public-network latency or sustained 285 tok/s for ordinary prose. Missing/wrong/correct native bearer authentication 401/401/200. All outputs satisfied the bounded workload. No model download, no second GPU, server exit 0, function elapsed 101.53s. App ap-KiR48XhDhcq6jvJVwzHY0J / call fc-01MAZT2GCRGSXXQR6MSP2K2QMY ended 10:31:07 Beijing; app stopped/tasks0, account container list empty. 128s app lifetime at the earlier GPU-only estimate $3.42/hour gives about $0.122 (not invoice, excludes CPU/RAM/storage). Raw receipt SHA-256 f59aa0558ee86698b3834a61c60af1151c07b6b8c04e712dadd611ccf8ef1112; log SHA-256 798e8b3ff08630435289409a808fc345e83e96c54350d5d37be9b6dd347a71f8, preserved locally. SDK reported a final log-drain timeout **after** the successful receipt and server stop; independent app list confirmed stopped.
+
+To repeat only after explicit GPU approval:
+
+```powershell
+uv run modal run models/language-004-hy41-flash-basalt/release_acceptance.py --approved --cpu-receipt release-cpu.json --receipt release-gpu.json
+```
+
+The acceptance checks the pinned CPU receipt identity, native binary SHA, cache fingerprint, GPU plan, and loaded health. One GPU, max1/min0/retries0, 650s upper function bound. The receipt hash gate intentionally binds to the actual CPU acceptance receipt (fresh receipt requires independently verifying identical static fields). Other hardware, larger contexts, multiple slots, vision and public deployment remain unverified.
 
 ## Historical source-build investigation (superseded)
 
