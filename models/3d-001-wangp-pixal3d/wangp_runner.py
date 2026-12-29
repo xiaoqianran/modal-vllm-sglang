@@ -44,7 +44,7 @@ def check_image(data):
         raise ValueError("Reference must be a nonempty PNG up to 10 MiB")
     with Image.open(io.BytesIO(data)) as image:
         if image.format != "PNG" or image.width*image.height > 4096*4096:
-            raise ValueError("Reference must be a PNG up to 4096²")
+            raise ValueError("Reference must be a PNG up to 4096虏")
         image.load()
         if image.mode != "RGBA" or image.getextrema()[3][0] == 255:
             raise ValueError("Choose an isolated RGBA object with a transparent background")
@@ -89,7 +89,7 @@ def inspect_glb(path,*,require_native_camera=True):
             with Image.open(io.BytesIO(f.read(view["byteLength"]))) as img:
                 img.load(); sizes.append(list(img.size))
         if sizes != [[4096,4096],[4096,4096]]:
-            raise ValueError("PBR export is not 4096²")
+            raise ValueError("PBR export is not 4096虏")
         faces=sum(doc["accessors"][p["indices"]]["count"]//3 for m in doc["meshes"] for p in m["primitives"] if p.get("mode",4)==4)
         if not faces or (require_native_camera and not doc.get("asset",{}).get("extras",{}).get("wangp_object_camera")):
             raise ValueError("Missing geometry or native object camera")
@@ -172,7 +172,7 @@ def preflight_batch(items,uv_backend="sprint3d",shape_backend="vecshape",supra_s
     receipt["inputs"]=inputs
     return receipt
 
-def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=131072,shape_backend="pixal3d",supra_static_kv=False,residency="staged"):
+def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=131072,shape_backend="pixal3d",supra_static_kv=False,residency="staged",resident_expected_shape=None):
     import sys
     import subprocess
     import torch
@@ -200,9 +200,11 @@ def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=1310
     receipt={"status":"running","source":SOURCE,"input":reference,"fingerprint":actual,
              "gpu":gpu_name,"vram_bytes":int(vram_mib)*1024**2,
              "stage_events":events,"shape_backend":shape_backend,"uv_backend":uv_backend,"memory_request_mib":memory_request_mib,"cpu_request":8}
-    from resident_3d import resolve_policy, checkpoint_plan, admit, driver_memory, NativeStages, wait_shape, close_shape
+    from resident_3d import resolve_policy, checkpoint_plan, admit, driver_memory, NativeStages, wait_shape, probe_shape, close_shape
     policy=resolve_policy(shape_backend,residency)
     resident=policy=="resident"
+    if resident and set(resident_expected_shape or {})!={"dit","decoder","image_encoder"}:
+        raise RuntimeError("Strict resident run lacks VecShape preflight inventory")
     child=None
     receipt["residency"]=policy
     receipt["supra_static_kv_enabled"]=supra_static_kv
@@ -365,7 +367,8 @@ def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=1310
                 gate=stages.verify()
                 if admission: admit(gate["free_bytes"])
                 gate["shape_pid"]=child.pid
-                gate["shape_registered_bytes"]=shape["resident"]["total_bytes"]
+                gate["shape_proof"]=probe_shape(child,sr,resident_expected_shape,gate)
+                gate["shape_registered_bytes"]=gate["shape_proof"]["resident"]["total_bytes"]
                 gate["scope"]="single admitted job; parent and held VecShape subprocess; not across containers"
                 receipt["resident_gates"][label]=gate
             verify_residency("before_geometry",True)

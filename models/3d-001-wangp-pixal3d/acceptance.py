@@ -147,7 +147,11 @@ def main():
         single_use_containers=True,volumes=model_mounts(spec),serialized=False)(generate if gpu else preflight)
     with modal.enable_output(), app.run(environment_name=args.environment):
         print("APP_ID",app.app_id,flush=True)
-        call=fn.spawn(args.run_id,data,fingerprint,args.uv_backend,gpu_memory,args.shape_backend,args.supra_static_kv,policy) if gpu else fn.spawn(data,args.uv_backend,args.shape_backend,args.supra_static_kv,policy)
+        if gpu:
+            expected_shape=receipt["shape_gate"]["logical_weight_bytes"] if policy=="resident" else None
+            call=fn.spawn(args.run_id,data,fingerprint,args.uv_backend,gpu_memory,args.shape_backend,args.supra_static_kv,policy,expected_shape)
+        else:
+            call=fn.spawn(data,args.uv_backend,args.shape_backend,args.supra_static_kv,policy)
         print("CALL_ID",call.object_id,flush=True)
         try:
             receipt=call.get(timeout=1800 if gpu else 600)

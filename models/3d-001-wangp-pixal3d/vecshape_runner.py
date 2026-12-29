@@ -48,7 +48,8 @@ def tensor_bytes(module, *, cuda=False):
     counts={"parameter_bytes":0,"buffer_bytes":0}
     for kind,tensors in (("parameter",module.parameters()),("buffer",module.buffers())):
         for tensor in tensors:
-            if cuda and (tensor.device.type!="cuda" or tensor.device.index!=0):
+            if cuda and (tensor.device.type!="cuda" or tensor.device.index!=0 or getattr(tensor,"is_quantized",False)
+                         or getattr(tensor,"_mm_mapped",False) or hasattr(tensor,"get_quantized_subtensors")):
                 raise RuntimeError(f"VecShape non-CUDA tensor {tensor.device}")
             size=tensor.numel()*tensor.element_size()
             counts[kind+"_bytes"]+=size
@@ -144,39 +145,68 @@ def handoff_gate():
             raise RuntimeError("Binary PLY changed triangle geometry or winding")
         return {**stats,"topology_exact":True,"coordinates_exact":True,"winding_exact":True,"triangle_corners_exact":True}
 
+def mapped_nvml_process(entries, nspid, local_pid):
+    """Kernel-reported outer->inner namespace chain only, never a guessed PID."""
+    if len(nspid)<=1 or nspid[-1]!=local_pid or nspid[0]==local_pid:
+        return {"status":"unavailable","reason":"No outer PID mapping in procfs","nspid":nspid}
+    matches=[entry for entry in entries if entry.pid==nspid[0]]
+    if len(matches)!=1:
+        return {"status":"unavailable","reason":"Mapped outer PID not uniquely present in NVML","nspid":nspid}
+    entry=matches[0]
+    used=entry.usedGpuMemory
+    if not isinstance(used,int) or used<=0 or used>=2**64-1:
+        return {"status":"unavailable","reason":"NVML process memory unavailable","nspid":nspid}
+    return {"status":"measured","nvml_pid":entry.pid,"used_gpu_bytes":used,"nspid":nspid}
+
+
 def process_gpu_memory():
-    """Report only the exact child NVML process (no device-level attribution)."""
     import pynvml
-    candidates={os.getpid()}
+    nspid=[]
     try:
         for line in Path("/proc/self/status").read_text().splitlines():
             if line.startswith("NSpid:"):
-                candidates.update(map(int,line.split()[1:]))
+                nspid=list(map(int,line.split()[1:]))
                 break
     except OSError:
         pass
     pynvml.nvmlInit()
     try:
         handle=pynvml.nvmlDeviceGetHandleByIndex(0)
-        entries=pynvml.nvmlDeviceGetComputeRunningProcesses(handle)
-        matches=[entry for entry in entries if entry.pid in candidates]
-        if len(matches)!=1:
-            return {"status":"unavailable","reason":"PID namespace could not be matched uniquely","pid_candidates":sorted(candidates)}
-        entry=matches[0]
-        used=entry.usedGpuMemory
-        if not isinstance(used,int) or used<=0 or used>=2**64-1:
-            return {"status":"unavailable","reason":"NVML process memory unavailable","pid_candidates":sorted(candidates)}
-        return {"status":"measured","nvml_pid":entry.pid,"used_gpu_bytes":used,"pid_candidates":sorted(candidates)}
+        try:
+            entries=pynvml.nvmlDeviceGetComputeRunningProcesses(handle)
+        except pynvml.NVMLError:
+            return {"status":"unavailable","reason":"NVML process listing unavailable","nspid":nspid}
+        return mapped_nvml_process(entries,nspid,os.getpid())
     finally:
         pynvml.nvmlShutdown()
 
-def wait_release(timeout=1500):
-    # Parent closes inherited pipe on completion or exit. Bound orphan lifetime.
+
+def residency_probe(groups,torch,nonce):
+    from resident_3d import cuda_identity,driver_memory
+    torch.cuda.synchronize()
+    return {"nonce":nonce,"worker_pid":os.getpid(),"parent_pid":os.getppid(),"resident":resident_weights(groups),
+            "cuda":{"allocator_backend":torch.cuda.get_allocator_backend(),
+                    "allocated_bytes":torch.cuda.memory_allocated(0),"reserved_bytes":torch.cuda.memory_reserved(0),
+                    "identity":cuda_identity(torch),"driver":driver_memory()},
+            "process_gpu_memory":process_gpu_memory()}
+
+
+def wait_release(groups,torch,receipt_path,timeout=1500):
+    # Parent sends a fresh nonce after each phase, or closes stdin to release.
     import select
-    if not select.select([sys.stdin.buffer],[],[],timeout)[0]:
-        raise TimeoutError("VecShape resident worker release timeout")
-    if sys.stdin.buffer.read(1)!=b"":
-        raise RuntimeError("Resident worker expects EOF only")
+    deadline=time.monotonic()+timeout
+    while time.monotonic()<deadline:
+        if not select.select([sys.stdin.buffer],[],[],max(0,deadline-time.monotonic()))[0]:
+            break
+        line=sys.stdin.buffer.readline(128)
+        if not line: return
+        command,_,nonce=line.decode("ascii").strip().partition(" ")
+        if command!="probe" or len(nonce)!=32 or any(x not in "0123456789abcdef" for x in nonce):
+            raise RuntimeError("Invalid resident worker probe")
+        target=receipt_path.with_suffix(".probe.json")
+        result=residency_probe(groups,torch,nonce)
+        temp=target.with_suffix(".tmp"); temp.write_text(json.dumps(result)); temp.replace(target)
+    raise TimeoutError("VecShape resident worker release timeout")
 
 
 def verify_config(weights):
@@ -297,14 +327,17 @@ def main():
                 after=resident_weights(groups)
                 if before!=after:
                     raise RuntimeError("VecShape resident model layout changed")
-                receipt.update(inference_monotonic=[infer_started,infer_done],resident=after,handoff=write_binary_ply(mesh,args.output),worker_pid=os.getpid(),
-                               process_gpu_memory=process_gpu_memory())
+                receipt.update(inference_monotonic=[infer_started,infer_done],resident=after,handoff=write_binary_ply(mesh,args.output),worker_pid=os.getpid())
+                # Free only idle activation cache, not any model tensor.
+                torch.cuda.empty_cache()
+                proof=residency_probe(groups,torch,None)
+                receipt["cuda"]=proof["cuda"]; receipt["process_gpu_memory"]=proof["process_gpu_memory"]
             else:
                 mesh.save_obj(args.output)
             receipt["export_seconds"]=time.perf_counter()-begin_export
             if groups is not None:
                 publish_receipt(args.receipt,receipt)
-                wait_release()
+                wait_release(groups,torch,args.receipt)
                 return
     publish_receipt(args.receipt,receipt)
 

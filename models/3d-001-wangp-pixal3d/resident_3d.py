@@ -2,6 +2,9 @@
 from contextlib import contextmanager
 from pathlib import Path
 import json
+import os
+import secrets
+import uuid
 import struct
 import subprocess
 import time
@@ -63,15 +66,29 @@ def checkpoint_plan(roots):
             total += pos; used += active
     return {"files":files, "selected_payload_bytes":used, "all_payload_bytes":total, "headroom_bytes":HEADROOM}
 
+def gpu_uuid(value):
+    """Compare a CUDA device UUID with the driver's GPU-UUID, not its local index."""
+    if isinstance(value,bytes): value=value.decode("ascii")
+    return str(uuid.UUID(str(value).removeprefix("GPU-")))
+
+
 def driver_memory():
-    """Device-level free/used counters, unaffected by MMGP's torch memory-info hooks."""
+    """Device-level counters, unaffected by MMGP's torch memory-info hooks."""
     raw = subprocess.check_output(
-        ["nvidia-smi", "--id=0", "--query-gpu=memory.total,memory.free,memory.used",
+        ["nvidia-smi", "--id=0", "--query-gpu=uuid,memory.total,memory.free,memory.used",
          "--format=csv,noheader,nounits"], text=True).strip()
-    total, free, used = (int(x.strip()) << 20 for x in raw.split(","))
-    if total <= 0 or not (0 <= free <= total and 0 <= used <= total):
+    gpu, *numbers = raw.split(",")
+    total, free, used = (int(x.strip()) << 20 for x in numbers)
+    if total <= 0 or not (0 <= free <= total and 0 <= used <= total) or free+used>total+(2<<20):
         raise RuntimeError("Invalid physical device memory counters")
-    return {"total_bytes":total, "free_bytes":free, "used_bytes":used}
+    return {"uuid":gpu_uuid(gpu.strip()),"total_bytes":total,"free_bytes":free,"used_bytes":used}
+
+
+def cuda_identity(torch):
+    if torch.cuda.device_count()!=1: raise RuntimeError("Expected one CUDA device")
+    prop=torch.cuda.get_device_properties(0)
+    return {"uuid":gpu_uuid(prop.uuid),"total_bytes":prop.total_memory}
+
 
 def admit(free_bytes, weight_bytes=0):
     if free_bytes < weight_bytes + HEADROOM:
@@ -197,8 +214,12 @@ class NativeStages:
         pipe=self.supra.runtime.pipe
         _cuda_tensor(pipe.material.embeddings,"SUPRA material embeddings")
         lora=_lora_report(pipe.qwen.transformer)
+        device=driver_memory()
+        identity=cuda_identity(torch)
+        if device["uuid"]!=identity["uuid"]:
+            raise RuntimeError("WanGP CUDA and NVML devices differ")
         return {"dtype_bytes":sizes,"lora":lora,"registered_storage_bytes":sum(sum(s.values()) for s in sizes.values()),
-                **driver_memory(),"spilled_bytes":stat["spilled"],"driver_spilled_bytes":stat["driver_spilled"]}
+                **device,"cuda_identity":identity,"spilled_bytes":stat["spilled"],"driver_spilled_bytes":stat["driver_spilled"]}
 
 def wait_shape(proc, path, timeout=700):
     end=time.monotonic()+timeout
@@ -206,14 +227,73 @@ def wait_shape(proc, path, timeout=700):
         if proc.poll() is not None: raise RuntimeError(f"Resident VecShape worker exited: {proc.returncode}")
         if path.is_file():
             rec=json.loads(path.read_text())
-            if rec.get("status")!="passed" or (rec.get("resident") or {}).get("total_bytes",0)<=0:
-                raise RuntimeError("Missing VecShape CUDA residency evidence")
-            if (rec.get("process_gpu_memory",{}).get("status")!="measured" or
-                    rec.get("process_gpu_memory",{}).get("used_gpu_bytes",0)<=0):
-                raise RuntimeError("Per-PID NVML memory not available for VecShape: residency not accepted")
+            if rec.get("status")!="passed" or (rec.get("resident") or {}).get("total_bytes",0)<=0 or rec.get("worker_pid")!=proc.pid:
+                raise RuntimeError("Missing own VecShape CUDA residency evidence")
             return rec
         time.sleep(.1)
     raise TimeoutError("Resident VecShape worker did not produce the mesh")
+
+
+def validate_shape_probe(probe, *, expected, pid, parent_pid, nonce, driver):
+    """Independent torch allocation evidence is mandatory even if NVML maps the PID.
+
+    NVML's process list may use a namespace invisible inside a Modal container.
+    A local PID alone must never be matched to a host PID.
+    """
+    if (probe.get("nonce")!=nonce or probe.get("worker_pid")!=pid or probe.get("parent_pid")!=parent_pid):
+        raise RuntimeError("Stale or foreign VecShape probe")
+    inventory=probe.get("resident",{})
+    if set(expected or {})!={"dit","decoder","image_encoder"} or inventory.get("modules")!=expected:
+        raise RuntimeError("VecShape probe differs from preflight tensor inventory")
+    weights=sum(x["parameter_bytes"]+x["buffer_bytes"] for x in expected.values())
+    if inventory.get("total_bytes")!=weights or weights<=0:
+        raise RuntimeError("Invalid VecShape weight total")
+    cuda=probe.get("cuda",{})
+    device=cuda.get("driver",{})
+    identity=cuda.get("identity",{})
+    if (device.get("uuid")!=driver["uuid"] or identity.get("uuid")!=driver["uuid"] or
+            device.get("total_bytes")!=driver["total_bytes"] or not 0<identity.get("total_bytes",0)<=driver["total_bytes"]+(1<<20) or
+            driver.get("cuda_identity",{}).get("uuid")!=driver["uuid"] or
+            driver.get("cuda_identity",{}).get("total_bytes")!=identity["total_bytes"]):
+        raise RuntimeError("VecShape and WanGP do not refer to the same physical GPU")
+    allocated,reserved=cuda.get("allocated_bytes",0),cuda.get("reserved_bytes",0)
+    if cuda.get("allocator_backend")!="native" or not weights<=allocated<=reserved<=device["total_bytes"]:
+        raise RuntimeError("Missing native CUDA allocation for all VecShape weights")
+    # Driver readings are MiB-rounded and taken independently; tolerate one MiB, not GiBs.
+    combined=reserved+driver["registered_storage_bytes"]
+    if (device.get("used_bytes",0)+(1<<20)<reserved or driver["used_bytes"]+(1<<20)<combined or
+            not 0<=device.get("free_bytes",-1)<=device["total_bytes"]-reserved+(1<<20) or
+            not 0<=driver.get("free_bytes",-1)<=driver["total_bytes"]-combined+(1<<20)):
+        raise RuntimeError("Physical VRAM cannot contain both resident inventories")
+    if driver.get("spilled_bytes")!=0 or driver.get("driver_spilled_bytes")!=0:
+        raise RuntimeError("GPU allocator spilled to system RAM")
+    nvml=probe.get("process_gpu_memory",{})
+    if nvml.get("status")=="measured":
+        chain=nvml.get("nspid",[])
+        if not (len(chain)>1 and chain[-1]==pid and chain[0]!=pid and nvml.get("nvml_pid")==chain[0]
+                and reserved<=(nvml.get("used_gpu_bytes",0)+(1<<20))<=device["total_bytes"]+(1<<20)):
+            raise RuntimeError("Invalid NVML process attribution")
+    elif nvml.get("status")!="unavailable" or not nvml.get("reason"):
+        raise RuntimeError("Missing explicit NVML attribution status")
+    return {"resident":inventory,"cuda":cuda,"process_gpu_memory":nvml,"worker_pid":pid,
+            "method":"independent CUDA tensor inventory + native allocator + physical UUID/VRAM + liveness"}
+
+
+def probe_shape(proc, path, expected, driver, timeout=30):
+    if proc.poll() is not None: raise RuntimeError("Resident shape worker no longer alive")
+    nonce=secrets.token_hex(16)
+    proc.stdin.write(("probe "+nonce+"\n").encode("ascii")); proc.stdin.flush()
+    probe_path=path.with_suffix(".probe.json")
+    deadline=time.monotonic()+timeout
+    while time.monotonic()<deadline:
+        if proc.poll() is not None: raise RuntimeError("Resident shape worker exited during probe")
+        if probe_path.is_file():
+            rec=json.loads(probe_path.read_text())
+            if rec.get("nonce")==nonce:
+                return validate_shape_probe(rec,expected=expected,pid=proc.pid,parent_pid=os.getpid(),nonce=nonce,driver=driver)
+        time.sleep(.05)
+    raise TimeoutError("Resident VecShape probe timed out")
+
 
 def close_shape(proc):
     if proc is None:return

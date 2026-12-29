@@ -79,3 +79,14 @@ def test_exact_native_reader(tmp_path):
     assert torch.equal(old.vertices,new.vertices)
     assert torch.equal(old.faces,new.faces)
     assert torch.equal(new.vertices[new.faces],torch.from_numpy(vertices[faces]))
+
+
+def test_nvml_attribution_requires_kernel_outer_pid():
+    from vecshape_runner import mapped_nvml_process
+    items=[SimpleNamespace(pid=17,usedGpuMemory=123),SimpleNamespace(pid=30017,usedGpuMemory=456)]
+    # The prior Modal failure exposes [17] only; never use an equal numeric host PID.
+    assert mapped_nvml_process(items,[17],17)["status"]=="unavailable"
+    assert mapped_nvml_process(items,[30017,17],17)=={
+        "status":"measured","nvml_pid":30017,"used_gpu_bytes":456,"nspid":[30017,17]}
+    assert mapped_nvml_process(items,[30017,18],17)["status"]=="unavailable"
+    assert mapped_nvml_process(items+[items[1]],[30017,17],17)["status"]=="unavailable"

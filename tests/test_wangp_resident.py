@@ -66,21 +66,79 @@ def test_both_parameters_and_buffers_reject_cpu_mapped_or_quantized():
             r.inventory({"m":NS(named_parameters=lambda:[("w",T())], named_buffers=lambda:[("bad",t)])})
     t=T(); assert r.inventory({"m":NS(named_parameters=lambda:[("w",t)],named_buffers=lambda:[("alias",t)])})=={"m":{"bf16":8}}
 
-def test_no_success_on_child_exit_or_missing_driver_evidence(tmp_path):
-    p=tmp_path/"r.json"; live=NS(poll=lambda:None)
-    p.write_text(json.dumps({"status":"passed","resident":{"total_bytes":1}}))
-    with pytest.raises(RuntimeError,match="Per-PID"):r.wait_shape(live,p,timeout=1)
+def test_no_success_on_child_exit_or_foreign_worker(tmp_path):
+    p=tmp_path/"r.json"; live=NS(poll=lambda:None,pid=17)
+    p.write_text(json.dumps({"status":"passed","resident":{"total_bytes":1},"worker_pid":29}))
+    with pytest.raises(RuntimeError,match="own VecShape"):r.wait_shape(live,p,timeout=1)
     with pytest.raises(RuntimeError,match="exited"):r.wait_shape(NS(poll=lambda:0,returncode=0),p,timeout=1)
-    obj=json.loads(p.read_text()); obj["process_gpu_memory"]={"status":"measured","used_gpu_bytes":123}
+    obj=json.loads(p.read_text()); obj["worker_pid"]=17
     p.write_text(json.dumps(obj)); assert r.wait_shape(live,p,timeout=1)==obj
 
-
+GPU_ID="12345678-1111-2222-3333-444444444444"
 
 def test_physical_memory_not_mmgp_shadow(monkeypatch):
-    monkeypatch.setattr(r.subprocess,"check_output",lambda cmd,**kw:"97900, 81920, 15980")
-    assert r.driver_memory()=={"total_bytes":97900<<20,"free_bytes":80*r.GIB,"used_bytes":15980<<20}
-    monkeypatch.setattr(r.subprocess,"check_output",lambda *a,**kw:"2, 10, 1")
+    monkeypatch.setattr(r.subprocess,"check_output",lambda cmd,**kw:f"GPU-{GPU_ID}, 97900, 81920, 15980")
+    assert r.driver_memory()=={"uuid":GPU_ID,"total_bytes":97900<<20,"free_bytes":80*r.GIB,"used_bytes":15980<<20}
+    monkeypatch.setattr(r.subprocess,"check_output",lambda *a,**kw:f"GPU-{GPU_ID},2,10,1")
     with pytest.raises(RuntimeError): r.driver_memory()
+
+def proof_fixture():
+    g=r.GIB
+    module={"parameter_bytes":g,"buffer_bytes":32,"dtypes":{"torch.float32":g+32}}
+    expected={key:module.copy() for key in ("dit","decoder","image_encoder")}
+    device={"uuid":GPU_ID,"total_bytes":95*g,"used_bytes":64*g,"free_bytes":31*g}
+    driver={**device,"registered_storage_bytes":52*g,"cuda_identity":{"uuid":GPU_ID,"total_bytes":95*g},
+            "spilled_bytes":0,"driver_spilled_bytes":0}
+    proof={"nonce":"proof", "worker_pid":17,"parent_pid":5,
+           "resident":{"modules":expected,"total_bytes":3*g+96},
+           "cuda":{"allocator_backend":"native","allocated_bytes":4*g,"reserved_bytes":5*g,
+                   "identity":{"uuid":GPU_ID,"total_bytes":95*g},"driver":device.copy()},
+           "process_gpu_memory":{"status":"unavailable","reason":"No outer PID mapping","nspid":[17]}}
+    return proof,dict(expected=expected,pid=17,parent_pid=5,nonce="proof",driver=driver)
+
+def test_namespace_unknown_does_not_invalidate_independent_cuda_evidence():
+    proof,kwargs=proof_fixture()
+    accepted=r.validate_shape_probe(proof,**kwargs)
+    assert accepted["process_gpu_memory"]["status"]=="unavailable"
+    assert "native allocator" in accepted["method"]
+    proof["process_gpu_memory"]={"status":"measured","nspid":[30017,17],"nvml_pid":30017,"used_gpu_bytes":6*r.GIB}
+    assert r.validate_shape_probe(proof,**kwargs)["process_gpu_memory"]["status"]=="measured"
+
+@pytest.mark.parametrize("case",["nonce","pid","parent","inventory","weight","gpu","parent_gpu","allocator","allocation","reserved","physical","physical_free","spill","fake_nvml","empty_nvml"])
+def test_independent_proof_fails_closed(case):
+    from copy import deepcopy
+    proof,kwargs=deepcopy(proof_fixture())
+    if case=="nonce": proof["nonce"]="old"
+    elif case=="pid": proof["worker_pid"]=18
+    elif case=="parent": proof["parent_pid"]=7
+    elif case=="inventory": proof["resident"]["modules"]={}
+    elif case=="weight": proof["resident"]["total_bytes"]=1
+    elif case=="gpu": proof["cuda"]["identity"]["uuid"]="different"
+    elif case=="parent_gpu": kwargs["driver"]["cuda_identity"]["uuid"]="different"
+    elif case=="allocator": proof["cuda"]["allocator_backend"]="external"
+    elif case=="allocation": proof["cuda"]["allocated_bytes"]=1
+    elif case=="reserved": proof["cuda"]["reserved_bytes"]=1
+    elif case=="physical": kwargs["driver"]["used_bytes"]=53*r.GIB
+    elif case=="physical_free": kwargs["driver"]["free_bytes"]=90*r.GIB
+    elif case=="spill": kwargs["driver"]["spilled_bytes"]=1
+    elif case=="fake_nvml": proof["process_gpu_memory"]={"status":"measured","nspid":[17],"nvml_pid":17,"used_gpu_bytes":6*r.GIB}
+    elif case=="empty_nvml": proof.pop("process_gpu_memory")
+    with pytest.raises(RuntimeError):r.validate_shape_probe(proof,**kwargs)
+
+def test_probe_is_a_fresh_round_trip(tmp_path,monkeypatch):
+    proof,kwargs=proof_fixture()
+    monkeypatch.setattr(r.secrets,"token_hex",lambda _:"proof")
+    monkeypatch.setattr(r.os,"getpid",lambda:5)
+    path=tmp_path/"shape.json"
+    probe=path.with_suffix(".probe.json")
+    probe.write_text(json.dumps({**proof,"nonce":"stale"}))
+    class Pipe:
+        def write(self,data):
+            assert data==b"probe proof\n"
+            probe.write_text(json.dumps(proof))
+        def flush(self):pass
+    proc=NS(poll=lambda:None,pid=17,stdin=Pipe())
+    assert r.probe_shape(proc,path,kwargs["expected"],kwargs["driver"])["worker_pid"]==17
 
 def test_pinned_header_estimate_matches_selection():
     pinned=json.loads((HERE/"RESIDENT-WEIGHTS.json").read_text())
