@@ -17,6 +17,10 @@ def build_image(spec, *, offline):
         env.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
     else:
         env.update(HF_HUB_OFFLINE="0", TRANSFORMERS_OFFLINE="0")
+    from runtime.serving.versioned_image import RECEIPT_ENV, read_receipt, receipt_remote
+    if path := os.environ.get(RECEIPT_ENV):
+        source = receipt_remote(spec, read_receipt(path))
+        return runtime_image(source, env=env)
     return runtime_image(spec["image"], env=env, commands=spec.get("build_commands", ()),
                          uv_packages=spec.get("uv_packages", ()),
                          apt_packages=spec.get("apt_packages", ()),

@@ -858,3 +858,94 @@ resource evidence for the probed container. --require-restore requires a
 positive restore receipt for snapshot-enabled models, but does not force
 container termination. Expected package versions are recorded from the
 exact deployment lock, not measured from the running engine's environment.
+
+## Opt-in versioned dependency Image lifecycle (2026-12-29)
+
+The default service deploy path is unchanged. For an independently approved
+build, prepare only the common dependency image and get a locally stored receipt:
+
+```powershell
+$env:MODAL_PROFILE = "zhangchenzer"
+$env:MODAL_ENVIRONMENT = "main"
+uv run python run.py image plan image-006 --profile vllm --modal-profile zhangchenzer --environment main
+uv run python run.py image build image-006 --profile vllm --modal-profile zhangchenzer --environment main --output flux-deps.json
+# The preceding command is a plan only. Add --execute for the approved CPU build.
+uv run python run.py image verify image-006 --profile vllm --receipt flux-deps.json
+uv run python run.py deploy image-006 --profile vllm --image-receipt flux-deps.json --dry-run
+# Omit --dry-run only to authorize a real deployment.
+```
+
+The build uses the same dependency recipe, with no model weight Volume or
+application source mounted. It writes a recipe identity marker into the
+dependency image, builds independently using Modal Image.build, then reads
+that marker from Image.from_id in a bounded network-disabled CPU Sandbox.
+Only after the check succeeds does it publish a **new private versioned
+name**, reusing the existing exact-name/ID readback implementation.
+Existing names are never intentionally overwritten; choose an explicit new
+name when rebuilding a recipe. Modal does not provide a compare-and-swap
+tag publication guarantee, so serialize publication of a given name.
+The SDK 1.7.1 named image lookup is performed through the official CLI,
+not an eager hydration of Image.from_name. Runtime uses only the verified
+immutable Image ID. The deployment still applies current model environment
+variables and mounts local source/config with copy=False, but does not
+repeat the dependency commands. Custom model entrypoints are excluded.
+
+Recipe identity includes the immutable OCI base (or explicit Python-minor
+Debian Slim), dependency/order/command configuration, exact referenced lock
+bytes, declared GPU target, local builder implementation and Modal SDK
+version. A changed model revision, runtime env or pure application source
+does not alone invalidate a dependency recipe. If a dependency command
+depends on an external mutable artifact, pin it explicitly; a recipe hash
+is **not** a filesystem content SHA, signed attestation, guarantee of
+identical outputs on a clean rebuild, or GPU ABI certification. Retain the
+immutable Image ID of a successful build. Use only receipts you created
+and trust; the receipt cannot turn an arbitrary Image into a verified
+artifact. The explicit deploy path rejects missing/mismatched recipe,
+profile, environment, marker receipt or named-ID readback with no fallback
+to the expensive source build. An optional receipt never changes existing
+production manifests or deployment identities.
+
+### Explicit build-command cache (not a GPU kernel cache)
+
+A pre-existing dedicated Volume V2 named compiler-cache-* may be selected
+with --cache-volume during an explicit image build. Use one writer at a
+time for a namespace. Build-command layers mount it only at build time,
+and receive UV_CACHE_DIR, PIP_CACHE_DIR and CCACHE_DIR under a namespace
+derived from the full recipe identity and declared target GPU. It is not
+the model-store or delivery-store, is not mounted into inference containers,
+and is not a substitute for the benchmark's actual driver/runtime/compiler
+GPU cache identity. A changed lock, build command, toolchain/SDK, GPU
+target or builder implementation produces a new namespace.
+
+This provides storage to commands that honor those variables.
+CCACHE_DIR alone does **not** install ccache, wrap a compiler or enable a
+cache hit. Existing uv_pip_install layers retain their normal Modal
+dependency-layer caching: the SDK method does not accept Volume mounts.
+No project-wide uv_sync replacement is performed because the root Python
+lock does not encode the remote engine ABI/hashes. The official SDK
+Image.run_commands(volumes=...) and copy=False source mounts are used as
+documented. A cache hit, actual compile time improvement, and cross-GPU
+kernel validity need separate workload validation.
+
+### Small real CPU acceptance
+
+Using Modal SDK 1.7.1 in zhangchenzer/main, a tiny Debian fixture built
+three layers and verified the immutable marker (13.003 s build+marker;
+private publication RPC 0.312 s). The later stricter recipe identity
+changed only the marker: existing dependency layers were cached, new marker
+layer 1.31 s; build+marker 9.271 s, publication RPC 0.295 s.
+A separate ephemeral Version 2 Volume probe demonstrated that one
+Image.run_commands layer writes a file under the isolated namespace and
+a second layer reads the exact bytes; the immutable image was then
+checked in a CPU Sandbox (15.173 s overall). This is transport/invalidation
+evidence, not actual ccache or GPU compiler speed.
+
+Apps ap-NasucIIDxO54jnhFTN7YCb, ap-1Kx6meOaM2ApPe0PFjd2RB and
+ap-sg89xIuQCA2jZeJUQCXEsq were independently verified stopped, owned and
+account-wide container lists empty. Only the two temporary test tag
+associations and one synthetic cache file were removed (not underlying
+Images or production Volumes). No GPU or production deployment was started.
+
+Official reference: https://modal.com/docs/reference/modal.Image ,
+https://modal.com/docs/guide/images and
+https://modal.com/docs/guide/named-images .

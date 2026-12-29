@@ -21,6 +21,8 @@ def register(sub):
             parser.add_argument("--workers")
         elif name != "inspect":
             parser.add_argument("--dry-run", action="store_true")
+            if name == "deploy":
+                parser.add_argument("--image-receipt", help="Use a verified immutable dependency image")
     return {"list", *actions}
 
 
@@ -51,6 +53,20 @@ def dispatch(args):
         command.extend(["deploy", str(entry.relative_to(ROOT)), "--strategy", "rolling"])
     else:
         command.extend(["app", action, spec["app_name"]])
+    receipt_path = getattr(args, "image_receipt", None)
+    if receipt_path:
+        import os
+        from pathlib import Path
+        from tools.prepare_image import require_shared_entry
+        from runtime.serving.versioned_image import RECEIPT_ENV, receipt_local, read_receipt
+        require_shared_entry(entry)
+        path = Path(receipt_path).resolve()
+        request = receipt_local(spec, read_receipt(path))
+        if args.dry_run:
+            print(json.dumps({"command": command, "image_source": request["image_source"]}))
+            return
+        env = {**os.environ, RECEIPT_ENV: str(path)}
+        raise SystemExit(subprocess.run(command, cwd=ROOT, env=env).returncode)
     if args.dry_run:
         print(json.dumps(command))
         return

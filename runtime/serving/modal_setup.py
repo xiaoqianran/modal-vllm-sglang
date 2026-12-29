@@ -73,7 +73,7 @@ def model_mounts(spec):
 def runtime_image(base, *, env, files=(), commands=(), uv_packages=(), apt_packages=(),
                   python_version=None, uv_torch_backend=None,
                   uv_extra_index_url=None, uv_only_binary=False, uv_requirements=None,
-                  attach_runtime_source=True):
+                  attach_runtime_source=True, build_command_cache=None):
     """Build either a native wheel recipe or a pinned prebuilt runtime."""
     environment = dict(env)
     paths = environment.get("PYTHONPATH", "")
@@ -135,7 +135,15 @@ def runtime_image(base, *, env, files=(), commands=(), uv_packages=(), apt_packa
             image = image.uv_pip_install(*uv_packages, **options)
     # Engine-specific commands run only after Python dependencies are installed.
     for command in commands:
-        image = image.run_commands(command)
+        if build_command_cache is None:
+            image = image.run_commands(command)
+        else:
+            volume, namespace = build_command_cache
+            root = f"/build-cache/{namespace}"
+            image = image.run_commands(command, volumes={"/build-cache": volume},
+                                       env={"UV_CACHE_DIR": root + "/uv",
+                                            "PIP_CACHE_DIR": root + "/pip",
+                                            "CCACHE_DIR": root + "/ccache"})
     image = image.env(environment)
     for local_file, remote_file in files:
         image = image.add_local_file(str(local_file), remote_file, copy=False)

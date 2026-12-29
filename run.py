@@ -22,6 +22,8 @@ def main():
     sub.add_parser("resolutions", help="List image presets and declared native video canvases; offline")
     from cli import models as model_commands
     model_actions = model_commands.register(sub)
+    from tools import prepare_image
+    prepare_image.register(sub)
     preparation = sub.add_parser("prepare", help="Explicitly prepare/deploy models or orchestration; --retry retries failed preparation")
     preparation.add_argument("service", nargs="+")
     preparation.add_argument("--retry", action="store_true")
@@ -63,6 +65,8 @@ def main():
     telemetry_report.add_argument("directory")
     args = parser.parse_args()
     try:
+        if args.command == "image":
+            return prepare_image.dispatch(args)
         if args.command in model_actions:
             return model_commands.dispatch(args)
 
