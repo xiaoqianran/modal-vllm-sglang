@@ -350,6 +350,27 @@ class CloudTests(unittest.TestCase):
         self.assertTrue(a["complete"] and b["complete"])
         self.assertTrue({p["path"] for p in a["paths"]}.isdisjoint(p["path"] for p in b["paths"]))
 
+    def test_cloud_deployment_mounts_existing_validator_sources(self):
+        from pipeline import deploy_shot as cloud_app
+
+        class RecordingImage:
+            def __init__(self):
+                self.files = []
+
+            def add_local_dir(self, *args, **kwargs):
+                return self
+
+            def add_local_file(self, local, remote, **kwargs):
+                self.files.append((Path(local), remote))
+                return self
+
+        image = cloud_app.mount_sources(RecordingImage())
+        validators = [(local, remote) for local, remote in image.files if local.name == "params.py"]
+        self.assertTrue(validators)
+        for local, remote in validators:
+            self.assertTrue(local.is_file(), str(local))
+            self.assertEqual(remote, "/opt/" + local.relative_to(cloud_app.root).as_posix())
+
     def test_cloud_deployment_has_no_gpu_and_duplicate_claim_cannot_run(self):
         from pipeline import deploy_shot as cloud_app
         payload = {"example": "unused"}

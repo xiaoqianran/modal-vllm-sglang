@@ -7,6 +7,7 @@ import modal
 from orchestration.execution import run
 from orchestration.protocol import APP_NAME, state_path
 from runtime.serving.modal_setup import model_volume
+from runtime.config.model_directories import canonical_model_module
 from runtime.config.storage import VOLUME_MOUNT, VOLUME_SUB_PATH, volume_key, runtime_volume_name
 from orchestration import workflow_recovery
 from runtime.tasks.task_identity import intent_digest
@@ -28,7 +29,7 @@ def mount_sources(image):
         image = image.add_local_file(str(config), "/opt/" + config.relative_to(root).as_posix(), copy=False)
         validator = json.loads(config.read_text(encoding="utf-8")).get("validator_module")
         if validator:
-            source = Path(*validator.split(".")).with_suffix(".py")
+            source = Path(*canonical_model_module(validator).split(".")).with_suffix(".py")
             image = image.add_local_file(str(root / source), "/opt/" + source.as_posix(), copy=False)
     return image
 
