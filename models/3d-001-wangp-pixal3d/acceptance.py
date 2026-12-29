@@ -47,19 +47,23 @@ def main():
     p.add_argument("--output",required=True,type=Path)
     p.add_argument("--preflight",type=Path)
     p.add_argument("--weights-audit",type=Path)
-    p.add_argument("--uv-backend",choices=("xatlas","sprint3d"),default="xatlas")
-    p.add_argument("--shape-backend",choices=("pixal3d","vecshape"),default="pixal3d")
+    p.add_argument("--uv-backend",choices=("xatlas","sprint3d"),default="sprint3d")
+    p.add_argument("--shape-backend",choices=("pixal3d","vecshape"),default="vecshape")
+    p.add_argument("--residency",choices=("resident","staged"),default=None,
+                   help="Default: strict GPU residency for VecShape. Use staged for the verified low-VRAM baseline.")
     p.add_argument("--supra-static-kv",action="store_true",
                    help="Opt-in exact static observation K/V reuse; no model/steps/quality changes")
     p.add_argument("--academic-research",action="store_true")
     p.add_argument("--execute",action="store_true")
     args=p.parse_args()
+    from resident_3d import resolve_policy
+    policy=resolve_policy(args.shape_backend,args.residency)
     validate_path_component(args.run_id)
     data=args.image.read_bytes()
     reference=check_image(data)
     if not args.execute:
         print(json.dumps({"status":"plan","source":SOURCE,"input":reference,"phase":args.phase,"uv_backend":args.uv_backend,"shape_backend":args.shape_backend,
-                          "supra_static_kv_enabled":args.supra_static_kv}))
+                          "residency":policy,"supra_static_kv_enabled":args.supra_static_kv}))
         return
     if not args.academic_research:
         p.error("SUPRA-Tex material adapter uses Qwen Research License; research only")
@@ -76,6 +80,10 @@ def main():
         receipt=read_json(args.preflight)
         for k,v in {"status":"passed","source":SOURCE,"input":reference,"workspace":args.workspace,"environment":args.environment}.items():
             if receipt.get(k)!=v: raise RuntimeError("Preflight mismatch: "+k)
+        if receipt.get("residency","staged") != policy:
+            raise RuntimeError("Preflight residency policy mismatch")
+        if policy=="resident" and not (receipt.get("weight_plan") or {}).get("selected_payload_bytes"):
+            raise RuntimeError("Missing resident weight header plan")
         if receipt.get("uv_backend","xatlas")!=args.uv_backend:
             raise RuntimeError("CPU preflight UV backend mismatch")
         if args.uv_backend=="sprint3d":
@@ -88,6 +96,9 @@ def main():
         if args.shape_backend=="vecshape":
             from vecshape_runner import VECSHAPE_SOURCE,VECSHAPE_DEFAULTS,VECSHAPE_GRID
             gate=receipt.get("shape_gate") or {}
+            if policy=="resident" and (gate.get("binary_handoff",{}).get("triangle_corners_exact") is not True
+                                      or set(gate.get("logical_weight_bytes",{})) != {"dit","decoder","image_encoder"}):
+                raise RuntimeError("VecShape residency/PLY CPU validation missing")
             if (gate.get("status")!="passed" or gate.get("source")!=VECSHAPE_SOURCE
                     or gate.get("sampling")!=VECSHAPE_DEFAULTS or gate.get("grid")!=VECSHAPE_GRID
                     or gate.get("gpu_tested") is not False):
@@ -116,7 +127,7 @@ def main():
         apt_packages=["git","ffmpeg","libgl1","libglib2.0-0","libportaudio2","libsndfile1","build-essential","pkg-config"],
         commands=image_commands(args.uv_backend,args.shape_backend),env={"HF_HUB_OFFLINE":"1","TRANSFORMERS_OFFLINE":"1","PYTHONUNBUFFERED":"1"},
         files=[(specpath,"/opt/wangp-spec.json"),(HERE/"wangp_runner.py","/opt/wangp_runner.py"),(HERE/"uv_atlas.py","/opt/uv_atlas.py"),(HERE/"vecshape_runner.py","/opt/vecshape_runner.py"),
-               (HERE/"supra_speedups.py","/opt/supra_speedups.py")])
+               (HERE/"supra_speedups.py","/opt/supra_speedups.py"),(HERE/"resident_3d.py","/opt/resident_3d.py")])
     app=modal.App("wangp-3d-"+args.phase+"-"+args.run_id)
     gpu_memory=65536 if args.uv_backend=="sprint3d" else 131072
     fn=app.function(image=image,gpu="RTX-PRO-6000" if gpu else None,cpu=8 if gpu else 2,
@@ -125,7 +136,7 @@ def main():
         single_use_containers=True,volumes=model_mounts(spec),serialized=False)(generate if gpu else preflight)
     with modal.enable_output(), app.run(environment_name=args.environment):
         print("APP_ID",app.app_id,flush=True)
-        call=fn.spawn(args.run_id,data,fingerprint,args.uv_backend,gpu_memory,args.shape_backend,args.supra_static_kv) if gpu else fn.spawn(data,args.uv_backend,args.shape_backend,args.supra_static_kv)
+        call=fn.spawn(args.run_id,data,fingerprint,args.uv_backend,gpu_memory,args.shape_backend,args.supra_static_kv,policy) if gpu else fn.spawn(data,args.uv_backend,args.shape_backend,args.supra_static_kv,policy)
         print("CALL_ID",call.object_id,flush=True)
         try:
             receipt=call.get(timeout=1800 if gpu else 600)

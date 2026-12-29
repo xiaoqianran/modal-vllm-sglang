@@ -1,0 +1,133 @@
+{
+  "basis": "pinned public safetensors header only; not measured VRAM; DiT non-normalization Linear parameters FP16 per original code; Direct3D stage1536 excluded; other weights charged at stored dtype before possible runtime casts, aliasing or buffers",
+  "files": {
+    "vecshape/dit/model.safetensors": {
+      "revision": "91ce3b055dd3564e5db9f519e5a63195ce640050",
+      "tensor_count": 658,
+      "checkpoint_dtype_bytes": {
+        "F32": 15055321344
+      },
+      "estimated_active_bytes": 7528767616,
+      "unused_stage_bytes": 0
+    },
+    "vecshape/vae_decoder/model.safetensors": {
+      "revision": "91ce3b055dd3564e5db9f519e5a63195ce640050",
+      "tensor_count": 326,
+      "checkpoint_dtype_bytes": {
+        "F32": 2380231684
+      },
+      "estimated_active_bytes": 2380231684,
+      "unused_stage_bytes": 0
+    },
+    "dinov2/model.safetensors": {
+      "revision": "47b73eefe95e8d44ec3623f8890bd894b6ea2d6c",
+      "tensor_count": 439,
+      "checkpoint_dtype_bytes": {
+        "F32": 1217474560
+      },
+      "estimated_active_bytes": 1217474560,
+      "unused_stage_bytes": 0
+    },
+    "model/direct3d_v3_bf16.safetensors": {
+      "revision": "b20f6455b3ce47d983dc5c1865b6dd0a91f2a8d5",
+      "tensor_count": 2004,
+      "checkpoint_dtype_bytes": {
+        "BF16": 9125486334
+      },
+      "estimated_active_bytes": 6083657556,
+      "unused_stage_bytes": 3041828778
+    },
+    "model/dinov3_vith16plus/dinov3_vith16plus_lvd1689m_bf16.safetensors": {
+      "revision": "b20f6455b3ce47d983dc5c1865b6dd0a91f2a8d5",
+      "tensor_count": 615,
+      "checkpoint_dtype_bytes": {
+        "BF16": 1681185280
+      },
+      "estimated_active_bytes": 1681185280,
+      "unused_stage_bytes": 0
+    },
+    "model/supratex_completion_bf16.safetensors": {
+      "revision": "b20f6455b3ce47d983dc5c1865b6dd0a91f2a8d5",
+      "tensor_count": 677,
+      "checkpoint_dtype_bytes": {
+        "F32": 512,
+        "BF16": 4189891648
+      },
+      "estimated_active_bytes": 4189892160,
+      "unused_stage_bytes": 0
+    },
+    "model/trellis2/trellis2_shape_encoder_fp16.safetensors": {
+      "revision": "b20f6455b3ce47d983dc5c1865b6dd0a91f2a8d5",
+      "tensor_count": 284,
+      "checkpoint_dtype_bytes": {
+        "F16": 708770784
+      },
+      "estimated_active_bytes": 708770784,
+      "unused_stage_bytes": 0
+    },
+    "model/trellis2/trellis2_texture_encoder_fp16.safetensors": {
+      "revision": "b20f6455b3ce47d983dc5c1865b6dd0a91f2a8d5",
+      "tensor_count": 284,
+      "checkpoint_dtype_bytes": {
+        "F16": 708770784
+      },
+      "estimated_active_bytes": 708770784,
+      "unused_stage_bytes": 0
+    },
+    "model/trellis2/trellis2_texture_decoder_fp16.safetensors": {
+      "revision": "b20f6455b3ce47d983dc5c1865b6dd0a91f2a8d5",
+      "tensor_count": 284,
+      "checkpoint_dtype_bytes": {
+        "F16": 948432012
+      },
+      "estimated_active_bytes": 948432012,
+      "unused_stage_bytes": 0
+    },
+    "model/supratex/supratex_material_lora_bf16.safetensors": {
+      "revision": "b20f6455b3ce47d983dc5c1865b6dd0a91f2a8d5",
+      "tensor_count": 256,
+      "checkpoint_dtype_bytes": {
+        "BF16": 67108864
+      },
+      "estimated_active_bytes": 67108864,
+      "unused_stage_bytes": 0
+    },
+    "model/supratex/supratex_material_embeddings_bf16.safetensors": {
+      "revision": "b20f6455b3ce47d983dc5c1865b6dd0a91f2a8d5",
+      "tensor_count": 1,
+      "checkpoint_dtype_bytes": {
+        "BF16": 256
+      },
+      "estimated_active_bytes": 256,
+      "unused_stage_bytes": 0
+    },
+    "qwen/qwen_image_21_7B_bf16.safetensors": {
+      "revision": "78ef7a76684dadf96fe95096d35464efee0d013b",
+      "tensor_count": 297,
+      "checkpoint_dtype_bytes": {
+        "BF16": 14230249472
+      },
+      "estimated_active_bytes": 14230249472,
+      "unused_stage_bytes": 0
+    },
+    "qwen/qwen_image_21/qwen_image_21_vae.safetensors": {
+      "revision": "78ef7a76684dadf96fe95096d35464efee0d013b",
+      "tensor_count": 238,
+      "checkpoint_dtype_bytes": {
+        "F32": 1350961616
+      },
+      "estimated_active_bytes": 1350961616,
+      "unused_stage_bytes": 0
+    },
+    "encoder/Qwen3-VL-8B-Instruct/Qwen3-VL-8B-Instruct_bf16.safetensors": {
+      "revision": "b3fc2722c42724ea6924a46e0d7d8e55762d42f5",
+      "tensor_count": 749,
+      "checkpoint_dtype_bytes": {
+        "BF16": 16289587680
+      },
+      "estimated_active_bytes": 16289587680,
+      "unused_stage_bytes": 0
+    }
+  },
+  "estimated_active_bytes": 57385090324
+}

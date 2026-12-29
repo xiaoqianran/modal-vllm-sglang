@@ -100,7 +100,7 @@ def _cache():
     spec=json.loads(SPEC.read_text())
     return verify_cache(spec,phase="wangp")
 
-def preflight(data,uv_backend="xatlas",shape_backend="pixal3d",supra_static_kv=False):
+def preflight(data,uv_backend="xatlas",shape_backend="pixal3d",supra_static_kv=False,residency="staged"):
     import importlib.metadata as md
     import sys
     import subprocess
@@ -118,6 +118,9 @@ def preflight(data,uv_backend="xatlas",shape_backend="pixal3d",supra_static_kv=F
     # Native wgp.py requires GPU even during import; no simulated CUDA.
     versions={name:md.version(name) for name in ("torch","torchvision","torchaudio","triton","wgpkernels","sagegp","flash-attn","xatlas","fast-simplification","transformers","diffusers")}
     paths, fingerprint=_cache()
+    from resident_3d import resolve_policy, checkpoint_plan
+    policy=resolve_policy(shape_backend,residency)
+    plan=checkpoint_plan(paths) if policy=="resident" else None
     receipt=check_direct3d(paths["model"]/"direct3d_v3_bf16.safetensors")
     uv_gate=None
     if uv_backend=="sprint3d":
@@ -136,12 +139,12 @@ def preflight(data,uv_backend="xatlas",shape_backend="pixal3d",supra_static_kv=F
             output=folder/"shape_gate.json"
             run_child(["preflight",paths["vecshape"],paths["dinov2"],image,folder/"unused.obj",output])
             shape_gate=json.loads(output.read_text())
-    return {"status":"passed","shape_backend":shape_backend,"shape_gate":shape_gate,"source":SOURCE,"input":check_image(data),"fingerprint":fingerprint,
+    return {"status":"passed","residency":policy,"weight_plan":plan,"shape_backend":shape_backend,"shape_gate":shape_gate,"source":SOURCE,"input":check_image(data),"fingerprint":fingerprint,
             "uv_backend":uv_backend,"uv_gate":uv_gate,
             "supra_static_kv_enabled":supra_static_kv,"supra_static_kv_source":kv_source,
             "direct3d":receipt,"versions":versions,"device":"cpu","gpu_session_tested":False}
 
-def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=131072,shape_backend="pixal3d",supra_static_kv=False):
+def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=131072,shape_backend="pixal3d",supra_static_kv=False,residency="staged"):
     import sys
     import subprocess
     import torch
@@ -169,6 +172,11 @@ def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=1310
     receipt={"status":"running","source":SOURCE,"input":reference,"fingerprint":actual,
              "gpu":gpu_name,"vram_bytes":int(vram_mib)*1024**2,
              "stage_events":events,"shape_backend":shape_backend,"uv_backend":uv_backend,"memory_request_mib":memory_request_mib,"cpu_request":8}
+    from resident_3d import resolve_policy, checkpoint_plan, admit, driver_memory, NativeStages, wait_shape, close_shape
+    policy=resolve_policy(shape_backend,residency)
+    resident=policy=="resident"
+    child=None
+    receipt["residency"]=policy
     receipt["supra_static_kv_enabled"]=supra_static_kv
     receipt["cuda_runtime"]=torch.version.cuda
     receipt["driver"]=driver
@@ -233,7 +241,17 @@ def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=1310
     persist()
     try:
         shape_file=None
-        if shape_backend=="vecshape":
+        if resident:
+            from vecshape_runner import begin_child
+            # Driver-only free-space check: do not initialize parent CUDA until WanGP installs its allocator.
+            available=driver_memory()["free_bytes"]
+            plan=checkpoint_plan(paths)
+            admit(available,plan["selected_payload_bytes"])
+            receipt["weight_plan"]=plan
+            sr=out/"vecshape.json"; shape_file=out/"vecshape.ply"
+            shape_started=time.perf_counter()
+            child=begin_child(["resident",paths["vecshape"],paths["dinov2"],p,shape_file,sr])
+        elif shape_backend=="vecshape":
             from vecshape_runner import run_child
             shape_file=out/"vecshape.obj"; sr=out/"vecshape.json"
             beg=time.perf_counter()
@@ -250,10 +268,12 @@ def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=1310
         from shared.api import init
         config=Path("/tmp/wangp-run/wgp_config.json")
         config.parent.mkdir(exist_ok=True)
-        config.write_text(json.dumps(source_configuration(paths.values())))
+        conf=source_configuration(paths.values())
+        if resident: conf["vram_allocator"]="vmm"  # do not treat host-backed VMM addresses as physical VRAM
+        config.write_text(json.dumps(conf))
         session_start=time.perf_counter()
         session=init(root=ROOT,config_path=config,output_dir=out/"native",
-                     cli_args=["--offline","--attention","sdpa","--profile","1"],console_isatty=False)
+                     cli_args=["--offline","--attention","sdpa","--profile","1"]+(["--vram-allocator","vmm"] if resident else []),console_isatty=False)
         receipt["session_seconds"]=time.perf_counter()-session_start
         import wgp
         from shared.cuda_memory import VRAM_ALLOCATOR
@@ -297,6 +317,31 @@ def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=1310
         if shape_backend=="pixal3d": timed(supra,"_geometry","pixal3d_geometry",mesh=True)
         timed(direct,"refine_mesh","direct3d_v3_1.1_geometry",mesh=True)
         timed(supra,"_texture","supratex_4096_pbr",mesh=True)
+        stages=None
+        if resident:
+            native_start=time.monotonic()
+            stages=NativeStages(wgp)
+            native_end=time.monotonic()
+            receipt["resident_load_seconds"]=stages.loads
+            shape=wait_shape(child,sr)
+            receipt["vecshape"]=shape
+            overlap=time.perf_counter()-shape_started
+            receipt["shape_and_native_preload_wall_seconds"]=overlap
+            start,stop=shape["inference_monotonic"]
+            receipt["shape_inference_overlap_with_native_load_seconds"]=max(0.,min(stop,native_end)-max(start,native_start))
+            events.append({"stage":"vecshape_geometry","seconds":shape.get("seconds"),"faces":shape["faces"],
+                           "timing_scope":"VecShape native inference (overlapped with other process; do not sum wall times)"})
+            receipt["resident_gates"]={}
+            def verify_residency(label, admission=False):
+                if child.poll() is not None: raise RuntimeError("Resident shape worker no longer alive")
+                gate=stages.verify()
+                if admission: admit(gate["free_bytes"])
+                gate["shape_pid"]=child.pid
+                gate["shape_registered_bytes"]=shape["resident"]["total_bytes"]
+                gate["scope"]="single admitted job; parent and held VecShape subprocess; not across containers"
+                receipt["resident_gates"][label]=gate
+            verify_residency("before_geometry",True)
+            persist()
         from contextlib import nullcontext
         context=nullcontext()
         if supra_static_kv:
@@ -317,8 +362,19 @@ def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=1310
                     print("FIT "+json.dumps(receipt["silhouette_fit"]),flush=True)
                     return result
                 supratex_main.place_mesh=place
-                # Native gallery mesh postprocessing supports OBJ and performs native silhouette fitting.
-                job=session.submit_media_postprocessing(shape_file,spatial_upsampling="direct3d_v3",
+                if resident:
+                    from PIL import Image
+                    from shared.mesh3d.glb import load_mesh, mesh_to_glb
+                    from shared.attention import attention_shared_state
+                    with Image.open(p) as inp, attention_shared_state():
+                        ref=inp.convert("RGBA")
+                        mesh=stages.direct.upscale(load_mesh(shape_file),"direct3d_v3",level=1024,max_faces=0,reference_image=ref,seed=42)
+                        verify_residency("after_geometry")
+                        mesh=stages.supra.texture(mesh,"supratex",reference_image=ref,texture_size=4096,max_faces=0,seed=42)
+                        verify_residency("after_texture")
+                        (out/"result.glb").write_bytes(mesh_to_glb(mesh.to("cpu")))
+                else:
+                    job=session.submit_media_postprocessing(shape_file,spatial_upsampling="direct3d_v3",
                         spatial_postprocessing_parameters={"direct3d_level":1024,"direct3d_max_faces":0},
                         temporal_upsampling="supratex",
                         temporal_postprocessing_parameters={"texture_size":4096,"texture_max_faces":0},
@@ -327,25 +383,31 @@ def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=1310
                 params=session.get_default_settings("pixal3d")
                 params.update(settings(p))
                 job=session.submit_task(params)
-            for event in job.events.iter(timeout=0.5):
-                if event.kind=="progress":
-                    data=event.data
-                    print("PROGRESS",getattr(data,"phase",""),getattr(data,"current_step",None),getattr(data,"total_steps",None),flush=True)
-            result=job.result()
-        if not result.success:
+            if not resident:
+                for event in job.events.iter(timeout=0.5):
+                    if event.kind=="progress":
+                        data=event.data
+                        print("PROGRESS",getattr(data,"phase",""),getattr(data,"current_step",None),getattr(data,"total_steps",None),flush=True)
+                result=job.result()
+        if not resident and not result.success:
             raise RuntimeError("; ".join(str(e) for e in result.errors))
         if supra_static_kv and not receipt.get("supra_static_kv"):
             raise RuntimeError("SUPRA static K/V sampler was not observed")
-        choices=[Path(f) for f in result.generated_files if str(f).lower().endswith(".glb")]
-        if len(choices)!=1: raise RuntimeError("Expected one generated GLB")
         dest=out/"result.glb"
-        shutil.copyfile(choices[0],dest)
+        if not resident:
+            choices=[Path(f) for f in result.generated_files if str(f).lower().endswith(".glb")]
+            if len(choices)!=1: raise RuntimeError("Expected one generated GLB")
+            shutil.copyfile(choices[0],dest)
         if len(events)!=3: raise RuntimeError("Expected all three native stages")
         if uv_backend=="sprint3d" and (len(receipt.get("uv_atlas",[]))!=1 or receipt["uv_atlas"][0].get("backend")!="sprint3d_gpu_atlas"):
             raise RuntimeError("Expected one genuine GPU atlas; fallback is not accepted")
         mem_stop.set(); monitor.join(timeout=5)
         peaks["cgroup_peak_bytes"]=cgroup_value("memory.peak")
         receipt["peak_process_memory"]=peaks
+        if child is not None:
+            close_shape(child)
+            if child.returncode != 0: raise RuntimeError("Resident VecShape worker failed to exit cleanly")
+            child=None
         receipt.update(status="passed",total_seconds=time.perf_counter()-started,
                        glb=inspect_glb(dest,require_native_camera=shape_backend=="pixal3d"))
         if shape_backend=="vecshape" and "silhouette_fit" not in receipt:
@@ -354,9 +416,12 @@ def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=1310
         persist()
         return receipt
     except BaseException as e:
+        close_shape(child); child=None
         mem_stop.set(); monitor.join(timeout=5)
         peaks["cgroup_peak_bytes"]=cgroup_value("memory.peak")
         receipt["peak_process_memory"]=peaks
         receipt.update(status="failed",error=str(e),total_seconds=time.perf_counter()-started)
         persist()
         raise
+    finally:
+        close_shape(child)

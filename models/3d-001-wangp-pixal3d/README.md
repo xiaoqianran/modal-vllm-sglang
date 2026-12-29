@@ -1,10 +1,10 @@
-# WanGP Pixal3D → Direct3D-V3 1.1 → SUPRA-Tex
+# WanGP VecShape or Pixal3D → Direct3D-V3 1.1 → SUPRA-Tex
 
 Private research-only candidate, not a production service. See [real single PRO6000 acceptance](VALIDATION-20261229.md). WanGP source is fixed at `2f8de1aa48df28b53c6e7b0a775895307c83e584` (24.11). The SUPRA-Tex material estimator uses Qwen research weights; check upstream license before any commercial use.
 
-The native SDK runs a single Pixal3D task with Direct3D-V3 as its spatial postprocessor and SUPRA-Tex as its temporal postprocessor. This is important because WanGP carries the source object camera through the integrated mesh pipeline. No custom geometry, voxelization, decimation, UV unwrap, or texturing algorithms are introduced. No precision downgrade or network download is allowed at GPU time. Primary transformers and Qwen encoder use BF16, shared native TRELLIS.2 decoders remain upstream FP16, and native math can select FP32 where the source requires.
+For the alternative Pixal3D route the native SDK runs a single Pixal3D task with Direct3D-V3 as its spatial postprocessor and SUPRA-Tex as its temporal postprocessor. This is important because WanGP carries the source object camera through the integrated mesh pipeline. No custom geometry, voxelization, decimation, UV unwrap, or texturing algorithms are introduced. No precision downgrade or network download is allowed at GPU time. Primary transformers and Qwen encoder use BF16, shared native TRELLIS.2 decoders remain upstream FP16, and native math can select FP32 where the source requires.
 
-Defaults: Pixal3D native single-image 1536 geometry, Direct3D 1024 15 steps per stage, SUPRA-Tex 4096 PBR (25 steps), warm stage-specific high-RAM/high-VRAM profile and dynamic 3D postprocessor preloading. The current WanGP lifecycle releases earlier GPU weights between stages; this isn't a claim of all-weight residency.
+Default CLI candidate: VecShape → Direct3D 512/1024 BF16 → SUPRA-Tex 4K PBR with the Sprint3D GPU atlas and strict all-stage CUDA-weight residency within one job. See [residency, memory bounds and validation](RESIDENCY.md); this policy has not yet passed a real-GPU run. Choose `--residency staged` for the GPU-validated offload baseline; choose `--shape-backend pixal3d --residency staged --uv-backend xatlas` for the original Pixal path.
 
 - `model.candidate.json` pins four exact Hugging Face snapshots and allowed files.
 - `weight-lock.json` records the upstream SHA256 LFS object hashes and Git blob IDs.
@@ -18,22 +18,22 @@ Usage (an authorized Modal profile, a separate local reference and receipt):
 
 ```powershell
 $env:PYTHONUTF8='1'
-uv run python tools/download_models.py models/3d-001-wangp-pixal3d/model.candidate.json --execute
-uv run python models/3d-001-wangp-pixal3d/weights_audit.py --profile YOUR_PROFILE --workspace YOUR_WORKSPACE --run-id weight-check --output weights.json --execute
+uv run python tools/download_models.py models/3d-001-wangp-pixal3d/model.vecshape.candidate.json --execute
+uv run python models/3d-001-wangp-pixal3d/weights_audit.py --shape-backend vecshape --profile YOUR_PROFILE --workspace YOUR_WORKSPACE --run-id weight-check --output weights.json --execute
 uv run python models/3d-001-wangp-pixal3d/acceptance.py --profile YOUR_PROFILE --workspace YOUR_WORKSPACE --image REF.png --run-id cpu-check --output cpu.json --academic-research --execute
 # Only after a successful CPU gate and explicit GPU validation authorization:
 uv run python models/3d-001-wangp-pixal3d/acceptance.py --phase gpu --profile YOUR_PROFILE --workspace YOUR_WORKSPACE --image REF.png --run-id one-gpu --output gpu.json --preflight cpu.json --weights-audit weights.json --academic-research --execute
 ```
 
-### Opt-in GPU UV atlas
+### GPU UV atlas
 
-See the [real Sprint3D UV-only acceptance](VALIDATION-SPRINT-UV-20261229.md). Add `--uv-backend sprint3d` to **both** the CPU preflight and GPU acceptance commands. Existing xatlas remains the default and can be chosen explicitly with `--uv-backend xatlas`. The Sprint3D candidate uses a 64 GiB host RAM request, preserves all model steps/resolutions, verifies exact geometry topology and no overlapping 4K pixel centres, and fails closed rather than falling back. Its source-only incremental image layer does not introduce another model or kernel installation. Optional offline comparison uses `compare_glb.py` as documented in the acceptance report.
+See the [real Sprint3D UV-only acceptance](VALIDATION-SPRINT-UV-20261229.md). Add `--uv-backend sprint3d` to **both** the CPU preflight and GPU acceptance commands. Sprint3D is selected by default; choose the previous CPU atlas explicitly with `--uv-backend xatlas`. The Sprint3D candidate uses a 64 GiB host RAM request, preserves all model steps/resolutions, verifies exact geometry topology and no overlapping 4K pixel centres, and fails closed rather than falling back. Its source-only incremental image layer does not introduce another model or kernel installation. Optional offline comparison uses `compare_glb.py` as documented in the acceptance report.
 
-### Opt-in official VecShape geometry
+### Official VecShape geometry
 
-See [single-PRO6000 VecShape acceptance](VALIDATION-VECSHAPE-20261229.md). The official VecShape repository and model revisions are pinned. Preserve native 4096 latents, 50 steps, guidance 5, 512 grid, no simplification, and FP16 autocast with the original FP32 weights. It runs in an isolated process before WanGP initializes its allocator so its Transformers 4.57 and scikit-image 0.25 dependencies do not replace the verified WanGP ABI. The native mesh postprocessing API estimates image-to-mesh camera placement instead of reusing or fabricating a Pixal3D camera. The Direct3D and SUPRA-Tex settings are unchanged, and both native mesh paths remain available.
+See [single-PRO6000 VecShape acceptance](VALIDATION-VECSHAPE-20261229.md). The official VecShape repository and model revisions are pinned. Preserve native 4096 latents, 50 steps, guidance 5, 512 grid, no simplification, and FP16 autocast with the original FP32 weights. It runs in an isolated process so its Transformers 4.57 and scikit-image 0.25 dependencies do not replace the verified WanGP ABI. The native mesh postprocessing API estimates image-to-mesh camera placement instead of reusing or fabricating a Pixal3D camera. The Direct3D and SUPRA-Tex settings are unchanged, and both native mesh paths remain available.
 
-Use the same commands above with the following changes:
+Cache and compatibility details:
 
 - Download `model.vecshape.candidate.json` instead of `model.candidate.json`. The six pinned source snapshots include the existing shared WanGP models so the same account can compare Pixal3D without downloading them twice.
 - Pass `--shape-backend vecshape` to the weights audit, CPU preflight and GPU acceptance. Use `--uv-backend sprint3d` in both acceptance phases for the measured GPU-atlas route.
