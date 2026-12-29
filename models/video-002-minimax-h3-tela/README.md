@@ -17,6 +17,20 @@ v0.5.26 release and has not re-run the other model paths on GPU.
 
 The existing `modal run models/video-002-minimax-h3-tela/app.py --kind video|image --prompt ...` path remains a warm HTTP server with its previous settings (except the pinned Tela release update). Optional capabilities below use one-shot native `tela render` on RTX PRO 6000 Blackwell; they share the same model-store Volume and explicit CPU preparation. They are CLI/SDK capabilities, not added Studio/API routes.
 
+## Protected HTTP deployment (offline contract tested)
+
+The original SDK entry points remain available. Deploying this app also registers
+a Modal Proxy Auth protected native HTTP gateway for basic H3 image/video tasks.
+Use the deployed endpoint URL with `?kind=image` for
+`/v1/images/generations` or `?kind=video` for `/v1/videos` and the corresponding
+video job status/content routes. Include the kind parameter on subsequent
+requests to select the same model pool. Use authorized Modal Proxy credentials;
+no embedded key or public unauthenticated route is added.
+
+This HTTP adapter has not been deployed or GPU-validated in this integration.
+It does not expose advanced rendering or enable the experimental snapshot
+worker, and does not change model checkpoints or encoder selection.
+
 ## Examples
 
 Run from the repository root in an authenticated Modal profile with the existing version-2 `model-store` Volume. Each advanced invocation allocates its own bounded GPU worker once; nothing is deployed persistently.
