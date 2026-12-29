@@ -27,6 +27,12 @@ def artifact_record(kind, path, size, sha256, *, storage=None) -> Artifact:
     return result
 
 
+def volume_artifact(prefix, result, kind) -> Artifact:
+    """Single durable result receipt used by SDK and HTTP delivery."""
+    return artifact_record(kind, prefix + "/" + result["file"],
+                           result["bytes"], result["sha256"], storage="volume")
+
+
 IMAGE_FIELDS = ("first_frame", "last_frame", "image")
 
 def image_limit(field):

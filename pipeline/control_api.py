@@ -1,5 +1,6 @@
 """Optional private async API over existing Modal SDK model workers."""
 import logging
+import mimetypes
 import re
 import uuid
 import modal
@@ -11,6 +12,9 @@ from runtime.tasks.task_identity import intent_digest
 from runtime.tasks.task_spec import execution_signature, prepare
 from runtime.tasks.job_client import remote_cache_fingerprint, remote_record
 from runtime.config.storage import volume_key
+from runtime.tasks.artifacts import volume_artifact
+from runtime.tasks.result_integrity import validate_media_record
+from runtime.utils.outputs import validate_path_component
 
 SERVICES = {"image": "moss", "video": "pika", "audio": "ace-music"}
 ROUTES = {"image": "/v1/images/generations", "video": "/v1/videos", "audio": "/v1/audio/generations"}
@@ -179,18 +183,44 @@ def build_api(specs, jobs, volume, *, backend=None):
             finally:
                 downloads.release()
 
-    @api.get("/v1/tasks/{id}/content")
-    def content(id: str):
+    def completed_result(id):
         prefix, record = lookup(id)
         if record["status"] != "completed":
             raise HTTPException(409, "Task not completed")
-        name = record["file"]
-        if not re.fullmatch(re.escape(id) + r"\.(png|jpeg|jpg|mp4|flac|wav|mp3|webp)", name):
+        name = record.get("file")
+        if not isinstance(name, str) or not re.fullmatch(re.escape(id) + r"\.(png|jpeg|jpg|mp4|flac|wav|mp3|webp)", name):
             raise HTTPException(502, "Invalid result reference")
-        import mimetypes
+        return prefix, record, mimetypes.guess_type(name)[0] or "application/octet-stream"
+
+    @api.get("/v1/tasks/{id}/delivery")
+    def delivery(id: str, response: Response):
+        prefix, record, media_type = completed_result(id)
+        # Never issue storage credentials. This is a description of a result,
+        # not a bearer grant. The content endpoint requires the same proxy auth.
+        kind = media_type.split("/", 1)[0]
+        try:
+            if not re.fullmatch(r"model-results/[A-Za-z0-9_.-]+/api/" + re.escape(id), prefix):
+                raise ValueError("Result prefix differs from task")
+            validate_path_component(prefix.split("/")[1])
+            if kind not in SERVICES:
+                raise ValueError("Unknown media type")
+            validate_media_record({"id": id, "kind": kind}, record)
+            artifact = volume_artifact(prefix, record, kind)
+        except (ValueError, TypeError, KeyError):
+            raise HTTPException(502, "Verified delivery receipt unavailable")
+        response.headers["Cache-Control"] = "private, no-store"
+        return {"version": 1, "id": id, "size": artifact["size"],
+                "sha256": artifact["sha256"], "media_type": media_type,
+                "transport": "http", "url": "/v1/tasks/" + id + "/content",
+                "proxy_auth_required": True, "range_supported": False}
+
+    @api.get("/v1/tasks/{id}/content")
+    def content(id: str):
+        prefix, record, media_type = completed_result(id)
         def chunks():
-            yield from volume.read_file(volume_key("/" + prefix + "/" + name))
-        return LimitedStream(chunks(), media_type=mimetypes.guess_type(name)[0] or "application/octet-stream")
+            yield from volume.read_file(volume_key("/" + prefix + "/" + record["file"]))
+        return LimitedStream(chunks(), media_type=media_type,
+                             headers={"Cache-Control": "private, no-store"})
     return api
 
 

@@ -14,7 +14,7 @@ from runtime.tasks.task_identity import intent_digest
 from runtime.tasks.task_spec import prepare, result_prefix, execution_signature
 from runtime.tasks.job_client import remote_cache_fingerprint, remote_record, check_record, recovery_path
 from runtime.tasks.result_integrity import verify_remote_media
-from runtime.tasks.artifacts import artifact_record, image_reference, IMAGE_FIELDS, image_limit
+from runtime.tasks.artifacts import volume_artifact, image_reference, IMAGE_FIELDS, image_limit
 from runtime.config.model_spec import ROOT, active_deployment, require_active_deployment, validate
 from runtime.utils.files import read_json
 from runtime.telemetry.recorder import local_recorder
@@ -356,9 +356,7 @@ class Backend:
 
 
 def cloud_artifact(record, kind):
-    result = record["result"]
-    return artifact_record(kind, record["prefix"] + "/" + result["file"],
-                           result["bytes"], result["sha256"], storage="volume")
+    return volume_artifact(record["prefix"], record["result"], kind)
 
 
 def item_for(directory, job, records, spec, backend):

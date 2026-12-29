@@ -19,3 +19,26 @@ uv run modal deploy pipeline/deploy_delivery_v3.py
 
 配置 HF Bucket 为 Public，Modal Secret huggingface-secret 中设置 HF_TOKEN；不要将凭据写进任务或 Git。
 本地配置 OUTPUT_DELIVERY_PROVIDER=huggingface 时默认将媒体归档到 HF；显式 local 则仅保存本地。新任务注册前校验当前 App、协议、构建版本和 Volume 身份。已有冻结场景不能静默切换交付策略。
+
+
+## Private HTTP result delivery
+
+The SDK and private media task API use the same Volume artifact receipt (size,
+SHA-256, media identity). Existing GET /v1/tasks/{id}/content stays a streaming
+download. Opt in to GET /v1/tasks/{id}/delivery to inspect a versioned, verified
+receipt and obtain its relative content URL without reading media bytes. Both
+routes require Modal proxy authentication in the deployed task ASGI function.
+The descriptor grants no independent access and cannot be used as a bearer
+credential; the content request must retain its own proxy authentication.
+Missing/corrupt historical receipt metadata may return 502 from the descriptor;
+the existing authenticated content route is the compatibility fallback.
+
+The current HTTP transport is not Cloudflare accelerated and does not claim
+Range support. The existing SDK still selects direct/relay block downloads
+locally. The Cloudflare Worker currently accepts individual storage block
+tokens; cached block reads use a shared server/client cache credential. Neither
+can be exported to arbitrary HTTP callers as a single-file grant. A future
+transport requires an opt-in, short-lived artifact-bound capability, verified
+independently by the Worker, with strict block identity and size binding. No
+new signing key, public grant, storage location, or shared cache credential is
+introduced by the descriptor.

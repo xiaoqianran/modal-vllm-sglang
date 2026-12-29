@@ -165,3 +165,60 @@ def test_lost_index_reply_recovers_sdk_receipt(committed):
         backend.modal.FunctionCall.from_id.assert_called_once_with("fc-accepted")
         assert post().json()["id"] == ident
         spawn.assert_called_once()
+
+
+@pytest.mark.parametrize("kind,suffix", [("image", ".png"), ("video", ".mp4"), ("audio", ".flac")])
+def test_delivery_receipt_matches_sdk(control, kind, suffix):
+    from hashlib import sha256
+    from orchestration.sdk import cloud_artifact
+
+    client, jobs, volume, backend, _ = control
+    r = client.post(ROUTES[kind], json={"prompt": "test"})
+    ident, route = r.json()["id"], r.headers["location"]
+    backend.poll.return_value = None
+    assert client.get(route + "/delivery").status_code == 409
+    payload = b"test-media"
+    record = {"status": "completed", "id": ident, "file": ident + suffix,
+              "bytes": len(payload), "sha256": sha256(payload).hexdigest()}
+    backend.poll.return_value = record
+    expected = cloud_artifact({"prefix": jobs[ident]["prefix"], "result": record}, kind)
+    res = client.get(route + "/delivery")
+    assert res.status_code == 200
+    assert res.headers["cache-control"] == "private, no-store"
+    assert res.json() == {"version": 1, "id": ident, "size": expected["size"],
+                         "sha256": expected["sha256"], "media_type": res.json()["media_type"],
+                         "transport": "http", "url": route + "/content",
+                         "proxy_auth_required": True, "range_supported": False}
+    assert res.json()["media_type"].startswith(kind + "/")
+    volume.read_file.assert_not_called()
+    volume.read_file.return_value = iter([payload])
+    assert client.get(res.json()["url"]).content == payload
+    volume.read_file.assert_called_once()
+    assert client.get("/v1/tasks/" + "f" * 32 + "/delivery").status_code == 404
+
+
+def test_delivery_bad_receipt_never_returns_storage_capability(control):
+    from hashlib import sha256
+    client, jobs, volume, backend, _ = control
+    r = client.post(ROUTES["image"], json={"prompt": "test"})
+    ident, route = r.json()["id"], r.headers["location"]
+    record = {"status": "completed", "id": ident, "file": ident + ".png",
+              "bytes": 4, "sha256": sha256(b"test").hexdigest()}
+    for changes in ({"id": "a" * 32}, {"bytes": 0}, {"sha256": "invalid"},
+                    {"file": "a" * 32 + ".png"}):
+        backend.poll.return_value = {**record, **changes}
+        assert client.get(route + "/delivery").status_code == 502
+    backend.poll.return_value = record
+    original = jobs[ident]["prefix"]
+    for prefix in ("model-results/moss/api/" + "a" * 32,
+                   "model-results/../api/" + ident, "workflow-inputs/" + ident):
+        jobs[ident]["prefix"] = prefix
+        assert client.get(route + "/delivery").status_code == 502
+    jobs[ident]["prefix"] = original
+    # Legacy metadata is not promoted into a verified receipt; the old
+    # authenticated download remains unchanged.
+    backend.poll.return_value = {"status": "completed", "file": ident + ".png"}
+    assert client.get(route + "/delivery").status_code == 502
+    volume.read_file.assert_not_called()
+    volume.read_file.return_value = iter([b"test"])
+    assert client.get(route + "/content").content == b"test"
