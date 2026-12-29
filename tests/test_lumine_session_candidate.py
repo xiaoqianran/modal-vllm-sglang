@@ -245,3 +245,47 @@ def test_deterministic_same_owner_overlap_with_native_like_slot():
             assert (await pending).status_code==200
             assert not slot.locked()
     asyncio.run(run())
+
+def test_native_overlap_probe_dispatches_same_owner_second_request():
+    import threading
+    from fastapi import HTTPException, Request
+    from runtime.serving.lumine_native_overlap import OverlapProbe, REQUEST_ID
+    native=FastAPI()
+    slot=threading.Lock()
+    actual=[]
+    async def predecode(body):
+        assert slot.locked()
+        actual.append(body)
+    server=SimpleNamespace(app=native, _request_slot_lock=slot,
+                           _predecode_user_image_maybe_async=predecode)
+    # Request annotation needs global resolution if FastAPI uses postponed typing.
+    @native.post("/v1/chat/completions")
+    async def chat(request: Request):
+        body=await request.json()
+        if not slot.acquire(blocking=False):
+            raise HTTPException(409,"Model inference slot is busy")
+        try:
+            await server._predecode_user_image_maybe_async(body)
+            return {"ok":True}
+        finally:
+            slot.release()
+    OverlapProbe(server).install()
+    native.add_middleware(ExclusiveSessionGuard)
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=native),base_url="http://test") as client:
+            response=await client.post("/v1/chat/completions",
+                headers={**A,"x-evaluation-request-id":REQUEST_ID.decode()},json={"frame":"synthetic"})
+            assert response.status_code==200 and not slot.locked()
+            proof=json.loads(response.headers["x-evaluation-native-overlap"])
+            assert proof["ok"] and proof["status"]==409
+            assert proof["held_before"] and proof["held_after"]
+            assert proof["end_ns"]>=proof["start_ns"]
+            assert proof["detail"]=="Model inference slot is busy"
+            assert actual==[{"frame":"synthetic"}] # B never reaches predecode
+            ordinary=await client.post("/v1/chat/completions",headers=A,json={"frame":"next"})
+            assert ordinary.status_code==200 and "x-evaluation-native-overlap" not in ordinary.headers
+            assert actual[-1]=={"frame":"next"}
+            denied=await client.post("/v1/chat/completions",
+                headers={**B,"x-evaluation-request-id":REQUEST_ID.decode()},json={})
+            assert denied.status_code==409 and "x-evaluation-native-overlap" not in denied.headers
+    asyncio.run(run())

@@ -17,5 +17,6 @@ if modal.is_local():
     from runtime.serving.lumine_session_candidate import create_candidate
 
     app, SessionedSash = create_candidate(
-        ROOT / "models/language-005-lumine2-sash-wheels/model.json"
+        ROOT / "models/language-005-lumine2-sash-wheels/model.json",
+        native_overlap_probe=os.environ.get("LUMINE_NATIVE_OVERLAP_PROBE") == "1",
     )

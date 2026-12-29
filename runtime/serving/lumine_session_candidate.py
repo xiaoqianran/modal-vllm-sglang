@@ -120,7 +120,7 @@ class SessionedSash:
                 self.observation.stop()
 
 
-def create_candidate(config_path):
+def create_candidate(config_path, *, native_overlap_probe=False):
     spec = validate(read_json(Path(config_path)))
     if (spec.get("deployment_profile") != "sash-wheels"
             or spec.get("stateful_session") is not True
@@ -128,14 +128,15 @@ def create_candidate(config_path):
             or spec.get("gpu") != "RTX-PRO-6000"
             or spec.get("api_key_secret") is not None):
         raise ValueError("Candidate requires validated single PRO6000 SASH wheels without snapshots")
-    app = modal.App(APP_NAME)
+    app = modal.App("lumine2-sash-sessioned-overlap-acceptance" if native_overlap_probe else APP_NAME)
     image = build_image(spec, offline=True).add_local_file(
         str(config_path), "/opt/model.json", copy=False
     )
     volume = modal.Volume.from_name(runtime_volume_name(), create_if_missing=False)
     server = app.server(
         image=image, gpu=spec["gpu"], cpu=spec["cpu"], memory=spec["memory"],
-        env={"LUMINE_SESSIONED_EXPERIMENT": "1"},
+        env={"LUMINE_SESSIONED_EXPERIMENT": "1",
+             "LUMINE_NATIVE_OVERLAP_PROBE": "1" if native_overlap_probe else "0"},
         port=spec["port"], startup_timeout=spec["startup_timeout"],
         volumes={VOLUME_MOUNT: volume.with_mount_options(
             read_only=True, sub_path=VOLUME_SUB_PATH)},

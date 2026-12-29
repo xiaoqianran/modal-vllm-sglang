@@ -67,6 +67,10 @@ def main():
     # No forward proxy, custom model logic or multiprocess workers.
     from sash import server
 
+    import os
+    if os.environ.get("LUMINE_NATIVE_OVERLAP_PROBE") == "1":
+        from runtime.serving.lumine_native_overlap import OverlapProbe
+        OverlapProbe(server).install()
     server.app.add_middleware(ExclusiveSessionGuard)
     server.main()
 

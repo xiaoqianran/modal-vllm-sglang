@@ -23,6 +23,13 @@ def prep():
     source=Path('/opt/lumine2/server/sash/server.py').read_text(encoding='utf-8')
     tree=ast.parse(source)
     assert any(isinstance(node,ast.FunctionDef) and node.name=='main' for node in tree.body)
+    from runtime.serving.lumine_native_overlap import OverlapProbe
+    assert inspect.isclass(OverlapProbe)
+    route=next(node for node in tree.body if isinstance(node,ast.AsyncFunctionDef) and node.name=='chat_completions')
+    locks=[node.lineno for node in ast.walk(route) if isinstance(node,ast.Call) and ast.unparse(node.func)=='_request_slot_lock.acquire']
+    predecodes=[node.lineno for node in ast.walk(route) if isinstance(node,ast.Call) and ast.unparse(node.func)=='_predecode_user_image_maybe_async']
+    assert len(locks)==1 and predecodes and locks[0]<min(predecodes)
+    result['native_overlap_hook_preflight']={'lock_line':locks[0],'predecode_lines':sorted(predecodes),'probe_import':True}
     # Full sash.server import intentionally initializes CUDA via engine._UNIT_SCALE.
     # CPU preflight validates import-safe native extension modules, not this GPU-only entry.
     result.update(cache_fingerprint=fp, raw_class=True, native_app_source_parse=True,

@@ -237,3 +237,61 @@ worker 持锁窗口协调第二请求；记录每次 lock acquire/release 单调
 
 GPU结果原件包含实际严格并发门禁失败，随后改进版测试客户端未重新在GPU运行，不能将
 改进脚本当成本轮执行程序或声称reset/终止token回读已验证。
+
+## 阶段5补测：19/19真实通过（2026-12-29，独立App已停止）
+
+一次明确获准的 RTX PRO6000 补测，保留首次失败证据。为避免偶然网络调度造成
+200+200，增加仅验收、默认禁用的 `LUMINE_NATIVE_OVERLAP_PROBE=1`。
+新独立 App 名为 `lumine2-sash-sessioned-overlap-acceptance`，未改变现有直连、
+wheels、portable、source 或通常 Sessioned Server 候选；没有额外公网路由。
+在真实原生 A 请求取得原始 `_request_slot_lock` 后、原生 predecode 之前，
+测试 hook 以同一代理注入的 owner、相同真实请求体调用同一个原生 ASGI endpoint
+作为 B。真实 guard 和原生非阻塞 acquire 均未替换；B返回后A继续正常推理。
+内部探针3s有界，不修改锁或释放路径；输出只记录状态、错误detail、单调时钟，
+不记录token/session ID、图片或凭据。只在合成验收请求ID触发一次。
+这是确定持锁时的 native admission 机制实证，不是两路GPU同时解码，
+也不是两个独立公网请求的端到端调度测试。
+
+- 本地29/29（含同一 probe 的 ASGI fixture，A200/B409、B不进入 predecode）。
+- 实际远程 CPU预检 ap-Cyvq6gV6ZUvgE7pH0zXBoP：Python3.13.17、Torch2.12+cu130、
+  两个预编译扩展真实 import、GPU不可见、完整缓存指纹一致；pin中原生 acquire
+  位于2014行，predecode 2019/2055，探针模块成功 import。CPU App已停止。
+- 实际 GPU App ap-OkqnvGmVPO794PrLNEL4vW，唯一 container
+  ta-01MAZREFV4B4FVRHRRSDG819ZR；RTX PRO6000 Blackwell 97,887MiB、
+  driver620.70.10、FA2/FP8 KV、同源码/权重pin，read-only缓存 fingerprint
+  a931ddf75b301b2ca34896ce971403676a9e694c84f6dcc26e53731c3c7cf6da。
+- 真实SDK启动1次、HTTP session bearer 实际请求，无token401、首SSE合法、
+  12/12热JSON动作、同session状态持续13轮/KV4413；A持锁期间B真实409
+  （原生 detail=Model inference slot is busy），锁前后均true；
+  同进程单调时间119760374116→119760768089ns，观察窗口0.393973ms，
+  A200且上游解析函数判定动作合法，原生实际turn14后KV4683。
+- 独立 POST /reset 返回200，health KV0/episode_turns0/cached_turns0，
+  native日志 source=api；全生命周期 total_turns 14仍在，故绝不把reset当跨用户隔离。
+  终止session后重新HTTP访问旧token404。未启动第二GPU session，
+  跨owner B拒绝仍由阶段6真实CPU证据支持。普通长期Proxy Bearer key
+  与这里的短时session token不同，本补测不读取或使用长期key。
+- App10:00:11创建，10:02:57 stopped，owned=[] account=[] 独立查证。
+  峰值14927MiB，最终shutdown日志与采样一致。watchdog未发现替换容器或错误。
+  GPU保守时长包络166s×$0.000942/s≈$0.1564，仅GPU费用推算，并非实际账单。
+  未进行快照，未更新生产。
+
+| 指标 | 本次实证 |
+|---|---:|
+| 部署（Modal报告） | 6.987s |
+| SDK session start→ready | 122.325s |
+| 原生engine port ready | 109.842s |
+| 原生warmup（257 specializations） | 46.96s |
+| 首SSE headers / body / total | 481.835 / 771.737 / 771.926ms |
+| 12热公网HTTP P50/P95 | 392.435 / 413.735ms |
+| 原生server_total P50/P95 | 63.561 / 73.793ms |
+| post-warmup JIT compiles / new specializations | 0 / 0 |
+
+首SSE body仍不代表token TTFT；热延迟经PC2已有代理，不作与容器内direct延迟的因果A/B。
+本次阶段5门禁全部通过，但依然是独立单owner候选，不是多用户生产服务。
+阶段4 GPU Snapshot 需独立批准和真正新容器恢复证据；无快照默认保持不变。
+
+原始PC2证据SHA256：
+- [远程CPU预检](stage5-overlap-cpu-preflight.json) 098b5f08c5335543224830e723abc6549ac5a5a8310a2a1df859386c91f573d5
+- [GPU客户端19/19](stage5-overlap-acceptance.json) 051121db1361b67ac71f98a7a8bfb688fa4ef15c4b9a1ea932578c829a56c16c
+- [GPU单容器watchdog](stage5-overlap-watch.jsonl) 13ed4c0bc1af9eda5cc2548a5392996be527dc39185009fb71b2c4cd1dc497a0
+- [原生GPU日志和shutdown](stage5-overlap-gpu.log) f000bbaf7f3331f086b139a2fed80a6cf29059d8ca6feee161371e2fb0cb27f1
