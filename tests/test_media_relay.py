@@ -1,6 +1,9 @@
 import asyncio
+import time
+from runtime.utils.files import atomic_json
 import pytest
-from runtime.utils.volume_download import _race, _relay_token
+from modal_benchmark.transfer._blocks import _race, _width
+from runtime.utils.volume_download import _relay_token
 
 
 def test_scope(monkeypatch):
@@ -38,17 +41,17 @@ def test_race():
 def test_profile_expiry_and_bounds(monkeypatch, tmp_path):
     from runtime.utils import volume_download as v
     monkeypatch.setattr(v, "PROFILE", tmp_path)
-    assert v._policy("video") == (8, False)
+    assert v.project_policy().history("video") == (8, False)
     path = tmp_path / "routes-video.json"
-    v.atomic_json(path, {"time": v.time.time(), "width": 2, "route": "direct"})
-    assert v._policy("video") == (2, True)
-    v.atomic_json(path, {"time": v.time.time() - 1801, "width": 2, "route": "direct"})
-    assert v._policy("video") == (8, False)
+    atomic_json(path, {"time": time.time(), "width": 2, "route": "direct"})
+    assert v.project_policy().history("video") == (2, True)
+    atomic_json(path, {"time": time.time() - 1801, "width": 2, "route": "direct"})
+    assert v.project_policy().history("video") == (8, False)
     path.write_text("{bad")
-    assert v._policy("video") == (8, False)
-    assert [v._width(n, 5, False) for n in (1, 2, 4, 8, 16)] == [2, 4, 8, 16, 16]
-    assert v._width(8, 5, True) == 4
-    assert v._width(1, 0.1, False) == 1
+    assert v.project_policy().history("video") == (8, False)
+    assert [_width(n, 5, False) for n in (1, 2, 4, 8, 16)] == [2, 4, 8, 16, 16]
+    assert _width(8, 5, True) == 4
+    assert _width(1, 0.1, False) == 1
 
 
 def test_cache_requires_local_key(monkeypatch, tmp_path):
@@ -76,7 +79,7 @@ def test_streaming_prevents_redundant_transfer():
 
 
 def test_cancelled_socket_does_not_block_verified_result():
-    from runtime.utils.volume_download import _closing
+    from modal_benchmark.transfer._blocks import _closing
 
     async def run():
         release = asyncio.Event()
@@ -122,7 +125,7 @@ def test_progress_discriminates_stalled_and_nearly_complete_blocks():
 
 def test_range_tail_checks_bounds_order_and_digest():
     import hashlib
-    from runtime.utils.volume_download import _range_tail
+    from modal_benchmark.transfer._blocks import _range_tail
 
     data = b"0123456789"
     digest = hashlib.sha256(data).digest()
@@ -147,7 +150,7 @@ def test_range_tail_checks_bounds_order_and_digest():
     (409, None, b""),
 ])
 def test_reject_invalid_ranges(response):
-    from runtime.utils.volume_download import _range_tail
+    from modal_benchmark.transfer._blocks import _range_tail
 
     async def read(start, end):
         return response
@@ -158,7 +161,7 @@ def test_reject_invalid_ranges(response):
 
 def test_scheduler_refills_before_slow_first_block(tmp_path):
     import hashlib
-    from runtime.utils.volume_download import _recover_blocks
+    from modal_benchmark.transfer._blocks import _recover_blocks
 
     async def run():
         third = asyncio.Event()
@@ -185,7 +188,7 @@ def test_scheduler_refills_before_slow_first_block(tmp_path):
 
 
 def test_range_tail_propagates_missing_slice():
-    from runtime.utils.volume_download import _range_tail
+    from modal_benchmark.transfer._blocks import _range_tail
 
     async def missing(start, end):
         raise TimeoutError("missing slice")
@@ -196,7 +199,7 @@ def test_range_tail_propagates_missing_slice():
 
 def test_empty_prefix_full_range_and_single_byte_tail():
     import hashlib
-    from runtime.utils.volume_download import _range_tail
+    from modal_benchmark.transfer._blocks import _range_tail
     data = b"abcdefg"
 
     async def read(start, end):
@@ -210,13 +213,14 @@ def test_native_relay_requires_local_opt_in(monkeypatch, tmp_path):
     from runtime.utils import volume_download as v
     monkeypatch.setattr(v, "PROFILE", tmp_path)
     sdk = object()
-    assert v._relay_session(sdk) is sdk
+    assert v.project_policy().session(sdk, None) is sdk
 
 
 def test_relay_probe_prefers_reachable_family_and_never_sends_credentials(monkeypatch):
     from runtime.utils import volume_download as v
-    monkeypatch.setattr(v, "_preferred", False)
-    monkeypatch.setattr(v, "_probed_at", 0.0)
+    policy = v.project_policy()
+    monkeypatch.setattr(policy, "preferred", False)
+    monkeypatch.setattr(policy, "probed_at", 0.0)
 
     class Response:
         status = 200
@@ -241,6 +245,6 @@ def test_relay_probe_prefers_reachable_family_and_never_sends_credentials(monkey
                 raise OSError("unavailable")
             return Response()
 
-    monkeypatch.setattr(v, "_relay_session", lambda sdk, ipv6: Pool(ipv6))
-    asyncio.run(v._prime(None))
-    assert v._preferred is True
+    monkeypatch.setattr(policy, "session", lambda sdk, adapter, ipv6: Pool(ipv6))
+    asyncio.run(policy.prime(None, None))
+    assert policy.preferred is True

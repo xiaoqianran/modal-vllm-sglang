@@ -52,51 +52,12 @@ def sha256_file(path):
 
 
 def download_volume_file(volume, remote_path, destination, *, expected_sha256=None, kind=None, refuse_existing=False, max_bytes=None):
-    # Modal Volume V2 supports independently verified blocks. Keep the
-    # public streaming path for other small files and unsupported backends.
-    if expected_sha256 is not None and max_bytes is not None and (
-            max_bytes >= 8 * 1024 * 1024 or (max_bytes > 0 and kind in ("image", "video", "audio"))):
-        from runtime.utils.volume_download import resumable_download
-        result = resumable_download(volume, remote_path, destination,
-                                    expected_sha256=expected_sha256, kind=kind,
-                                    refuse_existing=refuse_existing, max_bytes=max_bytes)
-        if result is not None:
-            return result
-    started = time.perf_counter()
-    first_chunk_seconds = None
-    size = 0
-    digest = hashlib.sha256() if expected_sha256 is not None else None
-    destination = Path(destination)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    fd, temporary = tempfile.mkstemp(prefix=destination.name + ".", suffix=".part", dir=destination.parent)
-    temp = Path(temporary)
-    try:
-        with os.fdopen(fd, "wb") as stream:
-            for chunk in volume.read_file(remote_path):
-                if max_bytes is not None and size + len(chunk) > max_bytes:
-                    raise ValueError("Download exceeds declared size")
-                if first_chunk_seconds is None:
-                    first_chunk_seconds = time.perf_counter() - started
-                stream.write(chunk)
-                if digest is not None:
-                    digest.update(chunk)
-                size += len(chunk)
-        if digest is not None and digest.hexdigest() != expected_sha256:
-            raise ValueError("Downloaded content checksum mismatch")
-        if kind is not None:
-            from runtime.utils.media import media_suffix
-            with temp.open("rb") as stream:
-                media_suffix(stream.read(32), kind)
-        if refuse_existing and destination.exists():
-            raise FileExistsError(destination)
-        os.replace(temp, destination)
-        seconds = time.perf_counter() - started
-        return {"downloaded_bytes": size, "seconds": seconds,
-                "first_chunk_seconds": first_chunk_seconds,
-                "mib_per_second": size / (1024 * 1024 * seconds) if seconds else 0}
-    except BaseException:
-        temp.unlink(missing_ok=True)
-        raise
+    from modal_benchmark.transfer import download_volume_file as transfer
+    from runtime.utils.volume_download import project_policy
+    from runtime.utils.media import media_suffix
+    return transfer(volume, remote_path, destination, expected_sha256=expected_sha256,
+                    kind=kind, refuse_existing=refuse_existing, max_bytes=max_bytes,
+                    policy=project_policy(), validate=media_suffix if kind is not None else None)
 
 
 @contextmanager

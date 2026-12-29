@@ -1,5 +1,10 @@
 # Cloudflare media relay
 
+Since modal-benchmark 1.6.0, the client uses its shared verified transfer engine.
+Only the explicit relay endpoint, profile, eligibility and credential callbacks
+remain in runtime/utils/volume_download.py. Existing opt-ins and cache behavior
+are unchanged; the private HTTP content route is still a streaming fallback.
+
 The PC2 client has opted into automatic routing. On another trusted downloader
 set MODAL_MEDIA_TRANSPORT=auto or create ~/.config/modal-vllm-sglang/enable-media-relay.
 Without either, downloads stay direct. Set MODAL_MEDIA_TRANSPORT=direct to opt out,

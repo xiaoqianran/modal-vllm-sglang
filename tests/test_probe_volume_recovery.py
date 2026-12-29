@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from orchestration.provisioning import Provisioner
 from runtime.serving.deployment_probe import probe_name, register_probes, PROBE_OPTIONS
 from runtime.utils.files import download_volume_file, read_json
-from runtime.utils.volume_download import _recover_blocks
+from modal_benchmark.transfer._blocks import _recover_blocks
 
 
 class DeploymentProbeTests(unittest.TestCase):
