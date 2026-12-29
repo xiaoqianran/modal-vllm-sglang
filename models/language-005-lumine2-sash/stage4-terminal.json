@@ -1,0 +1,13 @@
+{
+  "checked_at": "2026-12-29T10:14:53.0421726+08:00",
+  "app": {
+    "app_id": "ap-GemUjUCbWrjftdxp6rbd15",
+    "description": "lumine2-sash-sessioned-snapshot-acceptance",
+    "state": "stopped",
+    "tasks": "0",
+    "created_at": "2026-12-29 10:09:03+08:00",
+    "stopped_at": "2026-12-29 10:12:22+08:00"
+  },
+  "owned": [],
+  "account": []
+}

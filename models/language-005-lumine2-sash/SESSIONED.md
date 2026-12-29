@@ -295,3 +295,91 @@ wheels、portable、source 或通常 Sessioned Server 候选；没有额外公�
 - [GPU客户端19/19](stage5-overlap-acceptance.json) 051121db1361b67ac71f98a7a8bfb688fa4ef15c4b9a1ea932578c829a56c16c
 - [GPU单容器watchdog](stage5-overlap-watch.jsonl) 13ed4c0bc1af9eda5cc2548a5392996be527dc39185009fb71b2c4cd1dc497a0
 - [原生GPU日志和shutdown](stage5-overlap-gpu.log) f000bbaf7f3331f086b139a2fed80a6cf29059d8ca6feee161371e2fb0cb27f1
+
+## 阶段4：单卡GPU Snapshot候选（部分通过，未证明快照持久化/恢复）
+
+官方 [Memory Snapshots](https://modal.com/docs/guide/memory-snapshots)、
+[Server vLLM示例](https://modal.com/docs/examples/vllm_low_latency) 及本地SDK1.7.1
+实际签名确认 Server 接受 enable_memory_snapshot 与 experimental_options GPU开关，
+并有官方子进程 Server 生命周期示例。但该示例的 sleep/wake 会卸载部分权重并清理KV，
+SASH没有同等已验证的接口，不能直接套用。GPU snapshot仍Alpha。
+
+本项目独立 `snapshot_candidate.py` 仅显式
+`LUMINE_GPU_SNAPSHOT_EXPERIMENT=1` 时注册，保留现有所有默认 profile
+memory_snapshot=off，独立App max1/min0/scale-down5s，single RTX-PRO-6000、
+readonly model-store volume，4CPU/32GiB requested（无hard memory limit）、startup240s。
+官方SASH源与权重pin不变，增加官方建议的 TORCHINDUCTOR_COMPILE_THREADS=1。
+不改原生engine或kernel，不新增HTTP端点，也不把测试候选纳入model catalog。
+CPU-only test在Windows本地32/32通过，实际Modal Linux CPU preflight ap-Bcd2AfvbAkSx7HxO82kZkx
+确认 pipe真实握手和释放、非pristine拒绝、超时清理、两wheel原生import、
+raw class、原生hook AST顺序、完整权重指纹，未分配GPU，App已停。
+
+### 安全屏障设计
+
+原生子进程运行原始 server.main()，只拦截最终 uvicorn.run 的调用。
+`snap=True` 原生init/warmup结束后，检查 native KV/episode/total/history均0、
+无业务输入/owner/token、无compaction线程、原生锁未持有；父端实际端口探测确认无listener，
+采样监控线程已停止，再通过两个匿名进程pipe阻塞在私有初始化屏障。
+`snap=False` 启动全新监控、释放屏障，再次断言pristine、刷新GPU身份并安装fresh owner guard、
+原生HTTP才开始监听。原生锁没有替换、测试重叠probe仍只限合成验收。
+全程无长期外部API凭据，无实际游戏操作。捕获的是模型及合成warmup，不是实际请求数据。
+父端初始化超时160s、子端等待240s，post-listen20s，SDK会话235s，最多两次顺序分配，
+watchdog跟踪精确容器ID并立即停止意外替换。
+
+### 实际第1次（仅一次GPU）
+
+App ap-GemUjUCbWrjftdxp6rbd15，容器 ta-01MAZRYMX1WXAFVS6Q6HJQJSVR。
+GPU RTX PRO6000 Blackwell 97887MiB，driver620.70.10，SM120，
+同样FP8 KV/131072上下文/19.33GB原权重，cache指纹 a931ddf7...；
+原生峰值14830MiB，CPU cgroup v2值在该Modal容器不可见（null），不编造CPU峰值。
+全新owner计数为0、首SSE、12热JSON、13轮同session历史、确定原生409、
+POST reset且KV/episode/cached turns归零、旧token404，**20/20真实GPU检查通过**。
+native B在A持锁窗口0.290140ms内返回真实409，A继续正常输出200。
+
+| 指标 | 无快照基线1 | 无快照基线2 | 本次snapshot配置第1次 |
+|---|---:|---:|---:|
+| SDK session start→ready | 96.521s | 122.325s | 142.349s |
+| 原生启动/预checkpoint初始化 | 85.834s (port) | 109.842s (port) | 98.119s (pre) |
+| 原生warmup | 42.15s | 46.96s | 41.73s |
+| post-hook→port | — | — | 0.277s |
+| 首SSE headers / body / total | 646/1865/1865ms | 482/772/772ms | 1015/1277/1277ms |
+| 热公网HTTP P50/P95 | 431/439ms | 392/414ms | 588/1086ms |
+| 原生server_total P50/P95 | 63.647/73.11ms | 63.561/73.793ms | 64.728/70.390ms |
+
+上述不是同物理GPU因果A/B，公网含PC2的已有代理链路；SSE首body不是token TTFT。
+平台日志10:09:32显示 **Creating GPU memory snapshot for Function.**，
+10:11:16 native_pre_checkpoint通过，10:11:45 post_ready，约29s中间间隔并非
+精确GPU snapshot capture duration。问题是日志始终没有官方完成记录
+`Snapshot created. Restoring Function from memory snapshot.`。
+使用官方SDK/CLI内置的只读 TaskGetInfo RPC（CLI container stop预检使用同一RPC）
+查询精确已终止任务，仅提取元数据：结束SUCCESS、exit0，但 startup enum
+`TASK_SNAPSHOT_BEHAVIOR_UNSPECIFIED`。不能据此确认快照已有可复用持久产物。
+完整container --all --timestamps 日志结论一致。故严格禁止第二次GPU请求，
+没有新容器restore或冷启动提速实证；只确认该配置下真实安全原生功能。
+**结论：阶段4部分通过，生产snapshot仍off，不推荐据此启用。**
+
+App10:09:03创建，10:12:22 stopped，SDK程序刚stop时查询显示stopping，
+随后独立CLI复查为stopped，owned=[] account=[]，唯一GPU，无替换。
+199s App包络×官方GPU费率0.000942/s≈$0.1875（非实际账单，不含CPU/RAM/区域费用）。
+没有第二GPU分配，不停止其他生产App。
+
+下一次若获独立批准，脚本已改为在第1次真实功能和屏障通过后先等待旧容器释放，
+保持原部署存活，最多3次读取确切container完整日志+SDK TaskGetInfo startup行为：
+要求明确capture完成日志，或历史startup=SNAPSHOT且terminal SUCCESS并已结束。
+否则停App、不再分配。第2次仅在相同部署、不同真实container ID且旧owner已释放时开始，
+要求实际RESTORE证据且没有pre-hook重跑、完整fresh owner功能再验；遇正常重新初始化就停止，
+不将二次capture当restore。该改进仅本地检查、没有再次GPU运行。
+用户后续明确只用官方CLI/SDK，不依赖浏览器或网页。
+CPU peak若平台指标仍不可见，可设计单独的cgroup v1/v2及process RSS抽样（不能代表平台snapshot
+offload内存），但这轮没有足够证据填写CPU峰值。
+
+原始PC2证据（SHA256）：
+- CPU [预检](stage4-cpu-preflight.json) 59a49206d50fcd14ab9daF83dDb01727ad491a536d055874c7bf0389f8d3ef26
+- GPU [客户端20/20](stage4-capture.json) 15d6f35963531f80718969e332355562282d342b4faae29674d2cb4f8fa421fc
+- GPU [最初门禁日志](stage4-capture-native.log) 5a449e0597804983f0af824e73b0e62dc380aea2ee8c4ea5219f08808350f712
+- GPU [最终日志](stage4-capture-final.log) 7bb1210fe017bb021f67d482fd87f3e58b5119abd831e652876f8120aba39a12
+- GPU [完整带时间日志](stage4-container-all.log) 614bc798f4d213e03de6386ba4869f52d6dea8575b8cf3240f834913430ab99b
+- GPU [watchdog](stage4-capture-watch.jsonl) 055cac4254df850efb470e3908551f0f435347bf28e96ca14cddbfab7fa011e1
+- 原始 [停止时summary](stage4-summary.json) 34cfef069fe27279fa1d276c5db98c5e34b26dbbfafcc7afcdc4629df8890c98
+- SDK [历史startup metadata](stage4-task-info.json) b18bf563519b2eb13c4e189579769b702eab95145cb3ce540c2f0fc9d437a1f3
+- CLI [独立终态复核](stage4-terminal.json) e67342ce0369eb147c6627b319d610f3497deb79657f2f07c0ab22428406f231

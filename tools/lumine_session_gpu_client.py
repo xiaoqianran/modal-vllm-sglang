@@ -25,7 +25,9 @@ assert subprocess.check_output(["git","-C",str(UPSTREAM),"rev-parse","HEAD"],tex
 sys.path.insert(0,str(UPSTREAM/"server"))
 from sash.protocol.action_validation import parse_output
 
-APP_NAME = ("lumine2-sash-sessioned-overlap-acceptance"
+APP_NAME = ("lumine2-sash-sessioned-snapshot-acceptance"
+            if os.environ.get("LUMINE_GPU_SNAPSHOT_EXPERIMENT") == "1"
+            else "lumine2-sash-sessioned-overlap-acceptance"
             if os.environ.get("LUMINE_NATIVE_OVERLAP_PROBE") == "1"
             else "lumine2-sash-sessioned-experiment")
 
@@ -117,6 +119,17 @@ class AllocationWatch:
                     self.error="startup failure"
                 if len(self.seen)>1:
                     self.error="replacement detected"
+                forbidden=os.environ.get("LUMINE_FORBIDDEN_CONTAINER")
+                if forbidden and forbidden in ids:
+                    self.error="prior owner container reused"
+                if os.environ.get("LUMINE_SNAPSHOT_SECOND")=="1" and ids:
+                    # Check only the newly allocated container's actual logs.
+                    own=self.cli("app","logs",self.app_id,"--container",next(iter(ids)),"--tail","25")
+                    if own.returncode:
+                        raise RuntimeError("container_log_read")
+                    if ('"phase": "snapshot_pre"' in own.stdout or
+                            '"event": "snapshot_pre_checkpoint"' in own.stdout):
+                        self.error="second container started native initialization; not restore"
                 failures=0
             except Exception as exc:
                 row["diagnostic"]=type(exc).__name__
@@ -137,7 +150,8 @@ class AllocationWatch:
 
 
 async def main():
-    server=modal.Server.from_name(APP_NAME,"SessionedSash",environment_name="main")
+    snapshot = os.environ.get("LUMINE_GPU_SNAPSHOT_EXPERIMENT") == "1"
+    server=modal.Server.from_name(APP_NAME,"SnapshotSash" if snapshot else "SessionedSash",environment_name="main")
     report={"app":APP_NAME,"sdk":modal.__version__,"upstream":PIN,"turns":[],"checks":[],"ok":False}
     tokens=[]
     watchdog=AllocationWatch(os.environ['LUMINE_GPU_APP_ID'],os.environ['LUMINE_GPU_WATCH'])
@@ -154,7 +168,7 @@ async def main():
             unauth=request(client,url,None,"/health")
             check("no_token",unauth["status"]==401,status=unauth["status"])
             start=time.perf_counter()
-            a=await asyncio.wait_for(server.sessions.start.aio(idle_timeout=45),timeout=180)
+            a=await asyncio.wait_for(server.sessions.start.aio(idle_timeout=45),timeout=235 if snapshot else 180)
             tokens.append(a.token)
             report["session_start_to_ready_s"]=time.perf_counter()-start
             health=request(client,url,a.token,"/health")
@@ -163,6 +177,8 @@ async def main():
             check("native_health",health["status"]==200 and before.get("status")=="ok"
                 and before.get("max_len")==131072 and before.get("tp_size")==1
                 and before.get("reasoning") is True and "PRO 6000" in before.get("gpu",""))
+            if snapshot:
+                check("fresh_snapshot_owner", all(before.get(k)==0 for k in ("kv_seq","episode_turns","total_turns","cached_turns")))
             def turn(i, action_only=False, stream=False, c=client, request_id=None):
                 raw=frame(i)
                 payload={"model":"Lumine2","messages":[{"role":"system","content":system},
