@@ -5287,5 +5287,3 @@ flashinfer-jit-cache-sm120f @ https://github.com/flashinfer-ai/flashinfer/releas
     --hash=sha256:faeae65f0183e09b368cff5d18222acb2e3e530829ddac173db3819adde0dc78
 
 # Official companion AOT discovery shim (required by FlashInfer 0.7.7).
-flashinfer-jit-cache @ https://github.com/flashinfer-ai/flashinfer/releases/download/v0.7.7/flashinfer_jit_cache-0.7.7%2Bcu134-cp39-abi3-manylinux_2_28_x86_64.whl#sha256=e0e7fbb00a6bff5eeb5c77449c05df5096e250f7258ce6589e1b064b226eeb7b \
-    --hash=sha256:e0e7fbb00a6bff5eeb5c77449c05df5096e250f7258ce6589e1b064b226eeb7b

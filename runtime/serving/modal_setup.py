@@ -103,7 +103,12 @@ def runtime_image(base, *, env, files=(), commands=(), uv_packages=(), apt_packa
         # across services and reject an unexpected source build.
         flags = []
         if uv_torch_backend:
-            flags.append(f"--torch-backend={uv_torch_backend}")
+            # Modal's upstream uv image may lag new CUDA backend aliases.
+            if uv_torch_backend == "cu134" and uv_requirements:
+                flags.extend(("--extra-index-url=https://download.pytorch.org/whl/cu134",
+                              "--index-strategy=unsafe-best-match"))
+            else:
+                flags.append(f"--torch-backend={uv_torch_backend}")
         if uv_only_binary:
             packages = ":all:" if uv_only_binary is True else ",".join(sorted(uv_only_binary))
             flags.append(f"--only-binary={packages}")
