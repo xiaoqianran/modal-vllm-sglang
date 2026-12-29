@@ -83,3 +83,34 @@ def test_sprint_atlas_is_opt_in_incremental_and_posix():
     assert ATLAS_SOURCE in accelerated[-1]
     assert all(sha in accelerated[-1] for sha in ATLAS_FILES.values())
     assert "pip install" not in accelerated[-1]
+
+
+def test_vecshape_opt_in_exact_config_and_incremental_dependencies():
+    from acceptance import image_commands
+    from vecshape_runner import VECSHAPE_SOURCE,VECSHAPE_DEFAULTS,VECSHAPE_GRID,install_commands
+    plain=image_commands("sprint3d")
+    accelerated=image_commands("sprint3d","vecshape")
+    assert accelerated==plain+install_commands()
+    assert VECSHAPE_SOURCE in accelerated[-2]
+    assert "only-binary=:all:" in accelerated[-1]
+    assert "--target /opt/vecshape-deps" in accelerated[-1]
+    assert VECSHAPE_DEFAULTS=={"num_latents":4096,"steps":50,"guidance_scale":5.0,"training_timesteps":1000}
+    assert VECSHAPE_GRID["resolution"]==512
+    spec=validate(json.loads((HERE/"model.vecshape.candidate.json").read_text()))
+    lock=json.loads((HERE/"weight-lock.vecshape.json").read_text())
+    assert len(lock)==6
+    assert sum(len(v) for v in lock.values())==55
+    for name,part in component_specs(spec).items():
+        assert len(part["revision"])==40
+        assert set(part["required_files"])==set(lock[name])
+
+
+def test_vecshape_does_not_require_fabricated_native_camera(tmp_path):
+    p=tmp_path/"result.glb"
+    fixture_glb(p,4096)
+    raw=p.read_bytes()
+    # Remove key while maintaining the GLB header/chunk sizes.
+    p.write_bytes(raw.replace(b"wangp_object_camera", b"unrelated_camera___"))
+    assert inspect_glb(p,require_native_camera=False)["faces"]==1
+    with pytest.raises(ValueError,match="camera"):
+        inspect_glb(p)

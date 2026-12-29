@@ -67,7 +67,7 @@ def check_direct3d(path):
         raise ValueError("Direct3D V3 1.1 repack SHA256 mismatch")
     return {"sha256":DIRECT3D_SHA,"tensors":len(keys)}
 
-def inspect_glb(path):
+def inspect_glb(path,*,require_native_camera=True):
     from PIL import Image
     with Path(path).open("rb") as f:
         magic, version, length=struct.unpack("<4sII",f.read(12))
@@ -91,7 +91,7 @@ def inspect_glb(path):
         if sizes != [[4096,4096],[4096,4096]]:
             raise ValueError("PBR export is not 4096²")
         faces=sum(doc["accessors"][p["indices"]]["count"]//3 for m in doc["meshes"] for p in m["primitives"] if p.get("mode",4)==4)
-        if not faces or not doc.get("asset",{}).get("extras",{}).get("wangp_object_camera"):
+        if not faces or (require_native_camera and not doc.get("asset",{}).get("extras",{}).get("wangp_object_camera")):
             raise ValueError("Missing geometry or native object camera")
         return {"faces":faces,"texture_sizes":sizes,"bytes":length,"sha256":digest_file(path)}
 
@@ -100,7 +100,7 @@ def _cache():
     spec=json.loads(SPEC.read_text())
     return verify_cache(spec,phase="wangp")
 
-def preflight(data,uv_backend="xatlas"):
+def preflight(data,uv_backend="xatlas",shape_backend="pixal3d"):
     import importlib.metadata as md
     import sys
     import subprocess
@@ -123,11 +123,20 @@ def preflight(data,uv_backend="xatlas"):
     if uv_backend=="sprint3d":
         from uv_atlas import cpu_gate
         uv_gate=cpu_gate()
-    return {"status":"passed","source":SOURCE,"input":check_image(data),"fingerprint":fingerprint,
+    shape_gate=None
+    if shape_backend=="vecshape":
+        import tempfile
+        from vecshape_runner import run_child
+        with tempfile.TemporaryDirectory() as td:
+            folder=Path(td); image=folder/"reference.png"; image.write_bytes(data)
+            output=folder/"shape_gate.json"
+            run_child(["preflight",paths["vecshape"],paths["dinov2"],image,folder/"unused.obj",output])
+            shape_gate=json.loads(output.read_text())
+    return {"status":"passed","shape_backend":shape_backend,"shape_gate":shape_gate,"source":SOURCE,"input":check_image(data),"fingerprint":fingerprint,
             "uv_backend":uv_backend,"uv_gate":uv_gate,
             "direct3d":receipt,"versions":versions,"device":"cpu","gpu_session_tested":False}
 
-def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=131072):
+def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=131072,shape_backend="pixal3d"):
     import sys
     import subprocess
     import torch
@@ -154,7 +163,7 @@ def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=1310
     started=time.perf_counter()
     receipt={"status":"running","source":SOURCE,"input":reference,"fingerprint":actual,
              "gpu":gpu_name,"vram_bytes":int(vram_mib)*1024**2,
-             "stage_events":events,"uv_backend":uv_backend,"memory_request_mib":memory_request_mib,"cpu_request":8}
+             "stage_events":events,"shape_backend":shape_backend,"uv_backend":uv_backend,"memory_request_mib":memory_request_mib,"cpu_request":8}
     receipt["cuda_runtime"]=torch.version.cuda
     receipt["driver"]=driver
     mem_stop=threading.Event()
@@ -217,21 +226,38 @@ def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=1310
         setattr(cls,name,wrapped)
     persist()
     try:
+        shape_file=None
+        if shape_backend=="vecshape":
+            from vecshape_runner import run_child
+            shape_file=out/"vecshape.obj"; sr=out/"vecshape.json"
+            beg=time.perf_counter()
+            memory_stage["active"]="vecshape_geometry"
+            run_child(["gpu",paths["vecshape"],paths["dinov2"],p,shape_file,sr])
+            memory_stage["active"]=None
+            receipt["vecshape"]=json.loads(sr.read_text())
+            event={"stage":"vecshape_geometry","seconds":time.perf_counter()-beg,"faces":receipt["vecshape"]["faces"],
+                   "nvml_peak_bytes":memory_stage["peaks"].get("vecshape_geometry")}
+            events.append(event)
+            print("STAGE "+json.dumps(event),flush=True)
+            persist()
         sys.path.insert(0,str(ROOT))
         from shared.api import init
         config=Path("/tmp/wangp-run/wgp_config.json")
         config.parent.mkdir(exist_ok=True)
         config.write_text(json.dumps(source_configuration(paths.values())))
+        session_start=time.perf_counter()
         session=init(root=ROOT,config_path=config,output_dir=out/"native",
                      cli_args=["--offline","--attention","sdpa","--profile","1"],console_isatty=False)
-        receipt["session_seconds"]=time.perf_counter()-started
+        receipt["session_seconds"]=time.perf_counter()-session_start
         import wgp
         from shared.cuda_memory import VRAM_ALLOCATOR
         receipt["native_vram_allocator"]=VRAM_ALLOCATOR
         if torch.cuda.device_count()!=1 or torch.cuda.get_device_capability(0)!=(12,0):
             raise RuntimeError("Expected RTX PRO6000 CUDA capability")
         selections={}
-        for name,sub in (("pixal3d",1),("direct3d_v3",1),("supratex_texture",1),("supratex_texture",2)):
+        selections_to_check=(("direct3d_v3",1),("supratex_texture",1),("supratex_texture",2))
+        if shape_backend=="pixal3d": selections_to_check=(("pixal3d",1),)+selections_to_check
+        for name,sub in selections_to_check:
             selection=wgp.get_model_filename(name,quantization="bf16",dtype_policy="bf16",submodel_no=sub)
             if "bf16" not in str(selection).lower() or "int8" in str(selection).lower():
                 raise RuntimeError("Unexpected main checkpoint selection: "+str(selection))
@@ -262,12 +288,30 @@ def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=1310
             receipt["uv_gpu_smoke"]=smoke
             print("UV_GPU_SMOKE "+json.dumps(smoke),flush=True)
         from models.direct3d_v3.direct3d_v3_main import model_factory as direct
-        timed(supra,"_geometry","pixal3d_geometry",mesh=True)
+        if shape_backend=="pixal3d": timed(supra,"_geometry","pixal3d_geometry",mesh=True)
         timed(direct,"refine_mesh","direct3d_v3_1.1_geometry",mesh=True)
         timed(supra,"_texture","supratex_4096_pbr",mesh=True)
-        params=session.get_default_settings("pixal3d")
-        params.update(settings(p))
-        job=session.submit_task(params)
+        if shape_backend=="vecshape":
+            original_place=supratex_main.place_mesh
+            @functools.wraps(original_place)
+            def place(*a,**kw):
+                begin=time.perf_counter()
+                result=original_place(*a,**kw)
+                receipt["silhouette_fit"]={"iou":result.iou,"yaw":result.yaw,"pitch":result.pitch,
+                    "camera_angle_x":result.camera_angle_x,"distance":result.distance,"seconds":time.perf_counter()-begin}
+                print("FIT "+json.dumps(receipt["silhouette_fit"]),flush=True)
+                return result
+            supratex_main.place_mesh=place
+            # Native gallery mesh postprocessing supports OBJ and performs native silhouette fitting.
+            job=session.submit_media_postprocessing(shape_file,spatial_upsampling="direct3d_v3",
+                    spatial_postprocessing_parameters={"direct3d_level":1024,"direct3d_max_faces":0},
+                    temporal_upsampling="supratex",
+                    temporal_postprocessing_parameters={"texture_size":4096,"texture_max_faces":0},
+                    postprocessing_reference_images=[str(p)],seed=42)
+        else:
+            params=session.get_default_settings("pixal3d")
+            params.update(settings(p))
+            job=session.submit_task(params)
         for event in job.events.iter(timeout=0.5):
             if event.kind=="progress":
                 data=event.data
@@ -286,7 +330,9 @@ def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=1310
         peaks["cgroup_peak_bytes"]=cgroup_value("memory.peak")
         receipt["peak_process_memory"]=peaks
         receipt.update(status="passed",total_seconds=time.perf_counter()-started,
-                       glb=inspect_glb(dest))
+                       glb=inspect_glb(dest,require_native_camera=shape_backend=="pixal3d"))
+        if shape_backend=="vecshape" and "silhouette_fit" not in receipt:
+            raise RuntimeError("Expected native camera fitting")
         receipt["artifacts"]={name:digest_file(out/name) for name in ("reference.png","result.glb")}
         persist()
         return receipt

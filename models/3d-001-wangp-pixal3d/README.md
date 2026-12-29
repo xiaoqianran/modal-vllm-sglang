@@ -28,3 +28,15 @@ uv run python models/3d-001-wangp-pixal3d/acceptance.py --phase gpu --profile YO
 ### Opt-in GPU UV atlas
 
 See the [real Sprint3D UV-only acceptance](VALIDATION-SPRINT-UV-20261229.md). Add `--uv-backend sprint3d` to **both** the CPU preflight and GPU acceptance commands. Existing xatlas remains the default and can be chosen explicitly with `--uv-backend xatlas`. The Sprint3D candidate uses a 64 GiB host RAM request, preserves all model steps/resolutions, verifies exact geometry topology and no overlapping 4K pixel centres, and fails closed rather than falling back. Its source-only incremental image layer does not introduce another model or kernel installation. Optional offline comparison uses `compare_glb.py` as documented in the acceptance report.
+
+### Opt-in official VecShape geometry
+
+See [single-PRO6000 VecShape acceptance](VALIDATION-VECSHAPE-20261229.md). The official VecShape repository and model revisions are pinned. Preserve native 4096 latents, 50 steps, guidance 5, 512 grid, no simplification, and FP16 autocast with the original FP32 weights. It runs in an isolated process before WanGP initializes its allocator so its Transformers 4.57 and scikit-image 0.25 dependencies do not replace the verified WanGP ABI. The native mesh postprocessing API estimates image-to-mesh camera placement instead of reusing or fabricating a Pixal3D camera. The Direct3D and SUPRA-Tex settings are unchanged, and both native mesh paths remain available.
+
+Use the same commands above with the following changes:
+
+- Download `model.vecshape.candidate.json` instead of `model.candidate.json`. The six pinned source snapshots include the existing shared WanGP models so the same account can compare Pixal3D without downloading them twice.
+- Pass `--shape-backend vecshape` to the weights audit, CPU preflight and GPU acceptance. Use `--uv-backend sprint3d` in both acceptance phases for the measured GPU-atlas route.
+- VecShape's MIT original code and checkpoint do not eliminate the separate Tencent Hunyuan FlashVDM license on its derived region-attention and grid code; respect that NOTICE and the SUPRA-Tex material research license.
+
+The candidate remains a private, bounded SDK experiment, not a deployed HTTP endpoint. No always-on GPU and no automatic retry.

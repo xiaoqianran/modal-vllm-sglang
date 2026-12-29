@@ -54,6 +54,7 @@ def main(argv=None):
     parser.add_argument("--environment",default="main")
     parser.add_argument("--run-id",required=True)
     parser.add_argument("--output",required=True,type=Path)
+    parser.add_argument("--shape-backend",choices=("pixal3d","vecshape"),default="pixal3d")
     parser.add_argument("--execute",action="store_true")
     args=parser.parse_args(argv)
     validate_path_component(args.run_id)
@@ -67,8 +68,9 @@ def main(argv=None):
     from runtime.serving.modal_setup import model_mounts,runtime_image
     from runtime.utils.files import atomic_json
     os.environ.update(MODAL_PROFILE=args.profile,MODAL_ENVIRONMENT=args.environment)
-    spec=json.loads((HERE/"model.candidate.json").read_text())
-    lock=json.loads((HERE/"weight-lock.json").read_text())
+    suffix=".vecshape" if args.shape_backend=="vecshape" else ""
+    spec=json.loads((HERE/f"model{suffix}.candidate.json").read_text())
+    lock=json.loads((HERE/f"weight-lock{suffix}.json").read_text())
     if modal.Workspace.from_context().hydrate().name!=args.workspace: raise RuntimeError("Wrong workspace")
     app=modal.App("wangp-3d-weight-audit-"+args.run_id)
     image=runtime_image("debian_slim",python_version="3.12",env={},
