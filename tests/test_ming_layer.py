@@ -88,6 +88,8 @@ def test_manifest_app_lock_and_default():
     lock = (ROOT / "runtime/serving/locks" / spec["uv_requirements"]).read_text()
     assert "sglang==1.0.1" in lock and "torch==2.15.0+cu134" in lock
     assert "flashinfer_jit_cache_sm120f-0.7.7%2Bcu134" in lock
+    assert "flashinfer_jit_cache-0.7.7%2Bcu134" in lock
+    assert any("get_jit_cache_providers()" in cmd for cmd in spec["build_commands"])
     assert "diffusers==0.37.0" in lock
     assert catalog("image-003")["directory"] == "image-003-ming-image-design"
     module = importlib.util.spec_from_file_location("ming_layer_app", FOLDER / "app.py")

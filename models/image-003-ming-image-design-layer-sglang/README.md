@@ -9,7 +9,7 @@ default Design selector or expose decomposition through the single-image gateway
   all 7 MLLM, 2 connector and 9 DiT shards plus MLP/VAE/configs.
 - Self-built Debian Slim/Python 3.12, uv, SGLang **1.0.1**, Torch **2.15.0+cu134**,
   Diffusers **0.37.0**. Linux/amd64 hash lock uses 238 wheel-only resolved
-  dependencies plus two official FlashInfer 0.7.7 precompiled wheels: SM120f/cu134
+  dependencies plus three official FlashInfer 0.7.7 wheels: the required AOT discovery shim, SM120f/cu134
   provider (~249 MB), and cubin (~1.84 GB), pinned using upstream release SHA256.
   No silent source builds; missing specialized modules may still require JIT.
   Modal caches image layers; runtime executable-cache directories isolate exact
@@ -43,7 +43,7 @@ character rigging prompts). Explicit layer count must match any prompt
 `Number of layers: N` or `into N layers`. Service speaks the upstream multipart
 `/v1/images/edits` API on container loopback only. All ordered RGBA PNGs are
 kept as `layer_01.png` etc.; exact byte count, dimensions and SHA256 recorded,
-and no composite layer inserted. Output manifest committed last; no overwrite.
+and no composite layer inserted. The receipt includes sampled peak GPU usage, host RAM, container identity, startup and inference timing. Output manifest committed last; no overwrite.
 
 Not yet GPU-validated, cloud-deployed or remotely image-built.
 References: [SGLang 1.0.1 cookbook](https://github.com/sgl-project/sglang/blob/v1.0.1/docs/cookbook/diffusion/inclusionAI/Ming-Image.mdx),

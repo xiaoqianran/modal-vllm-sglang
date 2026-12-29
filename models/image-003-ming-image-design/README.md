@@ -40,3 +40,5 @@ The model's `resolution_profiles` is the shared source of truth for both Studio 
 Default: 2048 x 2048, 12 steps, CFG 1.0. The task seed is optional and
 deterministic when omitted. The existing project/Hugging Face delivery pipeline
 handles formal artwork; GPU smoke-test files are not gallery entries.
+
+For ordered editable RGBA layers, see the separate [Ming Design-Layer SGLang candidate](../image-003-ming-image-design-layer-sglang/README.md). Both belong to image family 003; the default remains Design text-to-image.

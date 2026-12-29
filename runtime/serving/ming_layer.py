@@ -147,6 +147,9 @@ class MingLayer:
         named_path = Path(self.model_view.name) / "Ming-Image-0.2-Design-Layer"
         # SGLang identifies Ming checkpoint variants by this name, not HF snapshot hash.
         named_path.symlink_to(paths["model"].resolve(), target_is_directory=True)
+        from runtime.telemetry.sampler import ResourceMonitor
+        self.resources = ResourceMonitor(interval=2)
+        self.resources.start()
         started = time.perf_counter()
         try:
             argv = command_argv(self.spec, {**paths, "model": named_path})
@@ -184,7 +187,9 @@ class MingLayer:
             "cache_fingerprint": self.cache_fingerprint, "gpu": self.gpu,
             "engine": "sglang-1.0.1", "resolution": resolution, "seed": seed,
             "source_sha256": hashlib.sha256(image).hexdigest(), "startup_seconds": self.startup_seconds,
-            "inference_seconds": seconds, "path": relative})
+            "inference_seconds": seconds, "path": relative,
+            "container_id": os.environ.get("MODAL_TASK_ID"),
+            "resources": self.resources.snapshot()})
         self.volume.commit()
         return manifest
 
@@ -199,6 +204,8 @@ class MingLayer:
         if self.model_view is not None:
             self.model_view.cleanup()
             self.model_view = None
+        if getattr(self, "resources", None) is not None and self.resources.thread.is_alive():
+            self.resources.stop()
 
 
 def create_app(config_path):
