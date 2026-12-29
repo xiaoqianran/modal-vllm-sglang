@@ -71,3 +71,15 @@ def test_glb_gate(tmp_path):
     assert inspect_glb(p)["texture_sizes"]==[[4096,4096],[4096,4096]]
     fixture_glb(p,2048)
     with pytest.raises(ValueError,match="4096"): inspect_glb(p)
+
+def test_sprint_atlas_is_opt_in_incremental_and_posix():
+    from acceptance import image_commands
+    from uv_atlas import ATLAS_SOURCE, ATLAS_FILES, install_command
+    plain=image_commands()
+    accelerated=image_commands("sprint3d")
+    assert accelerated[:-1]==plain
+    assert accelerated[-1]==install_command()
+    assert "/opt/sprint3d-atlas" in accelerated[-1]
+    assert ATLAS_SOURCE in accelerated[-1]
+    assert all(sha in accelerated[-1] for sha in ATLAS_FILES.values())
+    assert "pip install" not in accelerated[-1]

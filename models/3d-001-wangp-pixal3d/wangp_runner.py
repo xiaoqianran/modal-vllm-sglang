@@ -100,7 +100,7 @@ def _cache():
     spec=json.loads(SPEC.read_text())
     return verify_cache(spec,phase="wangp")
 
-def preflight(data):
+def preflight(data,uv_backend="xatlas"):
     import importlib.metadata as md
     import sys
     import subprocess
@@ -119,10 +119,15 @@ def preflight(data):
     versions={name:md.version(name) for name in ("torch","torchvision","torchaudio","triton","wgpkernels","sagegp","flash-attn","xatlas","fast-simplification","transformers","diffusers")}
     paths, fingerprint=_cache()
     receipt=check_direct3d(paths["model"]/"direct3d_v3_bf16.safetensors")
+    uv_gate=None
+    if uv_backend=="sprint3d":
+        from uv_atlas import cpu_gate
+        uv_gate=cpu_gate()
     return {"status":"passed","source":SOURCE,"input":check_image(data),"fingerprint":fingerprint,
+            "uv_backend":uv_backend,"uv_gate":uv_gate,
             "direct3d":receipt,"versions":versions,"device":"cpu","gpu_session_tested":False}
 
-def generate(run_id,data,fingerprint):
+def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=131072):
     import sys
     import subprocess
     import torch
@@ -149,11 +154,18 @@ def generate(run_id,data,fingerprint):
     started=time.perf_counter()
     receipt={"status":"running","source":SOURCE,"input":reference,"fingerprint":actual,
              "gpu":gpu_name,"vram_bytes":int(vram_mib)*1024**2,
-             "stage_events":events}
+             "stage_events":events,"uv_backend":uv_backend,"memory_request_mib":memory_request_mib,"cpu_request":8}
     receipt["cuda_runtime"]=torch.version.cuda
     receipt["driver"]=driver
     mem_stop=threading.Event()
-    peaks={"rss_bytes":0,"gpu_bytes":0}
+    peaks={"rss_bytes":0,"process_tree_rss_bytes":0,"gpu_bytes":0,"cgroup_current_bytes":None}
+    def cgroup_value(name):
+        try:
+            raw=(Path("/sys/fs/cgroup")/name).read_text().strip()
+            return int(raw) if raw!="max" else None
+        except (ValueError,OSError):
+            return None
+    receipt["cgroup_memory_max_bytes"]=cgroup_value("memory.max")
     memory_stage={"active":None,"peaks":{}}
     def sample_memory():
         import pynvml
@@ -162,6 +174,13 @@ def generate(run_id,data,fingerprint):
         process=psutil.Process()
         while not mem_stop.is_set():
             peaks["rss_bytes"]=max(peaks["rss_bytes"],process.memory_info().rss)
+            tree=process.memory_info().rss
+            for child in process.children(recursive=True):
+                try: tree+=child.memory_info().rss
+                except (psutil.NoSuchProcess,psutil.AccessDenied): pass
+            peaks["process_tree_rss_bytes"]=max(peaks["process_tree_rss_bytes"],tree)
+            current=cgroup_value("memory.current")
+            if current is not None: peaks["cgroup_current_bytes"]=max(peaks["cgroup_current_bytes"] or 0,current)
             used=pynvml.nvmlDeviceGetMemoryInfo(handle).used
             peaks["gpu_bytes"]=max(peaks["gpu_bytes"],used)
             label=memory_stage["active"]
@@ -230,7 +249,18 @@ def generate(run_id,data,fingerprint):
             print("LOAD "+json.dumps(event),flush=True)
             return result
         wgp.load_models=load_models
-        from models.supratex.supratex_main import model_factory as supra
+        from models.supratex import supratex_main
+        supra=supratex_main.model_factory
+        if uv_backend=="sprint3d":
+            from uv_atlas import install_supratex_adapter
+            install_supratex_adapter(supratex_main,receipt,texture_size=4096)
+            # Tiny real CUDA smoke test after native allocator installed, before expensive stages.
+            from uv_atlas import atlas_mesh
+            trial=torch.tensor([[0.,0.,0.],[1.,0.,0.],[1.,1.,0.],[0.,1.,0.]],dtype=torch.float32)
+            tri=torch.tensor([[0,1,2],[0,2,3]],dtype=torch.int64)
+            _,_,_,smoke=atlas_mesh(trial,tri,64,device="cuda")
+            receipt["uv_gpu_smoke"]=smoke
+            print("UV_GPU_SMOKE "+json.dumps(smoke),flush=True)
         from models.direct3d_v3.direct3d_v3_main import model_factory as direct
         timed(supra,"_geometry","pixal3d_geometry",mesh=True)
         timed(direct,"refine_mesh","direct3d_v3_1.1_geometry",mesh=True)
@@ -250,7 +280,10 @@ def generate(run_id,data,fingerprint):
         dest=out/"result.glb"
         shutil.copyfile(choices[0],dest)
         if len(events)!=3: raise RuntimeError("Expected all three native stages")
+        if uv_backend=="sprint3d" and (len(receipt.get("uv_atlas",[]))!=1 or receipt["uv_atlas"][0].get("backend")!="sprint3d_gpu_atlas"):
+            raise RuntimeError("Expected one genuine GPU atlas; fallback is not accepted")
         mem_stop.set(); monitor.join(timeout=5)
+        peaks["cgroup_peak_bytes"]=cgroup_value("memory.peak")
         receipt["peak_process_memory"]=peaks
         receipt.update(status="passed",total_seconds=time.perf_counter()-started,
                        glb=inspect_glb(dest))
@@ -259,6 +292,7 @@ def generate(run_id,data,fingerprint):
         return receipt
     except BaseException as e:
         mem_stop.set(); monitor.join(timeout=5)
+        peaks["cgroup_peak_bytes"]=cgroup_value("memory.peak")
         receipt["peak_process_memory"]=peaks
         receipt.update(status="failed",error=str(e),total_seconds=time.perf_counter()-started)
         persist()

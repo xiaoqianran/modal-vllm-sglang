@@ -18,8 +18,8 @@ WHEELS=(
  "https://github.com/deepbeepmeep/WGPKernels/releases/download/v1.9.0/wgpkernels-1.9.0%2Bcu130-py3-none-linux_x86_64.whl#sha256=c6e19fddb1db1f4e884acf07fd7a21cec55489655e2aa80f8d250f98e9b5e41f",
  "https://github.com/deepbeepmeep/SageGP/releases/download/v1.0.6/sagegp-1.0.6%2Bcu130torch2.10.0andhigher-cp310-abi3-linux_x86_64.whl#sha256=9ed4573a56e2a6d512b8c50db5e46022b9c14494e8c6e54c48291ce98618772c",
 )
-def image_commands():
-    return [
+def image_commands(uv_backend="xatlas"):
+    commands = [
       "git init /opt/wangp-src && cd /opt/wangp-src && git remote add origin https://github.com/deepbeepmeep/WanGP.git && "
       f"git fetch --depth 1 origin {SOURCE} && git checkout --detach FETCH_HEAD && test $(git rev-parse HEAD) = {SOURCE}",
       "uv pip install --system --only-binary=:all: --index-url https://download.pytorch.org/whl/cu130 torch==2.10.0 torchvision==0.25.0 torchaudio==2.10.0",
@@ -28,6 +28,10 @@ def image_commands():
       "uv pip install --system --no-deps --require-hashes " + " ".join(shlex.quote(wheel) for wheel in WHEELS),
       "uv pip check --system",
     ]
+    if uv_backend=="sprint3d":
+        from uv_atlas import install_command
+        commands.append(install_command())
+    return commands
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -40,6 +44,7 @@ def main():
     p.add_argument("--output",required=True,type=Path)
     p.add_argument("--preflight",type=Path)
     p.add_argument("--weights-audit",type=Path)
+    p.add_argument("--uv-backend",choices=("xatlas","sprint3d"),default="xatlas")
     p.add_argument("--academic-research",action="store_true")
     p.add_argument("--execute",action="store_true")
     args=p.parse_args()
@@ -47,7 +52,7 @@ def main():
     data=args.image.read_bytes()
     reference=check_image(data)
     if not args.execute:
-        print(json.dumps({"status":"plan","source":SOURCE,"input":reference,"phase":args.phase}))
+        print(json.dumps({"status":"plan","source":SOURCE,"input":reference,"phase":args.phase,"uv_backend":args.uv_backend}))
         return
     if not args.academic_research:
         p.error("SUPRA-Tex material adapter uses Qwen Research License; research only")
@@ -63,6 +68,13 @@ def main():
         receipt=read_json(args.preflight)
         for k,v in {"status":"passed","source":SOURCE,"input":reference,"workspace":args.workspace,"environment":args.environment}.items():
             if receipt.get(k)!=v: raise RuntimeError("Preflight mismatch: "+k)
+        if receipt.get("uv_backend","xatlas")!=args.uv_backend:
+            raise RuntimeError("CPU preflight UV backend mismatch")
+        if args.uv_backend=="sprint3d":
+            from uv_atlas import ATLAS_SOURCE,ATLAS_FILES
+            gate=receipt.get("uv_gate",{})
+            if gate.get("source")!=ATLAS_SOURCE or gate.get("sha256")!=ATLAS_FILES["sprint_uv.py"] or not gate.get("fixture",{}).get("topology_exact"):
+                raise RuntimeError("Sprint3D CPU gate mismatch")
         fingerprint=receipt["fingerprint"]
         audit=read_json(args.weights_audit)
         lock=read_json(HERE/"weight-lock.json")
@@ -83,16 +95,17 @@ def main():
     spec=validate(read_json(specpath))
     image=runtime_image("debian_slim",python_version="3.11",uv_packages=["uv"],
         apt_packages=["git","ffmpeg","libgl1","libglib2.0-0","libportaudio2","libsndfile1","build-essential","pkg-config"],
-        commands=image_commands(),env={"HF_HUB_OFFLINE":"1","TRANSFORMERS_OFFLINE":"1","PYTHONUNBUFFERED":"1"},
-        files=[(specpath,"/opt/wangp-spec.json"),(HERE/"wangp_runner.py","/opt/wangp_runner.py")])
+        commands=image_commands(args.uv_backend),env={"HF_HUB_OFFLINE":"1","TRANSFORMERS_OFFLINE":"1","PYTHONUNBUFFERED":"1"},
+        files=[(specpath,"/opt/wangp-spec.json"),(HERE/"wangp_runner.py","/opt/wangp_runner.py"),(HERE/"uv_atlas.py","/opt/uv_atlas.py")])
     app=modal.App("wangp-3d-"+args.phase+"-"+args.run_id)
+    gpu_memory=65536 if args.uv_backend=="sprint3d" else 131072
     fn=app.function(image=image,gpu="RTX-PRO-6000" if gpu else None,cpu=8 if gpu else 2,
-        memory=131072 if gpu else 8192, timeout=1500 if gpu else 300, startup_timeout=300,
+        memory=gpu_memory if gpu else 8192, timeout=1500 if gpu else 300, startup_timeout=300,
         min_containers=0,max_containers=1,buffer_containers=0,retries=0,scaledown_window=2,
         single_use_containers=True,volumes=model_mounts(spec),serialized=False)(generate if gpu else preflight)
     with modal.enable_output(), app.run(environment_name=args.environment):
         print("APP_ID",app.app_id,flush=True)
-        call=fn.spawn(args.run_id,data,fingerprint) if gpu else fn.spawn(data)
+        call=fn.spawn(args.run_id,data,fingerprint,args.uv_backend,gpu_memory) if gpu else fn.spawn(data,args.uv_backend)
         print("CALL_ID",call.object_id,flush=True)
         try:
             receipt=call.get(timeout=1800 if gpu else 600)

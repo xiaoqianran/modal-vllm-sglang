@@ -24,3 +24,7 @@ uv run python models/3d-001-wangp-pixal3d/acceptance.py --profile YOUR_PROFILE -
 # Only after a successful CPU gate and explicit GPU validation authorization:
 uv run python models/3d-001-wangp-pixal3d/acceptance.py --phase gpu --profile YOUR_PROFILE --workspace YOUR_WORKSPACE --image REF.png --run-id one-gpu --output gpu.json --preflight cpu.json --weights-audit weights.json --academic-research --execute
 ```
+
+### Opt-in GPU UV atlas
+
+See the [real Sprint3D UV-only acceptance](VALIDATION-SPRINT-UV-20261229.md). Add `--uv-backend sprint3d` to **both** the CPU preflight and GPU acceptance commands. Existing xatlas remains the default and can be chosen explicitly with `--uv-backend xatlas`. The Sprint3D candidate uses a 64 GiB host RAM request, preserves all model steps/resolutions, verifies exact geometry topology and no overlapping 4K pixel centres, and fails closed rather than falling back. Its source-only incremental image layer does not introduce another model or kernel installation. Optional offline comparison uses `compare_glb.py` as documented in the acceptance report.
