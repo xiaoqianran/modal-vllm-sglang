@@ -161,3 +161,42 @@ verification each time. Seconds below include the manifest and local publication
 
 These are sequential samples, not an SLA. The slowest run regressed.
 Neither 12 probes nor 24 concurrent blocks gave consistent gains.
+
+
+## Optional private whole-object HTTP delivery
+
+The existing block relay and SDK default are unchanged. The private tasks app
+can optionally register one scale-to-zero CPU function for **original bytes**.
+This is separate from the shared block cache and the HF V3 archive policy.
+No first request waits for object preparation, and GET /delivery never queues
+work. POST /v1/tasks/{id}/prepare-r2 explicitly asks to prepare a completed
+result (up to 2 GiB). It returns promptly with a state and the old authenticated
+/content fallback. Poll GET /delivery: only a verified ready receipt with a
+matching current object length and ETag yields a five-minute, single-object
+signed GET URL. Never forward Modal proxy credentials to that external URL.
+Unknown, expired, missing, corrupt or unavailable objects retain /content.
+
+Deployment is disabled unless all separately approved settings are supplied:
+
+- R2_DELIVERY_ENABLED=1
+- R2_DELIVERY_BUCKET=<dedicated private original-object bucket, not block cache>
+- R2_DELIVERY_ENDPOINT=https://<32 hex account id>.r2.cloudflarestorage.com
+- R2_DELIVERY_READER_SECRET and R2_DELIVERY_WRITER_SECRET: distinct Modal Secret
+  names containing AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY. Configure
+  least-privilege bucket-scoped reader and writer permissions; the writer
+  needs listing, multipart operations and verified readback. Both use the
+  fixed S3 endpoint, never caller-provided URLs.
+
+The operator must independently verify the bucket has public access disabled,
+set object/unfinished multipart expiry and validate provider behavior before
+enabling production. No bucket or Worker is created or reconfigured by this
+code. No cron or continuously warm container is registered. The worker reads
+only a committed task receipt and read-only source Volume, uses one serialized
+CPU pool (600s timeout), and validates the whole original during upload and
+separate readback before publishing its internal receipt. Content-addressed
+object reuse and 900s queue leases suppress repeat preparation; an ambiguous
+submission is not automatically retried. A later explicit request may renew
+an expired lease. The existing GPU task never waits for or runs this copy.
+Provider-specific Range support is not advertised until it has been validated.
+Modal proxy auth is the existing single trusted workspace boundary, not
+additional multi-tenant isolation.

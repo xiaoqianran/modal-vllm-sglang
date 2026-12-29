@@ -12,9 +12,6 @@ from runtime.tasks.task_identity import intent_digest
 from runtime.tasks.task_spec import execution_signature, prepare
 from runtime.tasks.job_client import remote_cache_fingerprint, remote_record
 from runtime.config.storage import volume_key
-from runtime.tasks.artifacts import volume_artifact
-from runtime.tasks.result_integrity import validate_media_record
-from runtime.utils.outputs import validate_path_component
 
 SERVICES = {"image": "moss", "video": "pika", "audio": "ace-music"}
 ROUTES = {"image": "/v1/images/generations", "video": "/v1/videos", "audio": "/v1/audio/generations"}
@@ -51,7 +48,7 @@ class SingleFlight:
                 del self.active[key]
 
 
-def build_api(specs, jobs, volume, *, backend=None):
+def build_api(specs, jobs, volume, *, backend=None, r2=None):
     from fastapi import FastAPI, HTTPException, Header, Response
     from fastapi.responses import StreamingResponse
     api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -192,27 +189,44 @@ def build_api(specs, jobs, volume, *, backend=None):
             raise HTTPException(502, "Invalid result reference")
         return prefix, record, mimetypes.guess_type(name)[0] or "application/octet-stream"
 
-    @api.get("/v1/tasks/{id}/delivery")
-    def delivery(id: str, response: Response):
+    def verified_result(id):
+        from runtime.delivery.r2 import checked_artifact
         prefix, record, media_type = completed_result(id)
-        # Never issue storage credentials. This is a description of a result,
-        # not a bearer grant. The content endpoint requires the same proxy auth.
-        kind = media_type.split("/", 1)[0]
         try:
-            if not re.fullmatch(r"model-results/[A-Za-z0-9_.-]+/api/" + re.escape(id), prefix):
-                raise ValueError("Result prefix differs from task")
-            validate_path_component(prefix.split("/")[1])
-            if kind not in SERVICES:
-                raise ValueError("Unknown media type")
-            validate_media_record({"id": id, "kind": kind}, record)
-            artifact = volume_artifact(prefix, record, kind)
+            artifact = checked_artifact(id, prefix, record, media_type.split("/", 1)[0])
         except (ValueError, TypeError, KeyError):
             raise HTTPException(502, "Verified delivery receipt unavailable")
+        return artifact, media_type
+
+    @api.get("/v1/tasks/{id}/delivery")
+    def delivery(id: str, response: Response):
+        artifact, media_type = verified_result(id)
         response.headers["Cache-Control"] = "private, no-store"
-        return {"version": 1, "id": id, "size": artifact["size"],
+        fallback = "/v1/tasks/" + id + "/content"
+        description = {"version": 1, "id": id, "size": artifact["size"],
                 "sha256": artifact["sha256"], "media_type": media_type,
-                "transport": "http", "url": "/v1/tasks/" + id + "/content",
+                "transport": "http", "url": fallback,
                 "proxy_auth_required": True, "range_supported": False}
+        if r2 is not None:
+            url = r2.ready_url(artifact)
+            if url:
+                from runtime.delivery.r2 import URL_TTL
+                description.update(transport="r2", url=url, fallback_url=fallback,
+                                   proxy_auth_required=False, expires_in=URL_TTL)
+        return description
+
+    @api.post("/v1/tasks/{id}/prepare-r2", status_code=202)
+    def prepare_r2(id: str, response: Response):
+        artifact, _ = verified_result(id)
+        response.headers["Cache-Control"] = "private, no-store"
+        fallback = "/v1/tasks/" + id + "/content"
+        if r2 is None:
+            raise HTTPException(503, "Private object delivery is not enabled")
+        try:
+            state = r2.request(id, artifact)
+        except Exception:
+            state = "unavailable"
+        return {"id": id, "state": state, "fallback_url": fallback}
 
     @api.get("/v1/tasks/{id}/content")
     def content(id: str):
@@ -228,8 +242,14 @@ def tasks():
     from orchestration.sdk import model_specs
     backend = Backend()
     specs = {k: v for k, v in model_specs().items() if v["kind"] in SERVICES}
+    from runtime.delivery.r2 import configured_delivery
+    try:
+        r2 = configured_delivery()
+    except Exception:
+        r2 = None
+        logger.warning("Private object delivery unavailable; using HTTP fallback")
     return build_api(specs, modal.Dict.from_name("media-tasks-v1", create_if_missing=True),
-                     backend.volume, backend=backend)
+                     backend.volume, backend=backend, r2=r2)
 
 
 def register(app, image):
