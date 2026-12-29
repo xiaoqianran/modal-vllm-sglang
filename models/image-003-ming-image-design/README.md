@@ -44,3 +44,33 @@ handles formal artwork; GPU smoke-test files are not gallery entries.
 See [acceptance and regression record](../../docs/ming-image-acceptance.md) for measured timing, resource peaks and the build/startup regressions.
 
 For ordered editable RGBA layers, see the separate [Ming Design-Layer SGLang candidate](../image-003-ming-image-design-layer-sglang/README.md). Both belong to image family 003; the default remains Design text-to-image.
+
+
+
+## Opt-in cold-start research profile (not default)
+
+Use `python tools/ming_design_coldstart.py` to inspect the offline plan. Its
+`--build --receipt <path>` is CPU-only; `--execute --receipt <path> --baseline
+<verified-prior-PNG> --output <new-directory>` runs one isolated PRO6000
+container, bounded to <20 minutes. The command requires explicit
+`MODAL_PROFILE=zhangchenzer` and `MODAL_ENVIRONMENT=main`. It will not deploy
+or modify existing production services. The baseline hash is tied to the
+previous 2K/seed42 acceptance; warm and cold calls share it.
+
+The candidate changes stage0's text-only multimodal profiling and the KV cache
+capacity to 12 GiB, retaining max_model_len=4096. The original service's
+measured KV cache was 15.05 GiB; the explicit lower cap protects headroom when
+skipping dummy multimodal encoder activations. Stage1 disables FlashInfer
+autotuning, not the BF16 model or the original regional compilation. Both
+weights, seed, resolution, 12 denoising steps, CFG and sampler defaults remain
+unchanged. Autotune changes kernel selection, so numeric/pixel equivalence is
+verified, not assumed. The tool reports per-channel pixel MAD and RMS, SHA256,
+local SSIM when available (otherwise explicitly labeled global SSIM), SDK
+times, peak GPU memory and independent teardown evidence. Do not use this
+text-only startup candidate for image-conditioned tasks.
+
+Source authority for flags: [vLLM v0.34.0 multimodal config](https://github.com/vllm-project/vllm/blob/v0.34.0/vllm/config/multimodal.py),
+[vLLM worker manual KV allocation](https://github.com/vllm-project/vllm/blob/v0.34.0/vllm/v1/worker/gpu_worker.py),
+[vLLM-Omni v0.34.0 stage config](https://github.com/vllm-project/vllm-omni/blob/v0.34.0/vllm_omni/config/stage_config.py),
+and [Omni diffusion FlashInfer autotuning](https://github.com/vllm-project/vllm-omni/blob/v0.34.0/vllm_omni/diffusion/worker/diffusion_worker.py).
+
