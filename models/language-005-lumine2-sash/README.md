@@ -29,6 +29,10 @@ uv run python run.py deploy language-005
 
 镜像构建执行官方 `python -m sash.check_install --imports-only`。2026-12-29 已下载并核验 11 文件 (19,326,378,362 B)，唯一一张 RTX PRO 6000 的 portable 真机验收通过，实际首次请求 318.341 ms，12 次热轮 P50 72.607 ms、P95 85.036 ms，峰值 14,915 MiB；这些只是同容器合成图像直接动作延迟，不含公网传输或长思考。另一次单 PRO6000 wheels 验收通过：首轮 269.636 ms、热轮 P50 66.859 ms / P95 76.069 ms，优于这次 portable 样本；两次物理 GPU 不同且输出 token 略有不同，不是严格因果基准。新部署推荐显式选择 `--profile sash-wheels`，原 bare selector 仍保持 portable App 身份。所有测试容器已释放，未部署公网服务。详见 [PACKAGING.md](PACKAGING.md)；源码编译配方的 GPU 速度未验证。
 
+## 实验评估（默认禁用）
+
+[Sessioned Server / GPU Snapshot](SESSIONED.md) 提供独立的单-owner候选与后续验收门槛，不改变已有 profile、官方客户端入口或生产状态；尚未部署候选或启用快照。
+
 ## 官方客户端/API
 
 直接用自有 Modal HTTPS 服务 URL，保留官方三条路由：
