@@ -163,3 +163,77 @@ server info `authenticated=true, is_sessioned=true`，09:40:34 部署，09:40:47
 使用真实网络/SDK会话路由，原始结果不含 token/session ID。B 409 记录的是 HTTP 状态，
 未额外保存响应体；不是多租户生产验收。此次只使用 CPU，不加载权重、没有 GPU；
 真实模型只读挂载、正式 SASH GPU 会话和快照仍需各自独立批准与实测。
+
+## 阶段5：真实 Function 队列与 Sessioned SASH 单 GPU（部分通过，当前停用）
+
+### 原生 Function 与 Server 分工
+
+独立 CPU Function App ap-p6h9IGjrWNryjFXIv7g79r 的三个任务分别使用
+`spawn()`、可恢复 call ID、真实 `get()`；返回值 SHA 均正确，真实 per-call
+日志回执在有界等待后均找到，结果顺序 1→2→0，提交到完成耗时 3.047/3.469/3.516s。
+[真实队列结果](stage5-cpu-queue.json)。首次立即读 tail 导致日志未到齐，被修正为
+结果完成先判定、日志传播独立等待，不把日志当成完成依据。后续 CPU 预检同时指出
+SASH engine 不是纯 CPU import-safe：原生源码要求 MODEL_PATH，然后 engine.py:266
+创建 CUDA tensor；故正式 CPU 检查只验证原生 wheel imports、源码 AST、raw class、只读缓存。
+独立最终 CPU App ap-TKEYG8R8FVyVIwMjjn1mms 通过：Python3.13.17、Torch2.12.0+cu130、
+FA2/causal-conv1d 真实 native import，gpu_visible=false，完整权重 inventory 0.247s，
+指纹与之前验收一致。详见 [CPU预检](stage5-cpu-preflight.json)。全部 CPU App 已停止，
+owned/account containers=[]。Function 是独立异步任务队列；Sessioned Server 是人工/游戏实时
+请求的持久进程，与 CPU Function 的合成任务耗时不作跨协议 A/B 比较。
+
+### 唯一真实 GPU Sessioned Server
+
+App ap-oajQHbMlPwimaYscmEXd9w，container ta-01MAZQQW7KZP7Q399WRFSRYZ7R，
+同一 RTX PRO6000 Blackwell Server Edition，97,887MiB、driver620.70.10、SM120、
+官方 SASH FA2/FP8 KV、原始 checkpoint，原生只读挂载通过。部署 6.603s、
+session start→ready 96.521s、原生 engine port ready 85.834s、warmup42.15s；
+峰值 nvidia-smi 采样 14,835MiB。一次 session.start，watchdog 在前启动，最终只观察
+一个GPU container，无平台替换或主动重试。09:48:01 创建、09:48:07部署、09:49:49 ready、
+09:50:10 drained、09:50:13 stopped，随后独立核验 stopped、owned=[]、account=[]。
+无 token401、health200、首 SSE 合成动作合法、12/12 JSON 热动作合法，
+同一 session 13轮历史和 KV cache 保持，原生上游解析函数实际验证动作字符串；没有键鼠执行。
+
+| 指标 | 真实结果 |
+|---|---:|
+| 首 SSE HTTP headers | 646.11ms |
+| 首 SSE body 可见 / 全部响应 | 1864.54 / 1864.67ms |
+| 12 热公网 HTTP 请求 P50/P95 | 431.23 / 438.78ms |
+| 服务原生 server_total_ms P50/P95 | 63.647 / 73.11ms |
+
+公网客户端经 PC2 已有系统代理，SSE在原生完整动作校验后发送，首body不是真正token TTFT，
+公网和容器内的已有 direct P50 66.86ms 不是同路径 A/B。按照 [官方费率](https://modal.com/pricing)
+RTX PRO6000 $0.000942/s，用整个 App 从创建到stop的132s作为保守GPU时长包络，
+GPU本身估计不超过约$0.124（不含CPU/RAM、区域、网络或其他费用；并非实际账单）。
+不以 ready 的 container start_time 当成计费开始。
+
+### 未通过 / 尚未验证：确定重叠与 reset
+
+公网两请求并发尝试得到200+200，均为合法动作。不能将其宣称为原生并发409通过，
+亦不能直接认定锁失效。源 commit 0faaf2a 的 server.py:1965–2012 先读取完整body并解析；
+2014才非阻塞 acquire request slot；非SSE 2227–2229在 finally释放，SSE 2039–2041在
+生成器 finally释放。两公网请求 body_receive 分别198.317/180.998ms，而 engine total
+61.501/65.740ms；日志秒级时间戳 [01:50:00] 两 sequential turn14/15、KV4679→4949，
+不足以证明两个 acquire 同时发生。实际严格脚本遇并发判定失败即退出，未执行显式reset、
+旧token拒绝回读；finally 成功调用 session terminate，再停止App。CPU stage6已验证旧token404
+和 B 新session409，GPU本轮不创建B以避免第二次GPU分配。当前阶段5是**部分通过**，不是正式上线许可。
+
+后续测试改进（本轮已离线验证，无额外GPU）：CPU ASGI fixture 使用真实 ExclusiveSessionGuard
++ native-like 非阻塞锁模拟，A持锁后发出明确事件，直到B返回才允许A释放；保证已持锁条件下
+B409、A200，验证客户端调度可控而非盲猜重叠，但不是 GPU native 锁的新增真机证据。
+后续获准的 GPU test 应在同容器增加仅验收用的内部 loopback 观察点（不暴露公众路由），
+等待原生锁已持有并保持到第二请求完成，或利用测试专用可控 barrier 在 native inference
+worker 持锁窗口协调第二请求；记录每次 lock acquire/release 单调时钟、请求ID、状态码。
+简单手动持锁可验证 native 拒绝路径，不等同真实并发推理；若要实际两次推理重叠，
+必须同时证实A正在推理。测试脚本已将公共并发结果、reset、token回读分开，未观察409也继续其他
+独立检查，但总体仍不判通过。新增请求ID和客户端 submit/complete 时间用于下一次诊断。
+不自动重试GPU，快照仍关闭，阶段4未执行；公开客户端和已有3个profile不变。
+
+原始资料（合成输入、无凭据，以下为实际PC2原件SHA256）：
+- [CPU队列](stage5-cpu-queue.json) 954e399a51210d763d304af37b7e57d600c4cbe5098fcdd599a0b6f95d769780
+- [CPU预检](stage5-cpu-preflight.json) 222b6b6807c1e64003c8f35f5cac73b7c95294e2040e082549424e190c63ebaf
+- [GPU结果](stage5-gpu-acceptance.json) 69fce4e057e8f7c8b991b19cfe617aa8ceb562020f515125253acc787596f472
+- [GPU监控](stage5-gpu-watch.jsonl) 661be8cde86b68ad683c0312f0f4a37f5a27f3ce53771fce27736084eecb494
+- [GPU原生日志](stage5-gpu.log) 1fa37bc4c84f30da302934c1dbad8c855cce8552308207882d42cdf993703bef
+
+GPU结果原件包含实际严格并发门禁失败，随后改进版测试客户端未重新在GPU运行，不能将
+改进脚本当成本轮执行程序或声称reset/终止token回读已验证。

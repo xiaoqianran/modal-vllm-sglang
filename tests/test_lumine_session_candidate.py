@@ -208,3 +208,40 @@ def test_remote_import_keeps_native_classes_callable(monkeypatch):
     assert inspect.isclass(result["Probe"])
     assert "app" not in result
     assert inspect.isclass(candidate.SessionedSash)
+
+
+def test_deterministic_same_owner_overlap_with_native_like_slot():
+    """ASGI scheduling fixture, not native GPU proof. Second request starts only after A holds slot."""
+    import threading
+    from fastapi import HTTPException
+    native=FastAPI()
+    slot=threading.Lock()
+    entered=asyncio.Event()
+    release=asyncio.Event()
+
+    @native.post("/v1/chat/completions")
+    async def chat():
+        if not slot.acquire(blocking=False):
+            raise HTTPException(409,"Model inference slot is busy")
+        try:
+            entered.set()
+            await asyncio.wait_for(release.wait(),timeout=3)
+            return {"ok":True}
+        finally:
+            slot.release()
+
+    async def run():
+        app=ExclusiveSessionGuard(native)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url="http://test") as client:
+            pending=asyncio.create_task(client.post("/v1/chat/completions",headers=A))
+            try:
+                await asyncio.wait_for(entered.wait(),timeout=1)
+                assert slot.locked() and not pending.done()
+                second=await asyncio.wait_for(client.post("/v1/chat/completions",headers=A),timeout=1)
+                assert second.status_code==409
+                assert second.json()["detail"]=="Model inference slot is busy"
+            finally:
+                release.set()
+            assert (await pending).status_code==200
+            assert not slot.locked()
+    asyncio.run(run())
