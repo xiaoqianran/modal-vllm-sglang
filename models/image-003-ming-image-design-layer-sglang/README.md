@@ -8,16 +8,15 @@ default Design selector or expose decomposition through the single-image gateway
   `8cee63bf56703672f8a3a3b0a92fb34b9424d1ec`. The shared CPU downloader verifies
   all 7 MLLM, 2 connector and 9 DiT shards plus MLP/VAE/configs.
 - Self-built Debian Slim/Python 3.12, uv, SGLang **1.0.1**, Torch **2.15.0+cu134**,
-  Diffusers **0.37.0**. Linux/amd64 hash lock uses 238 wheel-only resolved
-  dependencies plus three official FlashInfer 0.7.7 wheels: the required AOT discovery shim, SM120f/cu134
-  provider (~249 MB), and cubin (~1.84 GB), pinned using upstream release SHA256.
+  Diffusers **0.37.0**. Linux/amd64 hash lock uses wheel-only dependencies, including official FlashInfer 0.7.7 SM120f/cu134 provider (~249 MB) and cubin (~1.84 GB), pinned using upstream release SHA256.
+  Install the AOT discovery shim separately with hashed, wheel-only, no-deps installation. Use the explicit official PyTorch cu134 index because the build-time uv backend alias may lag.
   No silent source builds; missing specialized modules may still require JIT.
   Modal caches image layers; runtime executable-cache directories isolate exact
   recipe, checkpoint, GPU/driver and CPU identity. No reuse without full identity.
 - One **RTX PRO 6000 96GB** by default, 512 working resolution, 2 layers for first
   acceptance, native BF16 residency, 12 steps, model-native CFG 2, no VAE tiling,
   Snapshot, approximate caching or quantization. SGLang upstream verified H200
-  for this checkpoint. PRO6000 still needs GPU acceptance. L40S 48GB cannot
+  for this checkpoint. PRO6000 passed real two-layer 512px acceptance on 2026-12-29. L40S 48GB cannot
   hold the complete BF16 weights (65,177,467,968 bytes; 60.701 GiB); encoder/DiT offload needs a separate test
   and may add transfer overhead.
 - Author also supplies native PyTorch inference. No matched same-checkpoint,
@@ -45,7 +44,7 @@ character rigging prompts). Explicit layer count must match any prompt
 kept as `layer_01.png` etc.; exact byte count, dimensions and SHA256 recorded,
 and no composite layer inserted. The receipt includes sampled peak GPU usage, host RAM, container identity, startup and inference timing. Output manifest committed last; no overwrite.
 
-Not yet GPU-validated, cloud-deployed or remotely image-built.
+Both the wheel image and GPU path were verified on 2026-12-29. The private SDK App is deployed with zero minimum containers. See [acceptance and regression record](../../docs/ming-image-acceptance.md).
 References: [SGLang 1.0.1 cookbook](https://github.com/sgl-project/sglang/blob/v1.0.1/docs/cookbook/diffusion/inclusionAI/Ming-Image.mdx),
 [upstream HTTP tests](https://github.com/sgl-project/sglang/blob/v1.0.1/python/sglang/multimodal_gen/test/server/test_server_ming_image.py),
 [author implementation](https://github.com/inclusionAI/Ming-Image),

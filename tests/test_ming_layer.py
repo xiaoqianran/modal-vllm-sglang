@@ -134,3 +134,43 @@ def test_recipe_identity_resolves_on_client(monkeypatch):
     monkeypatch.setattr(ming_layer, "build_image", capture)
     ming_layer.create_app(FOLDER / "model.candidate.json")
     assert recorded == [recipe_identity(spec)]
+
+
+@pytest.mark.parametrize("recipe", ["a" * 64, ""])
+def test_remote_worker_starts_without_modal_distribution_metadata(monkeypatch, tmp_path, recipe):
+    """A real Modal worker injects its SDK without installed distribution metadata."""
+    from importlib.metadata import PackageNotFoundError
+    from unittest.mock import Mock
+    from runtime.serving import ming_layer, model_runtime, versioned_image
+    from runtime.telemetry import sampler
+
+    spec = validate(read_json(FOLDER / "model.candidate.json"))
+    def missing_metadata(_):
+        raise PackageNotFoundError("modal")
+    monkeypatch.setattr(versioned_image, "version", missing_metadata)
+    monkeypatch.setenv("MING_LAYER_RECIPE_ID", recipe)
+    monkeypatch.setattr(ming_layer, "read_json", lambda _: spec)
+    monkeypatch.setattr(ming_layer, "model_volume", Mock())
+    monkeypatch.setattr(ming_layer.subprocess, "check_output",
+                        lambda *a, **kw: "RTX PRO 6000, 98304")
+    monkeypatch.setattr(ming_layer, "verify_cache",
+                        lambda *a, **kw: ({"model": tmp_path}, "verified"))
+    monkeypatch.setattr(Path, "symlink_to", lambda *a, **kw: None)
+    monkeypatch.setattr(ming_layer, "command_argv", lambda *a: ["sglang"])
+    monkeypatch.setattr(sampler, "ResourceMonitor", Mock())
+    monkeypatch.setattr(model_runtime, "snapshot_environment", lambda _: {"gpu_name": "PRO6000"})
+    cache = Mock(return_value={})
+    monkeypatch.setattr(ming_layer, "kernel_cache_env", cache)
+    monkeypatch.setattr(ming_layer.subprocess, "Popen", Mock())
+    monkeypatch.setattr(ming_layer, "wait_for_health", Mock())
+    monkeypatch.setattr(ming_layer, "stop_process", Mock())
+    worker = ming_layer.MingLayer()
+    worker.initialize()
+    assert worker.start_error is None
+    assert worker.cache_fingerprint == "verified"
+    if recipe:
+        cache.assert_called_once_with(spec, {"gpu_name": "PRO6000"}, recipe)
+    else:
+        cache.assert_not_called()
+    worker.resources.thread.is_alive.return_value = False
+    worker._stop_engine()

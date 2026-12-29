@@ -120,11 +120,11 @@ class ImageBuildPolicyTests(unittest.TestCase):
             self.assertIn("--require-hashes", opts["extra_options"])
             self.assertIn("--only-binary=:all:", opts["extra_options"])
 
-    def test_ming_uses_locked_cuda_toolchain_for_gpu_fallback(self):
+    def test_ming_uses_locked_cuda_toolchain_for_pro6000(self):
         spec = spec_for("models/image-003-ming-image-design")
-        self.assertEqual(spec["gpu"], ["RTX-PRO-6000", "B200+", "H200"])
+        self.assertEqual(spec["gpu"], "RTX-PRO-6000")
         self.assertEqual(spec["uv_torch_backend"], "cu130")
-        self.assertEqual(spec["memory_snapshot"], "gpu")
+        self.assertEqual(spec["memory_snapshot"], "off")
         self.assertEqual(spec["env"]["CUDA_HOME"], "/usr/local/lib/python3.12/site-packages/nvidia/cu13")
         lock = ROOT / "runtime/serving/locks" / spec["uv_requirements"]
         pins = lock.read_text(encoding="utf-8")
@@ -133,8 +133,23 @@ class ImageBuildPolicyTests(unittest.TestCase):
         self.assertRegex(pins, r"(?m)^nvidia-cuda-cccl==13\.0\.85 ")
         self.assertEqual(spec["env"]["VLLM_USE_FLASHINFER_SAMPLER"], "0")
         commands = "\n".join(spec["build_commands"])
-        for expected in ('g++', 'bin/nvcc', 'lib/libcudart.so', 'sm_90a', 'sm_100a', 'sm_103a', 'sm_120a', 'cuda_toolkit.h', "['moe_backend']='triton'", "['attention_backend']='TRITON_ATTN'"):
+        self.assertIn('g++', spec['apt_packages'])
+        for expected in ('bin/nvcc', 'lib/libcudart.so', 'sm_120a', 'cuda_toolkit.h', "['moe_backend']='triton'", "['attention_backend']='TRITON_ATTN'"):
             self.assertIn(expected, commands)
+
+    def test_ming_layer_cu134_uses_explicit_index_with_hash_locked_wheels(self):
+        spec = validate(read_json(ROOT / "models/image-003-ming-image-design-layer-sglang/model.candidate.json"))
+        with patch("runtime.serving.modal_setup.modal.Image.debian_slim") as native:
+            build_image(spec, offline=True)
+            base = native.return_value
+            if spec.get("apt_packages"):
+                base = base.run_commands.return_value
+            flags = base.uv_pip_install.call_args.kwargs["extra_options"]
+            self.assertIn("--extra-index-url=https://download.pytorch.org/whl/cu134", flags)
+            self.assertIn("--index-strategy=unsafe-best-match", flags)
+            self.assertIn("--require-hashes", flags)
+            self.assertIn("--only-binary=:all:", flags)
+            self.assertNotIn("--torch-backend=cu134", flags)
 
     def test_moss_uses_native_modal_and_matching_omni_release(self):
         spec = spec_for("models/image-001-moss-image")

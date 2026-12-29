@@ -1,15 +1,15 @@
 # Ming-Image-0.2-Design
 
-Single RTX PRO 6000 (96 GB, SM120) target; vLLM-Omni/vLLM 0.34.0, Python 3.12, PyTorch 2.14.0+cu130, BF16 and Triton. Prior B300 2K generation passed on the earlier recipe; PRO6000 and the updated wheel/cache recipe require real GPU acceptance. GPU Snapshot is off until restoration is independently validated.
+Single RTX PRO 6000 (96 GB, SM120) target; vLLM-Omni/vLLM 0.34.0, Python 3.12, PyTorch 2.14.0+cu130, BF16 and Triton. Prior B300 2K generation passed on the earlier recipe; the updated single-PRO6000 wheel/cache recipe passed real GPU acceptance on 2026-12-29. GPU Snapshot is off until restoration is independently validated.
 
-Stage 0 uses Triton MoE/attention and native sampling to avoid FlashInfer CUTLASS cold-start JIT. The Ming-specific dependency lock pins NVCC, CRT, NVVM and CCCL to CUDA 13.0-compatible versions. The image build compiles a CUDA probe including FlashInfer CCCL headers for SM90a, SM100a, SM103a and SM120a.
+Stage 0 uses Triton MoE/attention and native sampling to avoid FlashInfer CUTLASS cold-start JIT. The Ming-specific dependency lock pins NVCC, CRT, NVVM and CCCL to CUDA 13.0-compatible versions. The image build compiles a small CUDA probe including FlashInfer CCCL headers for SM120a only.
 
 
 ## Build and incremental compilation
 
 Self-built Modal Debian Slim + uv, not a third-party OCI image. The hash-locked
 engine requirements use official FlashInfer 0.7.3 cubin, CUDA 13.0 shim and
-SM120f AOT provider wheels (release asset SHA-256 pinned). Keep the existing
+SM120f AOT provider wheels (release asset SHA-256 pinned). The discovery shim is installed separately with hashed, wheel-only, no-deps installation: its metapackage otherwise requires unrelated GPU architectures. Keep the existing
 CUDA toolkit pins and compile only a small SM120a header/ABI probe; do not
 recompile vLLM or the FlashInfer provider from source. Other unseen runtime
 kernels/shapes can still require JIT. Modal caches unchanged image layers.
@@ -40,5 +40,7 @@ The model's `resolution_profiles` is the shared source of truth for both Studio 
 Default: 2048 x 2048, 12 steps, CFG 1.0. The task seed is optional and
 deterministic when omitted. The existing project/Hugging Face delivery pipeline
 handles formal artwork; GPU smoke-test files are not gallery entries.
+
+See [acceptance and regression record](../../docs/ming-image-acceptance.md) for measured timing, resource peaks and the build/startup regressions.
 
 For ordered editable RGBA layers, see the separate [Ming Design-Layer SGLang candidate](../image-003-ming-image-design-layer-sglang/README.md). Both belong to image family 003; the default remains Design text-to-image.
