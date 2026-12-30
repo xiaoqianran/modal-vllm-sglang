@@ -85,3 +85,44 @@ service, weights or generated asset is published.
 [CuMesh](https://github.com/JeffreyXiang/CuMesh).
 The adapter tracks the installed, SHA-pinned O-Voxel wheel's actual batched BVH
 helper, not just upstream Git HEAD. Source license: [EXPORT-NOTICE](EXPORT-NOTICE.txt).
+
+## Market UV comparison, 2026-12-30
+
+One PRO 6000, one 1536 Sage generation (176.79 s), identical 1,998,913
+triangles, 4096² PNG maps and zero missing triangles. Same-mesh trial
+uvpair-market-1230 on baa0036. Timings below include 10.95 s shared work
+once in each standalone export estimate.
+
+| Seconds | xatlas | Sprint3D |
+| --- | ---: | ---: |
+| UV | 30.19 | 0.57 |
+| Telea | 19.20 | 19.13 |
+| Encode/write | 10.11 | 10.04 |
+| Export | 73.20 | 42.51 |
+
+Sprint3D failed the material gate. Covered texels fell from 35.04% to 27.63%.
+At 59,945 matched triangles with four probes per triangle, red MAE was
+5.82/255 and p95 was 23.78/255. Roughness MAE was 4.35/255 and p95 was
+18.67/255. Limits remain 3 and 12. This measures disagreement with xatlas.
+Neither layout is ground truth. Keep the comparison opt-in.
+
+## Parallel xatlas bake
+
+Use the two commands above with --experiment export-xatlas and fresh output
+names for both CPU and GPU. The original export-uv experiment remains serial.
+This option uses one Sage pass, CuMesh/xatlas and four concurrent independent
+OpenCV Telea calls. The color radius stays 3 and alpha, roughness and
+metallic stay at 1. The baked PNGs must decode exactly and no canonical
+faces may be missing. A single arm does not measure between-layout error.
+
+On PC2 a synthetic 4096² mask with 16-pixel tiles and random channel inputs
+(seed 42) took 15.19 s serial and 9.25 s parallel with OpenCV 5.1.0.
+Both outputs were byte-identical. This local timing excludes GLB encoding.
+
+PRO 6000 run parallel-market-gpu-1230 passed readback and geometry checks.
+The 1,872,384 faces all survived. Both 4096² maps were pixel-exact after PNG
+readback. The local file SHA-256 matched the receipt. Telea took 11.93 s,
+UV took 152.19 s and export took 201.36 s. This independent generation
+had 67,663 tokens versus 69,323 previously despite identical seed and input.
+Do not infer a paired speedup or output equality from these different meshes.
+The UV time dominates. Keep this option experimental.

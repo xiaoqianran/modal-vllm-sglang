@@ -24,7 +24,7 @@ WHEELS=(
  "https://github.com/PozzettiAndrea/cuda-wheels/releases/download/nvdiffrast-latest/nvdiffrast-0.4.0%2Bcu130torch2.10-cp311-cp311-manylinux_2_34_x86_64.manylinux_2_35_x86_64.whl#sha256=9066d1ea8f162f3b8f2661f25bce29e10c34310ee04de633b5c71decfbcd9d9a",
 )
 
-def build_image(export_ab=False):
+def build_image(export_ab=False, xatlas_only=False):
     from uv_atlas import install_command
     extra = [(HERE/n,"/opt/"+n) for n in ("export_pair.py","export_quality.py")] + [(BASE/"uv_atlas.py","/opt/uv_atlas.py")] if export_ab else []
     from runtime.serving.modal_setup import runtime_image
@@ -36,14 +36,14 @@ def build_image(export_ab=False):
             "uv pip install --system --no-deps --require-hashes "+" ".join(shlex.quote(w) for w in WHEELS),
             "git init /opt/fast-trellis2 && cd /opt/fast-trellis2 && git remote add origin https://github.com/Archerkattri/fast-trellis2.git && git fetch --depth 1 origin "+SOURCE+" && git checkout --detach FETCH_HEAD && test $(git rev-parse HEAD) = "+SOURCE,
             "uv pip install --system --constraint /tmp/trellis-constraints.txt plyfile einops && uv pip check --system",
-        ]+([install_command()] if export_ab else []),env={"HF_HUB_OFFLINE":"1","TRANSFORMERS_OFFLINE":"1","PYTHONUNBUFFERED":"1",
+        ]+([install_command()] if export_ab and not xatlas_only else []),env={"HF_HUB_OFFLINE":"1","TRANSFORMERS_OFFLINE":"1","PYTHONUNBUFFERED":"1",
             "ATTN_BACKEND":"flash_attn","SPARSE_CONV_BACKEND":"flex_gemm","PYTHONPATH":"/opt/fast-trellis2"},
         files=[(HERE/"sage_runner.py","/opt/sage_runner.py"),(BASE/"wangp_runner.py","/opt/wangp_runner.py")]+extra)
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--phase",choices=["env","cpu","gpu"],required=True)
-    p.add_argument("--experiment",choices=("attention","export-uv"),default="attention")
+    p.add_argument("--experiment",choices=("attention","export-uv","export-xatlas"),default="attention")
     p.add_argument("--profile",required=True)
     p.add_argument("--workspace",required=True)
     p.add_argument("--environment",default="main")
@@ -54,13 +54,14 @@ def main():
     p.add_argument("--execute",action="store_true")
     a=p.parse_args()
     validate_path_component(a.run_id)
-    export_ab = a.experiment=="export-uv"
+    export_ab = a.experiment!="attention"
+    xatlas_only = a.experiment=="export-xatlas"
     data=a.image.read_bytes(); info=image_info(data)
     spec=validate(read_json(HERE/"model.candidate.json")); lock=read_json(HERE/"weight-lock.json")
     if not a.execute:
         print(json.dumps({"status":"plan","input":info,"settings":SETTINGS,"phase":a.phase,"experiment":a.experiment,
                           "generator_profiles":["sage"] if export_ab else SETTINGS["profiles"],
-                          "uv_backends":["xatlas","sprint3d"] if export_ab else ["xatlas"]}));return
+                          "uv_backends":["xatlas","sprint3d"] if a.experiment=="export-uv" else ["xatlas"]}));return
     if a.output.exists(): raise FileExistsError(a.output)
     if any(os.getenv(k) for k in ("MODAL_TOKEN_ID","MODAL_TOKEN_SECRET","MODAL_SERVER_URL")):
         raise RuntimeError("Remove token overrides")
@@ -74,17 +75,18 @@ def main():
     if gpu and (not gate or gate["status"]!="passed" or gate["input"]!=info or gate["settings"]!=SETTINGS
                 or gate["environment_gate"]["source"]!=SOURCE or gate.get("workspace")!=a.workspace
                 or gate.get("environment")!=a.environment or gate.get("gpu_tested") is not False
-                or bool(gate.get("export_gate"))!=export_ab):
+                or bool(gate.get("export_gate"))!=export_ab
+                or gate.get("export_gate",{}).get("xatlas_only",False)!=xatlas_only):
         raise RuntimeError("Matching CPU gate required")
     app=modal.App("trellis2-sage-"+a.phase+"-"+a.run_id)
-    fn=app.function(image=build_image(export_ab),gpu="RTX-PRO-6000" if gpu else None,cpu=8 if gpu else 2,
+    fn=app.function(image=build_image(export_ab,xatlas_only),gpu="RTX-PRO-6000" if gpu else None,cpu=8 if gpu else 2,
         memory=(32768,65536) if gpu else 8192,timeout=900 if gpu else 300,startup_timeout=300,
         min_containers=0,max_containers=1,buffer_containers=0,retries=0,scaledown_window=2,
         single_use_containers=True,volumes=model_mounts(spec) if gpu or cpu else {},serialized=False)(
         run_gpu if gpu else preflight if cpu else env_only)
     with modal.enable_output(),app.run(environment_name=a.environment):
         print("APP_ID",app.app_id,flush=True)
-        call=fn.spawn(a.run_id,data,spec,lock,gate) if gpu else fn.spawn(data,spec,lock,export_ab) if cpu else fn.spawn()
+        call=fn.spawn(a.run_id,data,spec,lock,gate) if gpu else fn.spawn(data,spec,lock,export_ab,xatlas_only) if cpu else fn.spawn()
         print("CALL_ID",call.object_id,flush=True)
         try: result=call.get(timeout=1200 if gpu else 600)
         except BaseException:

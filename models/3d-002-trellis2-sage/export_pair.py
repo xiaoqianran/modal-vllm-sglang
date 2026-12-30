@@ -91,10 +91,30 @@ def unwrap(backend,cm,positions,triangles,size):
     return v,f,uv,vm,stat
 
 
-def bake(mesh, prepared, surface, s, timer, st):
+def fill_material_maps(color, alpha, rough, metal, inv, *, parallel=True):
+    """Independent Telea solves share a read-only mask. Preserve channel order and radii."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    import cv2
+    import numpy as np
+
+    if not parallel:
+        rgb, a, r, m = (cv2.inpaint(c, inv, radius, cv2.INPAINT_TELEA)
+                        for c, radius in ((color, 3), (alpha, 1), (rough, 1), (metal, 1)))
+    else:
+        with ThreadPoolExecutor(max_workers=4, thread_name_prefix="trellis-fill") as pool:
+            futures = [
+                pool.submit(cv2.inpaint, channel, inv, radius, cv2.INPAINT_TELEA)
+                for channel, radius in ((color, 3), (alpha, 1), (rough, 1), (metal, 1))
+            ]
+            rgb, a, r, m = (future.result() for future in futures)
+    rgba = np.concatenate((rgb, a[..., None]), axis=-1)
+    return rgba, np.stack((np.zeros_like(inv), r, m), axis=-1)
+
+
+def bake(mesh, prepared, surface, s, timer, st, *, parallel=False):
     import torch
     import numpy as np
-    import cv2
     from PIL import Image
     import trimesh
     import nvdiffrast.torch as dr
@@ -131,10 +151,7 @@ def bake(mesh, prepared, surface, s, timer, st):
         del attrs
     with timer.stage(st,"telea_inpaint"):
         inv = (~mask).astype(np.uint8)
-        rgba = np.concatenate([cv2.inpaint(color,inv,3,cv2.INPAINT_TELEA),
-                              cv2.inpaint(alpha,inv,1,cv2.INPAINT_TELEA)[...,None]],-1)
-        mr = np.stack([np.zeros_like(inv),cv2.inpaint(rough,inv,1,cv2.INPAINT_TELEA),
-                       cv2.inpaint(metal,inv,1,cv2.INPAINT_TELEA)],-1)
+        rgba, mr = fill_material_maps(color, alpha, rough, metal, inv, parallel=parallel)
     with timer.stage(st,"material_and_host_mesh"):
         mat = trimesh.visual.material.PBRMaterial(
             baseColorTexture=Image.fromarray(rgba),baseColorFactor=np.array([255]*4,dtype=np.uint8),
@@ -150,7 +167,8 @@ def bake(mesh, prepared, surface, s, timer, st):
     return asset,(idx,tuv,(rgba,mr)),float(mask.mean())
 
 
-def run_pair(mesh, out, settings, receipt, persist):
+def run_pair(mesh, out, settings, receipt, persist, *, xatlas_only=False):
+    arms = ("xatlas",) if xatlas_only else ARMS
     import torch
     from export_quality import surface_probe,material_delta
     from wangp_runner import inspect_glb
@@ -158,7 +176,7 @@ def run_pair(mesh, out, settings, receipt, persist):
     if not s["remesh"] or s["texture_size"]!=4096 or s["faces"]!=2000000:
         raise ValueError("Not the approved quality configuration")
     verify_export_source()
-    r = receipt["export_ab"] = {"shared":{},"arms":{},"mode":"same_prepared_mesh","order":list(ARMS)}
+    r = receipt["export_ab"] = {"shared":{},"arms":{},"mode":"same_prepared_mesh","order":list(arms),"parallel_fill":xatlas_only}
     timer = Timer(receipt,torch.cuda.synchronize)
     r["raw_faces"] = int(len(mesh.faces))
     begin = time.perf_counter()
@@ -169,7 +187,7 @@ def run_pair(mesh, out, settings, receipt, persist):
     canonical_cpu = tri.cpu().numpy()
     persist()
     probes = []
-    for arm in ARMS:
+    for arm in arms:
         receipt["active_export_arm"] = arm
         section = r["arms"][arm] = {"stages":{}}
         stages = section["stages"]
@@ -177,7 +195,7 @@ def run_pair(mesh, out, settings, receipt, persist):
         with timer.stage(stages,"uv"):
             v,f,uv,vm,section["uv_stats"] = unwrap(arm,cm,pos,tri,s["texture_size"])
             mapped_norm = norm[vm]
-        glb,surface,section["covered_texel_fraction"] = bake(mesh,prepared,(v,f,uv,mapped_norm),s,timer,stages)
+        glb,surface,section["covered_texel_fraction"] = bake(mesh,prepared,(v,f,uv,mapped_norm),s,timer,stages,parallel=xatlas_only)
         with timer.stage(stages,"glb_encode_write"):
             glb.export(str(out/(arm+".glb")),extension_webp=False)
         section["arm_wall_seconds"] = time.perf_counter()-start
@@ -196,6 +214,10 @@ def run_pair(mesh, out, settings, receipt, persist):
         receipt.pop("active_export_arm",None)
         print("EXPORT_ARM",json.dumps(section),flush=True)
         persist()
+    if xatlas_only:
+        r["geometry_gate"] = r["arms"]["xatlas"]["geometry"]["missing_faces"] == 0
+        persist()
+        return ["xatlas.glb"]
     r["sampled_material_delta"] = material_delta(*probes)
     r["sampled_quality_gate"] = (
         all(a["geometry"]["matched_fraction"]>=.999 for a in r["arms"].values())
@@ -204,4 +226,4 @@ def run_pair(mesh, out, settings, receipt, persist):
                 and max(r["sampled_material_delta"][k]["p95_by_channel_0_255"])<=12.
                 for k in ("base_rgba","packed_roughness_metallic")))
     persist()
-    return [arm+".glb" for arm in ARMS]
+    return [arm+".glb" for arm in arms]

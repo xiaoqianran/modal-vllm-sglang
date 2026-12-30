@@ -112,14 +112,14 @@ def env_only():
     if result["cuda_available"]: raise RuntimeError("CPU gate allocated GPU")
     return {"status":"passed","environment_gate":result,"gpu_tested":False}
 
-def preflight(data, spec, lock, export_ab=False):
+def preflight(data, spec, lock, export_ab=False, xatlas_only=False):
     gate=env_only()
     paths,fp=cached(spec,lock,audit=True)
     config(paths)
     if export_ab:
         from uv_atlas import cpu_gate
         from export_pair import verify_export_source
-        gate["export_gate"]={"ovoxel_source":verify_export_source(),"atlas":cpu_gate()}
+        gate["export_gate"]={"ovoxel_source":verify_export_source(),"xatlas_only":xatlas_only,"atlas":None if xatlas_only else cpu_gate()}
     return {**gate,"fingerprint":fp,"input":image_info(data),"settings":SETTINGS,
             "weight_hashes":{e["root"]+"/"+e["name"]:e["sha256"] for e in lock}}
 
@@ -139,10 +139,14 @@ def run_gpu(run_id,data,spec,lock,gate):
     export_ab = bool(gate.get("export_gate"))
     if export_ab:
         from export_pair import verify_export_source, run_pair
-        from uv_atlas import ATLAS_SOURCE,load_atlas
-        if (gate["export_gate"]["ovoxel_source"]!=verify_export_source() or
-            gate["export_gate"]["atlas"]["source"]!=ATLAS_SOURCE): raise RuntimeError("Export gate mismatch")
-        load_atlas()
+        xatlas_only = gate["export_gate"].get("xatlas_only", False)
+        if gate["export_gate"]["ovoxel_source"] != verify_export_source():
+            raise RuntimeError("Export gate mismatch")
+        if not xatlas_only:
+            from uv_atlas import ATLAS_SOURCE, load_atlas
+            if gate["export_gate"]["atlas"]["source"] != ATLAS_SOURCE:
+                raise RuntimeError("Atlas source mismatch")
+            load_atlas()
     evidence=environment_gate()
     if not evidence["cuda_available"] or evidence["versions"]!=gate["environment_gate"]["versions"]:
         raise RuntimeError("Environment mismatch")
@@ -208,11 +212,11 @@ def run_gpu(run_id,data,spec,lock,gate):
                     del latents
                     mesh=meshes[0]; raw_faces=len(mesh.faces)
                     if export_ab:
-                        receipt["experiment"]="export-uv"
+                        receipt["experiment"]="export-xatlas" if xatlas_only else "export-uv"
                         receipt["runs"].append({"profile":profile,"actual_resolution":actual,
                             "tokens":tokens,"generation_seconds":generated-t,"sage_calls":dispatch[0]})
                         persist()
-                        names.extend(run_pair(mesh,out,SETTINGS,receipt,persist))
+                        names.extend(run_pair(mesh,out,SETTINGS,receipt,persist,xatlas_only=xatlas_only))
                         break
                     mesh.simplify(16777216)
                     glb=to_glb(vertices=mesh.vertices,faces=mesh.faces,attr_volume=mesh.attrs,
@@ -234,7 +238,7 @@ def run_gpu(run_id,data,spec,lock,gate):
                     gc.collect(); torch.cuda.empty_cache()
                     persist()
             finally: sageattention.sageattn=old_sage
-        accepted=not export_ab or receipt["export_ab"]["sampled_quality_gate"]
+        accepted=not export_ab or (receipt["export_ab"]["geometry_gate"] if xatlas_only else receipt["export_ab"]["sampled_quality_gate"])
         receipt.update(status="passed" if accepted else "candidate_rejected",total_seconds=time.perf_counter()-start,
             artifacts={n:digest(out/n) for n in names})
         persist();return receipt
