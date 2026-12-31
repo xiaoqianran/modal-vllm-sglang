@@ -71,7 +71,7 @@ def component_specs(spec):
 
 def checked_inventory(path, config):
     inventory = file_inventory(path)
-    if not any(Path(name).suffix in {".safetensors", ".bin", ".pt", ".pth", ".basalt", ".gguf"} for name in inventory):
+    if not any(Path(name).suffix in {".safetensors", ".bin", ".pt", ".pth", ".pyt", ".basalt", ".gguf"} for name in inventory):
         raise RuntimeError(f"No model weights: {path}")
     for pattern in config.get("required_files", []):
         if not any(path.glob(pattern)):

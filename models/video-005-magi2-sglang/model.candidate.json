@@ -1,0 +1,197 @@
+{
+  "service": "magi2-sglang",
+  "service_directory": "video-005-magi2-sglang",
+  "app_name": "video-005-magi2-sglang",
+  "kind": "video",
+  "operation": "t2va",
+  "model": "mesmertech/MAGI-2-NVFP4",
+  "revision": "95c0f349df0df9356a58e0f1babaa47ace4782fa",
+  "model_storage": "shared",
+  "volume_name": "model-store",
+  "cache_directory": "/data/models/video-005-magi2-sglang",
+  "gpu": "B200+:4",
+  "cpu": 8,
+  "memory": 393216,
+  "timeout": 720,
+  "startup_timeout": 480,
+  "scaledown_window": 2,
+  "memory_snapshot": "off",
+  "max_containers": 1,
+  "buffer_containers": 0,
+  "image": "debian_slim",
+  "python_version": "3.12",
+  "uv_packages": [
+    "sglang[diffusion] @ https://github.com/sgl-project/whl/releases/download/nightly-2026-12-31-13017fa037/sglang-1.0.2.dev20261231%2Bg13017fa037-cp312-cp312-manylinux_2_39_x86_64.whl#sha256=5d310af2f7347111d905d86b901f3be965b57c147023ddecd7514d023eb772f1",
+    "torch==2.15.0+cu134"
+  ],
+  "uv_requirements": "sglang-20261231-magi2-cu134.txt",
+  "uv_torch_backend": "cu134",
+  "uv_extra_index_url": "https://docs.sglang.ai/whl/cu134/",
+  "uv_only_binary": true,
+  "apt_packages": [
+    "ffmpeg",
+    "g++",
+    "libgl1",
+    "libglib2.0-0"
+  ],
+  "command": [
+    "sglang",
+    "generate",
+    "--model-path",
+    "{model_path}",
+    "--num-gpus",
+    "4",
+    "--ulysses-degree",
+    "4",
+    "--tp-size",
+    "1",
+    "--attention-backend",
+    "fa",
+    "--use-fsdp-inference",
+    "false",
+    "--warmup-mode",
+    "off",
+    "--component-residency",
+    "all=component-offload",
+    "text_encoder=layerwise-offload",
+    "dit=resident",
+    "--quality",
+    "high"
+  ],
+  "defaults": {},
+  "options": {},
+  "env": {
+    "CUDA_HOME": "/usr/local/lib/python3.12/site-packages/nvidia/cu13",
+    "SGLANG_MAGI2_BASE_TIER": "nvfp4_cost",
+    "SGLANG_MAGI2_SM103_EP_OVERLAP": "1",
+    "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+    "SGLANG_GIT_COMMIT": "13017fa037",
+    "NCCL_NVLS_ENABLE": "0"
+  },
+  "cache": {
+    "mode": "hf",
+    "allow_patterns": [
+      "LICENSE",
+      "NOTICE",
+      "SHA256SUMS",
+      "model.safetensors.index.json",
+      "audio_latent_stats.safetensors",
+      "model-*-of-00041.safetensors"
+    ],
+    "required_files": [
+      "model.safetensors.index.json",
+      "audio_latent_stats.safetensors",
+      "model-00001-of-00041.safetensors",
+      "model-00002-of-00041.safetensors",
+      "model-00003-of-00041.safetensors",
+      "model-00004-of-00041.safetensors",
+      "model-00005-of-00041.safetensors",
+      "model-00006-of-00041.safetensors",
+      "model-00007-of-00041.safetensors",
+      "model-00008-of-00041.safetensors",
+      "model-00009-of-00041.safetensors",
+      "model-00010-of-00041.safetensors",
+      "model-00011-of-00041.safetensors",
+      "model-00012-of-00041.safetensors",
+      "model-00013-of-00041.safetensors",
+      "model-00014-of-00041.safetensors",
+      "model-00015-of-00041.safetensors",
+      "model-00016-of-00041.safetensors",
+      "model-00017-of-00041.safetensors",
+      "model-00018-of-00041.safetensors",
+      "model-00019-of-00041.safetensors",
+      "model-00020-of-00041.safetensors",
+      "model-00021-of-00041.safetensors",
+      "model-00022-of-00041.safetensors",
+      "model-00023-of-00041.safetensors",
+      "model-00024-of-00041.safetensors",
+      "model-00025-of-00041.safetensors",
+      "model-00026-of-00041.safetensors",
+      "model-00027-of-00041.safetensors",
+      "model-00028-of-00041.safetensors",
+      "model-00029-of-00041.safetensors",
+      "model-00030-of-00041.safetensors",
+      "model-00031-of-00041.safetensors",
+      "model-00032-of-00041.safetensors",
+      "model-00033-of-00041.safetensors",
+      "model-00034-of-00041.safetensors",
+      "model-00035-of-00041.safetensors",
+      "model-00036-of-00041.safetensors",
+      "model-00037-of-00041.safetensors",
+      "model-00038-of-00041.safetensors",
+      "model-00039-of-00041.safetensors",
+      "model-00040-of-00041.safetensors",
+      "model-00041-of-00041.safetensors"
+    ]
+  },
+  "components": {
+    "text_encoder": {
+      "model": "Qwen/Qwen3.5-27B",
+      "revision": "81a287ca484a5e71148f5beb7f367bb5286d70f9",
+      "allow_patterns": [
+        "LICENSE",
+        "*.json",
+        "*.jinja",
+        "merges.txt",
+        "model.safetensors-*-of-00011.safetensors"
+      ],
+      "required_files": [
+        "config.json",
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "model.safetensors.index.json",
+        "model.safetensors-00001-of-00011.safetensors",
+        "model.safetensors-00002-of-00011.safetensors",
+        "model.safetensors-00003-of-00011.safetensors",
+        "model.safetensors-00004-of-00011.safetensors",
+        "model.safetensors-00005-of-00011.safetensors",
+        "model.safetensors-00006-of-00011.safetensors",
+        "model.safetensors-00007-of-00011.safetensors",
+        "model.safetensors-00008-of-00011.safetensors",
+        "model.safetensors-00009-of-00011.safetensors",
+        "model.safetensors-00010-of-00011.safetensors",
+        "model.safetensors-00011-of-00011.safetensors"
+      ]
+    },
+    "turbo_vae": {
+      "model": "sand-ai/MAGI-2-TurboVAED",
+      "revision": "e71461270f40d2d3f0105961213ba959e06d668b",
+      "allow_patterns": [
+        "LICENSE",
+        "NOTICE",
+        "config.json",
+        "model.safetensors"
+      ],
+      "required_files": [
+        "config.json",
+        "model.safetensors"
+      ]
+    },
+    "vae": {
+      "model": "Wan-AI/Wan2.2-TI2V-5B",
+      "revision": "921dbaf3f1674a56f47e83fb80a34bac8a8f203e",
+      "allow_patterns": [
+        "Wan2.2_VAE.pth"
+      ],
+      "required_files": [
+        "Wan2.2_VAE.pth"
+      ]
+    },
+    "ear_vae": {
+      "model": "earlab/EAR_VAE",
+      "revision": "5950873f1bca6d105fb873af8b68f43b05380093",
+      "allow_patterns": [
+        "LICENSE",
+        "pretrained_weight/ear_vae_44k.pyt"
+      ],
+      "required_files": [
+        "pretrained_weight/ear_vae_44k.pyt"
+      ]
+    }
+  },
+  "build_commands": [
+    "set -e; CUDA_ROOT=/usr/local/lib/python3.12/site-packages/nvidia/cu13; test -x \"$CUDA_ROOT/bin/nvcc\"; test -f \"$CUDA_ROOT/lib/libcudart.so.13\"; test -e \"$CUDA_ROOT/lib64\" || ln -s lib \"$CUDA_ROOT/lib64\"; test -e \"$CUDA_ROOT/lib/libcudart.so\" || ln -s libcudart.so.13 \"$CUDA_ROOT/lib/libcudart.so\"",
+    "/.uv/uv pip install --python $(command -v python) --no-deps --require-hashes 'flashinfer-cubin @ https://github.com/flashinfer-ai/flashinfer/releases/download/v0.7.8/flashinfer_cubin-0.7.8-py3-none-any.whl#sha256=fafb513bf4f891ebfcafd66fda374cdd4c5ea329a9c61f5cffd392ea12ef50c9' 'flashinfer-jit-cache-sm100a @ https://github.com/flashinfer-ai/flashinfer/releases/download/v0.7.8/flashinfer_jit_cache_sm100a-0.7.8%2Bcu134-cp39-abi3-manylinux_2_28_x86_64.whl#sha256=f65b49fc8bf123c2f2966b154cf6cadc350b4acc74be9386d0dedb7896777ba5' 'flashinfer-jit-cache-sm103a @ https://github.com/flashinfer-ai/flashinfer/releases/download/v0.7.8/flashinfer_jit_cache_sm103a-0.7.8%2Bcu134-cp39-abi3-manylinux_2_28_x86_64.whl#sha256=879a17c516ccf0acec09e45dc5166619845bdc62397f160879f258092a0510e5' 'flashinfer-jit-cache @ https://github.com/flashinfer-ai/flashinfer/releases/download/v0.7.8/flashinfer_jit_cache-0.7.8%2Bcu134-cp39-abi3-manylinux_2_28_x86_64.whl#sha256=72f4541caabbf4b1d6b38b23bb26b973e477a33f1c4469384f430eadc6a9086f'",
+    "python -c \"import importlib.metadata as m, importlib.util as u; from pathlib import Path; assert m.version('sglang') == '1.0.2.dev20261231+g13017fa037'; assert m.version('flashinfer-python') == '0.7.8'; assert m.version('flashinfer-jit-cache-sm100a') == '0.7.8+cu134'; assert m.version('flashinfer-jit-cache-sm103a') == '0.7.8+cu134'; assert (Path(u.find_spec('sglang').origin).parent/'multimodal_gen/runtime/models/dits/magi2_base.py').is_file()\""
+  ]
+}

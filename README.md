@@ -8,6 +8,8 @@
 
 [029 WorldCrafter Base/Fast](models/world-001-worldcrafter/README.md)：原生单卡离线世界模型（仅限学术研究；Base/Fast 均通过单 PRO 6000 真 GPU 验收）。
 
+[MAGI-2 482B · SGLang Diffusion · B200+:4](models/video-005-magi2-sglang/README.md)：私有非商业研究候选；NVFP4、共享 Volume V2、独立显式验收入口（尚未 GPU 验收）。
+
 ### 异步媒体 HTTP API
 
 部署 `pipeline/deploy_shot.py` 时，`tasks` 与长工作流同属编排 App，使用独立容器池。旧域名迁移期间可单独部署 `task_api.py`，两个入口需使用同一个 Modal 环境和 Volume。先升级旧入口再切流，原版入口不识别新版记录。SDK 与模型直连无需经过此入口。
