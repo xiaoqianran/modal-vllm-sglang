@@ -12,6 +12,7 @@ import threading
 import time
 
 SGLANG_VERSION = "1.0.2.dev20261231+g13017fa037"
+BATCH_NAMES = ("01-alpine-lake", "02-coastal-train", "03-rainy-lanterns")
 ROOT = Path(__file__).resolve().parent
 PROMPT = ("A quiet rocky coast, waves wash onto the beach. Wide fixed camera, "
           "natural ocean ambience and seabirds, no speech, no music.")
@@ -134,11 +135,13 @@ def inspect_video(path, seconds):
             "channels": 2, "sample_rate": 44100, "duration": float(info["format"]["duration"])}
 
 
-def render_remote(run_id, fingerprint, spec_hash, seconds, seed, prompt, cache_s5):
+def render_remote(run_id, fingerprint, spec_hash, seconds, seed, prompt, cache_s5, batch_three=False):
     from runtime.serving.modal_setup import model_volume
     from runtime.utils.files import atomic_json
     from runtime.utils.outputs import validate_path_component
     validate_path_component(run_id)
+    if batch_three and (seconds != 5 or cache_s5):
+        raise ValueError("Batch requires 5s and full 16-step quality")
     began = time.perf_counter()
     gpu = topology()  # before any weight loading, including cache checks
     config, verified, digest = checked_environment()
@@ -149,12 +152,13 @@ def render_remote(run_id, fingerprint, spec_hash, seconds, seed, prompt, cache_s
     target.mkdir(parents=True, exist_ok=False)
     volume = model_volume()
     initial = {"status": "started", "run_id": run_id, "gpu": gpu, "spec_hash": digest,
-               "fingerprint": fingerprint, "seconds": seconds, "seed": seed, "cache_s5": cache_s5,
+               "fingerprint": fingerprint, "seconds": seconds, "seed": seed, "cache_s5": cache_s5, "batch_three": batch_three,
                "sglang": SGLANG_VERSION, "requested_gpu": config["gpu"],
                "region": os.environ.get("MODAL_REGION"), "container_id": os.environ.get("MODAL_TASK_ID")}
     atomic_json(target / "intent.json", initial)
     volume.commit()
     samples = []
+    host_samples = []
     stopped = threading.Event()
     def sample():
         while not stopped.is_set():
@@ -165,6 +169,10 @@ def render_remote(run_id, fingerprint, spec_hash, seconds, seed, prompt, cache_s
                 if len(used) == 4:
                     samples.append(used)
             except (OSError, subprocess.SubprocessError, ValueError):
+                pass
+            try:
+                host_samples.append(int(Path("/sys/fs/cgroup/memory.current").read_text().strip()))
+            except (OSError, ValueError):
                 pass
             stopped.wait(1)
     sampler = threading.Thread(target=sample, daemon=True)
@@ -178,22 +186,63 @@ def render_remote(run_id, fingerprint, spec_hash, seconds, seed, prompt, cache_s
             sampler.start()
             infer_start = time.perf_counter()
             try:
-                subprocess.run(argv, env=env, cwd=tmp, check=True, timeout=config["timeout"]-75)
+                if batch_three:
+                    import signal
+                    import sys
+                    batch_argv = [sys.executable, "/opt/batch_runner.py",
+                                  "--config", "/opt/model.candidate.json", "--view", str(view),
+                                  "--tmp", tmp, "--target", str(target), "--seed", str(seed)]
+                    # The driver spawns local GPU workers; kill its process group on timeout.
+                    with subprocess.Popen(batch_argv, env=env, cwd=tmp, start_new_session=True) as proc:
+                        try:
+                            if proc.wait(timeout=config["timeout"]-75):
+                                raise subprocess.CalledProcessError(proc.returncode, batch_argv)
+                        except BaseException:
+                            try:
+                                os.killpg(proc.pid, signal.SIGKILL)
+                            except ProcessLookupError:
+                                pass
+                            proc.wait(timeout=10)
+                            raise
+                else:
+                    subprocess.run(argv, env=env, cwd=tmp, check=True, timeout=config["timeout"]-75)
             finally:
                 stopped.set()
                 sampler.join(timeout=10)
             result["cli_wall_s"] = time.perf_counter()-infer_start
-            result["video"] = inspect_video(output, seconds)
-            with output.open("rb") as stream:
-                result["video_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
-            result["video_bytes"] = output.stat().st_size
-            shutil.copyfile(output, target / "video.mp4")
+            if batch_three:
+                from runtime.utils.files import read_json
+                result["batch_load"] = read_json(target / "batch-load.json")
+                result["clips"] = []
+                for name in BATCH_NAMES:
+                    receipt = read_json(target / (name + ".json"))
+                    clip = target / (name + ".mp4")
+                    with clip.open("rb") as stream:
+                        sha = hashlib.file_digest(stream, "sha256").hexdigest()
+                    if sha != receipt["video_sha256"] or clip.stat().st_size != receipt["video_bytes"]:
+                        raise RuntimeError(f"Batch output integrity failed: {name}")
+                    result["clips"].append(receipt)
+                if any(c["worker_pids"] != result["batch_load"]["worker_pids"] for c in result["clips"]):
+                    raise RuntimeError("Batch did not reuse its original worker PIDs")
+                if len({c["video_sha256"] for c in result["clips"]}) != 3:
+                    raise RuntimeError("Batch outputs unexpectedly identical")
+            else:
+                result["video"] = inspect_video(output, seconds)
+                with output.open("rb") as stream:
+                    result["video_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
+                result["video_bytes"] = output.stat().st_size
+                shutil.copyfile(output, target / "video.mp4")
         result.update(status="passed", remote_wall_s=time.perf_counter()-began,
-                      peak_vram_mib=[max(row[i] for row in samples) for i in range(4)] if samples else None)
+                      peak_vram_mib=[max(row[i] for row in samples) for i in range(4)] if samples else None,
+                      sampled_peak_cgroup_memory_bytes=max(host_samples) if host_samples else None)
         atomic_json(target / "receipt.json", result)
         volume.commit()
         return result
     except BaseException as exc:
+        if batch_three:
+            from runtime.utils.files import read_json
+            result["clips"] = [read_json(target / (name + ".json")) for name in BATCH_NAMES
+                               if (target / (name + ".json")).is_file()]
         result.update(status="failed", error_type=type(exc).__name__,
                       remote_wall_s=time.perf_counter()-began)
         atomic_json(target / "failed-receipt.json", result)

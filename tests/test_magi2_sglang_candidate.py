@@ -78,3 +78,72 @@ def test_plan_entrypoint_does_not_allocate():
 def test_build_image_recipe_cpu_local():
     image = build_image(bench.spec(),offline=True)
     assert image is not None
+
+
+def test_batch_plan_full_quality_no_allocation():
+    import json
+    output = subprocess.check_output([sys.executable, str(ROOT/"models/video-005-magi2-sglang/acceptance.py"),
+                                      "--phase", "gpu", "--seconds", "5", "--batch-three"], cwd=ROOT, text=True)
+    p = json.loads(output.strip().split("PLAN ", 1)[1])
+    assert p["batch_three"] and p["gpu"] == "B200+:4" and not p["execute"]
+    assert len(p["argv"]) == 3
+    names, seeds = set(), set()
+    for argv in p["argv"]:
+        assert argv[argv.index("--num-frames")+1] == "126"
+        assert argv[argv.index("--enable-cache-dit")+1] == "false"
+        assert argv[argv.index("--num-inference-steps")+1] == "16"
+        assert argv[argv.index("--attention-backend")+1] == "fa"
+        assert "no music" in argv[argv.index("--prompt")+1]
+        names.add(argv[argv.index("--output-file-path")+1])
+        seeds.add(argv[argv.index("--seed")+1])
+    assert len(names) == len(seeds) == 3
+
+
+def test_batch_uses_exactly_one_generator_and_preserves_receipts(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import hashlib
+    import json
+    model_dir = ROOT/"models/video-005-magi2-sglang"
+    monkeypatch.syspath_prepend(str(model_dir))
+    runner = importlib.import_module("batch_runner")
+    tmp, target = tmp_path/"tmp", tmp_path/"target"
+    tmp.mkdir()
+    target.mkdir()
+    calls = []
+    worker = SimpleNamespace(pid=100, is_alive=lambda: True)
+    class ServerArgs:
+        @staticmethod
+        def from_cli_args(args, unknown):
+            calls.append("args")
+            return args
+    class Sample:
+        @staticmethod
+        def get_cli_args(args):
+            return {"seed": int(args.seed), "output_file_path": args.output}
+    def parse(argv):
+        pick = lambda key: argv[argv.index(key)+1]
+        ns = SimpleNamespace(seed=pick("--seed"), output=pick("--output-file-path"))
+        return ns, [], (lambda a, p: None, lambda a: Sample, ServerArgs, lambda: "fake")
+    class FakeGenerator:
+        local_scheduler_process = [worker]
+        def generate(self, sampling_params_kwargs):
+            params = sampling_params_kwargs
+            calls.append(params["seed"])
+            path = Path(params["output_file_path"])
+            path.write_bytes(str(params["seed"]).encode())
+            return SimpleNamespace(output_file_path=str(path), metrics={"total_duration_ms": 500})
+        def shutdown(self):
+            calls.append("shutdown")
+    def factory(args):
+        calls.append("load")
+        return FakeGenerator()
+    monkeypatch.setattr(runner, "inspect_video", lambda p, s: {"duration": s})
+    records = runner.run_batch(bench.spec(), tmp/"model", tmp, target, 42, parser=parse,
+                               open_generator=factory)
+    assert calls == ["args", "load", 42, 43, 44, "shutdown"]
+    assert len(records) == 3 and len({r["video_sha256"] for r in records}) == 3
+    assert json.loads((target/"batch-load.json").read_text())["worker_pids"] == [100]
+    for r in records:
+        assert r["worker_pids"] == [100]
+        assert hashlib.sha256((target/r["video_file"]).read_bytes()).hexdigest() == r["video_sha256"]
+        assert r["engine_total_s"] == .5

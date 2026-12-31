@@ -55,6 +55,19 @@ uv run python models/video-005-magi2-sglang/acceptance.py --phase environment --
 uv run python models/video-005-magi2-sglang/acceptance.py --phase gpu --profile huaianer --workspace huaianer --run-id smoke-001 --output outputs/magi2/smoke-001/receipt.json --preflight outputs/magi2/cpu.json --execute
 ```
 
+After CPU acceptance, the private full-quality three-clip run uses a single
+local SGLang generator and its original worker processes for three sequential
+requests. The fixed prompts describe original scenes with environmental
+audio only; 5s / 720p / 25 fps / 16 steps, mixed NVFP4 and no step skipping.
+
+```powershell
+uv run python models/video-005-magi2-sglang/acceptance.py --phase gpu --seconds 5 --batch-three --profile huaianer --workspace huaianer --run-id three-001 --output outputs/magi2/three-001/receipt.json --preflight outputs/magi2/cpu.json --execute
+```
+
+The batch saves each clip and SHA receipt before starting the next, with
+per-clip elapsed times and worker PIDs for model-reuse verification. The
+original 2-second smoke mode remains unchanged.
+
 The run prints App and FunctionCall IDs, records actual GPU names/capability
 and sampled VRAM, wall time and validated audiovisual output SHA-256 in
 `/data/model-results/magi2-sglang/<run-id>`, and transfers verified MP4 to the

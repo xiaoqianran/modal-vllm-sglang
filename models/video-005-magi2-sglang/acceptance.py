@@ -28,22 +28,32 @@ def main():
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--prompt", default=PROMPT)
     parser.add_argument("--cache-s5", action="store_true")
+    parser.add_argument("--batch-three", action="store_true", help="Run three fixed 5s full-step videos in one model process")
     parser.add_argument("--execute", action="store_true")
     args = parser.parse_args()
     validate_path_component(args.run_id)
+    if args.batch_three and (args.phase != "gpu" or args.seconds != 5 or args.cache_s5 or args.prompt != PROMPT):
+        parser.error("--batch-three requires --phase gpu --seconds 5, no custom prompt or step cache")
     config = spec()
     argv = command(config, "/local/model", "video.mp4", seconds=args.seconds,
                    seed=args.seed, prompt=args.prompt, cache_s5=args.cache_s5)
+    batch_names = ["video"]
+    if args.batch_three:
+        from batch_runner import batch_cli_requests
+        requests = batch_cli_requests(config, "/local/model", "/local/output", seed=args.seed)
+        batch_names = [req["name"] for req in requests]
+        argv = [req["argv"] for req in requests]
     print("PLAN", json.dumps({"phase": args.phase, "gpu": config["gpu"] if args.phase == "gpu" else None,
                              "volume": config["volume_name"], "volume_version": 2,
-                             "execute": args.execute, "argv": argv}), flush=True)
+                             "execute": args.execute, "batch_three": args.batch_three, "argv": argv}), flush=True)
     if not args.execute:
         return
     if not args.profile or not args.workspace or args.output is None:
         parser.error("Execution requires explicit profile, workspace and output")
     if any(os.getenv(k) for k in ("MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET", "MODAL_SERVER_URL")):
         raise SystemExit("Remove credential/server overrides before selecting a profile")
-    if args.output.exists() or (args.phase == "gpu" and (args.output.parent / "video.mp4").exists()):
+    if args.output.exists() or (args.phase == "gpu" and any(
+            (args.output.parent / (name + ".mp4")).exists() for name in batch_names)):
         raise FileExistsError("Refusing to overwrite acceptance outputs")
     os.environ.update(MODAL_PROFILE=args.profile, MODAL_ENVIRONMENT=args.environment)
     gpu = args.phase == "gpu"
@@ -66,7 +76,8 @@ def main():
     here = Path(__file__).resolve().parent
     image = (build_image(config, offline=True)
              .add_local_file(str(here / "model.candidate.json"), "/opt/model.candidate.json", copy=False)
-             .add_local_file(str(here / "benchmark.py"), "/opt/benchmark.py", copy=False))
+             .add_local_file(str(here / "benchmark.py"), "/opt/benchmark.py", copy=False)
+             .add_local_file(str(here / "batch_runner.py"), "/opt/batch_runner.py", copy=False))
     fn = app.function(image=image, gpu=config["gpu"] if gpu else None,
                       cpu=config["cpu"] if gpu else 2, memory=config["memory"] if gpu else 8192,
                       timeout=config["timeout"] if gpu else 240, startup_timeout=config["startup_timeout"],
@@ -74,7 +85,7 @@ def main():
                       scaledown_window=2, single_use_containers=True,
                       volumes=model_mounts(config), serialized=False)(
                           render_remote if gpu else environment_remote)
-    call_args = (args.run_id, fingerprint, digest, args.seconds, args.seed, args.prompt, args.cache_s5) if gpu else ()
+    call_args = (args.run_id, fingerprint, digest, args.seconds, args.seed, args.prompt, args.cache_s5, args.batch_three) if gpu else ()
     with modal.enable_output(), app.run(environment_name=args.environment):
         print("APP_ID", app.app_id, flush=True)
         call = fn.spawn(*call_args)
@@ -88,9 +99,14 @@ def main():
                        workspace=args.workspace, environment=args.environment)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     if gpu:
-        download_volume_file(model_volume(), volume_key(f"/model-results/magi2-sglang/{args.run_id}/video.mp4"),
-                             args.output.parent / "video.mp4", expected_sha256=receipt["video_sha256"],
-                             kind="video", refuse_existing=True, max_bytes=512*1024*1024)
+        clips = receipt["clips"] if args.batch_three else [dict(receipt, video_file="video.mp4")]
+        if [clip["video_file"] for clip in clips] != [name + ".mp4" for name in batch_names]:
+            raise RuntimeError("Unexpected video filenames in acceptance receipt")
+        for clip in clips:
+            name = clip["video_file"]
+            download_volume_file(model_volume(), volume_key(f"/model-results/magi2-sglang/{args.run_id}/{name}"),
+                                 args.output.parent / name, expected_sha256=clip["video_sha256"],
+                                 kind="video", refuse_existing=True, max_bytes=512*1024*1024)
     atomic_json(args.output, receipt)
     print("RESULT", json.dumps(receipt), flush=True)
 
