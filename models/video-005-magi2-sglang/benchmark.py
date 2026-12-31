@@ -12,6 +12,7 @@ import threading
 import time
 
 SGLANG_VERSION = "1.0.2.dev20261231+g13017fa037"
+BATCH_CLI_VERSION = "native-argv-v2"
 BATCH_NAMES = ("01-alpine-lake", "02-coastal-train", "03-rainy-lanterns")
 ROOT = Path(__file__).resolve().parent
 PROMPT = ("A quiet rocky coast, waves wash onto the beach. Wide fixed camera, "
@@ -112,8 +113,21 @@ def environment_remote():
         for arg in command(config, view, Path(tmp)/"out.mp4", cache_s5=True):
             if arg.startswith("--") and arg not in help_text:
                 raise RuntimeError(f"missing pinned SGLang CLI option {arg}")
+        import sys
+        subprocess_result = subprocess.run(
+            [sys.executable, "/opt/batch_runner.py", "--config", "/opt/model.candidate.json",
+             "--view", str(view), "--tmp", tmp, "--validate-cli"],
+            capture_output=True, text=True, timeout=120,
+        )
+        if subprocess_result.returncode != 0:
+            raise RuntimeError(f"Pinned batch CLI validation failed: {subprocess_result.stderr[-8000:] or subprocess_result.stdout[-8000:]}")
+        prefix = "BATCH_CLI_VALIDATION "
+        checks = [json.loads(line[len(prefix):]) for line in subprocess_result.stdout.splitlines()
+                  if line.startswith(prefix)]
+        if len(checks) != 1 or checks[0].get("version") != BATCH_CLI_VERSION:
+            raise RuntimeError("Missing pinned batch CLI parser validation")
     return {"status": "passed", "fingerprint": fingerprint, "spec_hash": digest,
-            "sglang": SGLANG_VERSION, "cache_components": sorted(paths)}
+            "sglang": SGLANG_VERSION, "cache_components": sorted(paths), "batch_cli": checks[0]}
 
 
 def inspect_video(path, seconds):

@@ -8,7 +8,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from benchmark import command, environment_remote, render_remote, spec, SGLANG_VERSION, PROMPT
+from benchmark import command, environment_remote, render_remote, spec, SGLANG_VERSION, PROMPT, BATCH_CLI_VERSION
 from runtime.config.storage import volume_key
 from runtime.tasks.task_identity import intent_digest
 from runtime.utils.files import atomic_json, download_volume_file, read_json
@@ -67,6 +67,11 @@ def main():
                 or preflight.get("workspace") != args.workspace or preflight.get("environment") != args.environment
                 or digest != intent_digest(config) or not isinstance(fingerprint, str) or len(fingerprint) != 64):
             raise RuntimeError("Missing or incompatible CPU acceptance receipt")
+        if args.batch_three and preflight.get("batch_cli") != {
+            "status": "passed", "version": BATCH_CLI_VERSION, "requests": 3,
+            "pipeline": "Magi2BasePipeline", "server_args_forwarded": True, "sampling_params_validated": True,
+        }:
+            raise RuntimeError("Three-video GPU run requires fresh pinned CLI parser CPU acceptance")
     import modal
     from runtime.serving.image_builder import build_image
     from runtime.serving.modal_setup import model_mounts, model_volume
@@ -80,7 +85,7 @@ def main():
              .add_local_file(str(here / "batch_runner.py"), "/opt/batch_runner.py", copy=False))
     fn = app.function(image=image, gpu=config["gpu"] if gpu else None,
                       cpu=config["cpu"] if gpu else 2, memory=config["memory"] if gpu else 8192,
-                      timeout=config["timeout"] if gpu else 240, startup_timeout=config["startup_timeout"],
+                      timeout=config["timeout"] if gpu else 360, startup_timeout=config["startup_timeout"],
                       max_containers=1, min_containers=0, buffer_containers=0, retries=0,
                       scaledown_window=2, single_use_containers=True,
                       volumes=model_mounts(config), serialized=False)(

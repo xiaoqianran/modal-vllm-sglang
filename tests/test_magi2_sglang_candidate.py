@@ -111,25 +111,53 @@ def test_batch_uses_exactly_one_generator_and_preserves_receipts(tmp_path, monke
     target.mkdir()
     calls = []
     worker = SimpleNamespace(pid=100, is_alive=lambda: True)
+    import argparse
     class ServerArgs:
         @staticmethod
-        def from_cli_args(args, unknown):
+        def get_provided_args(args, unknown, *, argv=None):
+            # Pinned SGLang filters Namespace fields by raw CLI tokens.
+            provided = {arg.split("=", 1)[0][2:].replace("-", "_")
+                        for arg in (sys.argv[1:] if argv is None else argv) + unknown
+                        if arg.startswith("--")}
+            return {key: value for key, value in vars(args).items() if key in provided}
+        @classmethod
+        def from_cli_args(cls, args, unknown, *, argv=None):
             calls.append("args")
+            forwarded = cls.get_provided_args(args, unknown, argv=argv)
+            runner.assert_server_args(forwarded, tmp/"model")
             return args
     class Sample:
         @staticmethod
         def get_cli_args(args):
-            return {"seed": int(args.seed), "output_file_path": args.output}
+            return {key: getattr(args, key) for key in (
+                "seed", "prompt", "num_frames", "fps", "width", "height",
+                "guidance_scale", "num_inference_steps", "quality", "save_output",
+                "enable_cache_dit")}
+    def override_output(args, params):
+        params.update(output_path=str(Path(args.output_file_path).parent),
+                      output_file_name=Path(args.output_file_path).name)
     def parse(argv):
-        pick = lambda key: argv[argv.index(key)+1]
-        ns = SimpleNamespace(seed=pick("--seed"), output=pick("--output-file-path"))
-        return ns, [], (lambda a, p: None, lambda a: Sample, ServerArgs, lambda: "fake")
+        p = argparse.ArgumentParser()
+        for flag in ("--model-path", "--attention-backend", "--warmup-mode", "--prompt",
+                     "--quality", "--output-file-path"):
+            p.add_argument(flag)
+        for flag in ("--num-gpus", "--ulysses-degree", "--tp-size", "--seed", "--num-inference-steps",
+                     "--width", "--height", "--num-frames", "--fps"):
+            p.add_argument(flag, type=int)
+        p.add_argument("--guidance-scale", type=float)
+        p.add_argument("--component-residency", nargs="+")
+        p.add_argument("--use-fsdp-inference", type=lambda x: x == "true")
+        p.add_argument("--enable-cache-dit", type=lambda x: x == "true")
+        p.add_argument("--save-output", action="store_true")
+        ns, unknown = p.parse_known_args(argv[2:])
+        assert not unknown
+        return ns, unknown, (override_output, lambda a: Sample, ServerArgs, lambda: "fake")
     class FakeGenerator:
         local_scheduler_process = [worker]
         def generate(self, sampling_params_kwargs):
             params = sampling_params_kwargs
             calls.append(params["seed"])
-            path = Path(params["output_file_path"])
+            path = Path(params["output_path"]) / params["output_file_name"]
             path.write_bytes(str(params["seed"]).encode())
             return SimpleNamespace(output_file_path=str(path), metrics={"total_duration_ms": 500})
         def shutdown(self):
@@ -138,6 +166,7 @@ def test_batch_uses_exactly_one_generator_and_preserves_receipts(tmp_path, monke
         calls.append("load")
         return FakeGenerator()
     monkeypatch.setattr(runner, "inspect_video", lambda p, s: {"duration": s})
+    monkeypatch.setattr(sys, "argv", ["batch_runner.py", "--config", "candidate.json", "--view", "wrapper-only"])
     records = runner.run_batch(bench.spec(), tmp/"model", tmp, target, 42, parser=parse,
                                open_generator=factory)
     assert calls == ["args", "load", 42, 43, 44, "shutdown"]
