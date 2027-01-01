@@ -36,11 +36,13 @@ def image_commands(uv_backend="xatlas",shape_backend="pixal3d"):
         commands.extend(install_commands())
     return commands
 
-def validate_receipts(receipt,audit,reference,workspace,environment,uv_backend,shape_backend,supra_static_kv,residency):
+def validate_receipts(receipt,audit,reference,workspace,environment,uv_backend,shape_backend,supra_static_kv,residency,direct_level=1024):
     """Shared fail-closed CPU/weight gate for single and serial batch execution."""
     suffix=".vecshape" if shape_backend=="vecshape" else ""
     for k,v in {"status":"passed","source":SOURCE,"input":reference,"workspace":workspace,"environment":environment}.items():
         if receipt.get(k)!=v: raise RuntimeError("Preflight mismatch: "+k)
+    if receipt.get("direct3d_level",1024) != direct_level:
+        raise RuntimeError("Preflight Direct3D geometry level mismatch")
     if receipt.get("residency","staged") != residency:
         raise RuntimeError("Preflight residency policy mismatch")
     if residency=="resident" and not (receipt.get("weight_plan") or {}).get("selected_payload_bytes"):
@@ -97,6 +99,7 @@ def main():
     p.add_argument("--preflight",type=Path)
     p.add_argument("--weights-audit",type=Path)
     p.add_argument("--uv-backend",choices=("xatlas","sprint3d"),default="sprint3d")
+    p.add_argument("--direct3d-level",type=int,choices=(1024,1536),default=1024,help="BF16 cascade endpoint; 1536 adds the third geometry pass, not texture resolution.")
     p.add_argument("--shape-backend",choices=("pixal3d","vecshape"),default="vecshape")
     p.add_argument("--residency",choices=("resident","staged"),default=None,
                    help="Default: strict GPU residency for VecShape. Use staged for the verified low-VRAM baseline.")
@@ -112,7 +115,7 @@ def main():
     reference=check_image(data)
     if not args.execute:
         print(json.dumps({"status":"plan","source":SOURCE,"input":reference,"phase":args.phase,"uv_backend":args.uv_backend,"shape_backend":args.shape_backend,
-                          "residency":policy,"supra_static_kv_enabled":args.supra_static_kv}))
+                          "residency":policy,"direct3d_level":args.direct3d_level,"supra_static_kv_enabled":args.supra_static_kv}))
         return
     if not args.academic_research:
         p.error("SUPRA-Tex material adapter uses Qwen Research License; research only")
@@ -128,7 +131,7 @@ def main():
         if not args.preflight or not args.weights_audit: p.error("GPU requires CPU and weights-audit receipts")
         receipt=read_json(args.preflight)
         fingerprint=validate_receipts(receipt,read_json(args.weights_audit),reference,args.workspace,args.environment,
-                                      args.uv_backend,args.shape_backend,args.supra_static_kv,policy)
+                                      args.uv_backend,args.shape_backend,args.supra_static_kv,policy,args.direct3d_level)
     import modal
     from runtime.serving.modal_setup import model_mounts,model_volume
     from runtime.config.storage import volume_key
@@ -145,13 +148,14 @@ def main():
         memory=gpu_memory if gpu else 8192, timeout=1500 if gpu else 300, startup_timeout=300,
         min_containers=0,max_containers=1,buffer_containers=0,retries=0,scaledown_window=2,
         single_use_containers=True,volumes=model_mounts(spec),serialized=False)(generate if gpu else preflight)
-    with modal.enable_output(), app.run(environment_name=args.environment):
+    from bounded_app import bounded_run
+    with modal.enable_output(),bounded_run(app,args.output,environment_name=args.environment):
         print("APP_ID",app.app_id,flush=True)
         if gpu:
             expected_shape=receipt["shape_gate"]["logical_weight_bytes"] if policy=="resident" else None
-            call=fn.spawn(args.run_id,data,fingerprint,args.uv_backend,gpu_memory,args.shape_backend,args.supra_static_kv,policy,expected_shape)
+            call=fn.spawn(args.run_id,data,fingerprint,args.uv_backend,gpu_memory,args.shape_backend,args.supra_static_kv,policy,expected_shape,args.direct3d_level)
         else:
-            call=fn.spawn(data,args.uv_backend,args.shape_backend,args.supra_static_kv,policy)
+            call=fn.spawn(data,args.uv_backend,args.shape_backend,args.supra_static_kv,policy,direct_level=args.direct3d_level)
         print("CALL_ID",call.object_id,flush=True)
         try:
             receipt=call.get(timeout=1800 if gpu else 600)

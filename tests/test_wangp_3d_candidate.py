@@ -160,6 +160,8 @@ def test_shared_receipt_gate_preserves_resident_requirements():
     def gate(residency):
         return validate_receipts(receipt,audit,ref,"workspace","main","sprint3d","vecshape",False,residency)
     assert gate("staged")=="fingerprint"
+    with pytest.raises(RuntimeError,match="geometry level mismatch"):
+        validate_receipts(receipt,audit,ref,"workspace","main","sprint3d","vecshape",False,"staged",1536)
     with pytest.raises(RuntimeError,match="residency policy"): gate("resident")
     receipt["residency"]="resident"
     with pytest.raises(RuntimeError,match="residency policy"): gate("staged")

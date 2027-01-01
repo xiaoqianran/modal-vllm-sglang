@@ -35,8 +35,15 @@ def resolve_policy(shape, policy):
         raise ValueError("resident requires the VecShape + Direct3D + SUPRA route")
     return policy
 
-def checkpoint_plan(roots):
+def direct_passes(level):
+    if type(level) is not int or level not in (1024, 1536):
+        raise ValueError("Direct3D geometry level must be 1024 or 1536")
+    return (512, 1024) if level == 1024 else (512, 1024, 1536)
+
+
+def checkpoint_plan(roots, direct_level=1024):
     """CPU read of headers only. File payloads, not a prediction of live VRAM."""
+    direct_passes(direct_level)
     files = {}
     total = used = 0
     for group, names in FILES.items():
@@ -55,7 +62,7 @@ def checkpoint_plan(roots):
                 if not 0 <= a <= b <= size - n - 8: raise ValueError(f"bad tensor offsets: {name}")
                 intervals.append((a,b))
                 d = desc["dtype"]; dtypes[d] = dtypes.get(d,0) + b-a
-                if name != "direct3d_v3_bf16.safetensors" or not key.startswith("stage1536."):
+                if direct_level == 1536 or name != "direct3d_v3_bf16.safetensors" or not key.startswith("stage1536."):
                     active += b-a
             pos=0
             for a,b in sorted(intervals):
@@ -170,7 +177,8 @@ def _lora_report(transformer):
 
 class NativeStages:
     """Use the same upstream postprocessor handlers; omit only the UI's between-stage unload policy."""
-    def __init__(self, wgp):
+    def __init__(self, wgp, direct_level=1024):
+        direct_passes(direct_level)
         import torch
         from mmgp import allocator
         from shared.cuda_memory import VRAM_ALLOCATOR
@@ -188,8 +196,8 @@ class NativeStages:
             if stage=="supratex_texture":
                 pipe.material._load_adapter()
                 pipe.material.embeddings=pipe.material.embeddings.to("cuda:0")
-            # No unused 1536 pass. Its CPU source stays untouched.
-            include = EXPECTED[stage] - ({"transformer3"} if stage=="direct3d_v3" else set())
+            # Only materialize the third denoiser for an explicit 1536 request.
+            include = EXPECTED[stage] - ({"transformer3"} if stage=="direct3d_v3" and direct_level==1024 else set())
             for name in sorted(include): manager.ensure_model_loaded(name)
             torch.cuda.synchronize()
             if not include.issubset(manager.active_models_ids) or manager.in_place or manager.auto_preload is not None:

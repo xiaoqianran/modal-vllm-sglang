@@ -52,7 +52,8 @@ def main():
         memory=(32768,65536) if gpu else 8192,timeout=900 if gpu else 300,startup_timeout=300,
         min_containers=0,max_containers=1,buffer_containers=0,retries=0,scaledown_window=2,
         single_use_containers=True,volumes=model_mounts(spec),serialized=False)(run_gpu if gpu else preflight)
-    with modal.enable_output(),app.run(environment_name=a.environment):
+    from bounded_app import bounded_run
+    with modal.enable_output(),bounded_run(app,a.output,environment_name=a.environment):
         print("APP_ID",app.app_id,flush=True)
         call=fn.spawn(a.run_id,data,spec,shared,lock,gate) if gpu else fn.spawn(data,spec,shared,lock)
         print("CALL_ID",call.object_id,flush=True)

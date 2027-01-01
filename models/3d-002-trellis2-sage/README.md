@@ -7,6 +7,14 @@ not an attention patch on WanGP's separate geometry/texturing workflow.
 
 The [same-mesh export UV benchmark](EXPORT-UV.md) is separately opt-in; it does not alter inference or export defaults.
 
+## Select one backend without paying for the other
+
+Use **this same `acceptance.py`** for the pinned Fast-TRELLIS2 runtime. Add `--engine native` (native FlashAttention kernel), `--engine sage` (Sage self-attention), or `--engine ab` (native then Sage in a single loaded process) to **both** the `--phase cpu` and `--phase gpu` commands below. The GPU call rejects mismatched receipts. The original A/B default remains compatible; for one asset use an explicit single engine. These are two attention settings of Fast-TRELLIS2 with original Microsoft weights, not a comparison of two unrelated architectures. [The existing WanGP native implementation](../3d-002-wangp-trellis2/README.md) uses a different runtime and remains a separate entry.
+
+The standard export stays xatlas, remesh enabled and two embedded 4K PBR maps. Sprint3D did not pass the material-quality test and is never enabled by a normal engine choice. To reproduce the experimental UV comparison requires an explicit `--experiment export-uv`; it cannot run under the native attention selector. A rejected experimental candidate must not be promoted on speed alone.
+
+An empty cache previously required 21 files / 16,180,039,256 B across TRELLIS.2-4B, the original sparse-structure decoder and DINOv3. Use only a properly licensed/authorized DINOv3 checkpoint and keep this candidate private. One GPU, 900 s worker + 300 s startup limits, minimum 0, maximum 1, no retries. At $3.39/GPU-hour, 1200 s of GPU time alone would be $1.13; this excludes CPU/RAM/image-build/storage. The local runner writes `<output>.release.json` with the stopped state and container count, including after a failed call. If the client dies, use the printed `APP_ID` to stop/inspect only this test app. The historic A/B exercised both kernels. Individual engine CLI selections have offline coverage, not a new cloud result.
+
 ## Fidelity and reproducibility
 
 - Original Microsoft BF16 flow files, native FP16 decoders, official DINOv3.

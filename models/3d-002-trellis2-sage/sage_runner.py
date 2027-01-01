@@ -112,7 +112,24 @@ def env_only():
     if result["cuda_available"]: raise RuntimeError("CPU gate allocated GPU")
     return {"status":"passed","environment_gate":result,"gpu_tested":False}
 
-def preflight(data, spec, lock, export_ab=False, xatlas_only=False):
+def profiles_for(engine, export_ab=False):
+    if engine not in (None, "native", "sage", "ab"):
+        raise ValueError(f"Unknown attention profile: {engine}")
+    if export_ab:
+        if engine not in (None, "sage"):
+            raise ValueError("Export experiments require the Sage generator")
+        return ["sage"]
+    return list(SETTINGS["profiles"]) if engine in (None, "ab") else [engine]
+
+
+def check_profile_gate(gate, profiles):
+    # Historic gate had no engine field and authorized the original paired run.
+    legacy = profiles_for(None, bool(gate.get("export_gate")))
+    if gate.get("generator_profiles", legacy) != profiles:
+        raise RuntimeError("Matching CPU generator profile gate required")
+
+
+def preflight(data, spec, lock, export_ab=False, xatlas_only=False, engine=None):
     gate=env_only()
     paths,fp=cached(spec,lock,audit=True)
     config(paths)
@@ -120,10 +137,10 @@ def preflight(data, spec, lock, export_ab=False, xatlas_only=False):
         from uv_atlas import cpu_gate
         from export_pair import verify_export_source
         gate["export_gate"]={"ovoxel_source":verify_export_source(),"xatlas_only":xatlas_only,"atlas":None if xatlas_only else cpu_gate()}
-    return {**gate,"fingerprint":fp,"input":image_info(data),"settings":SETTINGS,
+    return {**gate,"generator_profiles":profiles_for(engine,export_ab),"fingerprint":fp,"input":image_info(data),"settings":SETTINGS,
             "weight_hashes":{e["root"]+"/"+e["name"]:e["sha256"] for e in lock}}
 
-def run_gpu(run_id,data,spec,lock,gate):
+def run_gpu(run_id,data,spec,lock,gate,engine=None):
     import functools
     import gc
     import tempfile
@@ -137,6 +154,8 @@ def run_gpu(run_id,data,spec,lock,gate):
     from wangp_runner import inspect_glb
 
     export_ab = bool(gate.get("export_gate"))
+    profiles = profiles_for(engine,export_ab)
+    check_profile_gate(gate,profiles)
     if export_ab:
         from export_pair import verify_export_source, run_pair
         xatlas_only = gate["export_gate"].get("xatlas_only", False)
@@ -161,7 +180,7 @@ def run_gpu(run_id,data,spec,lock,gate):
     out.mkdir(parents=True,exist_ok=False)
     volume=modal.Volume.from_name(runtime_volume_name(),version=VOLUME_VERSION)
     ref=out/"reference.png"; ref.write_bytes(data)
-    receipt={"status":"running","source":SOURCE,"settings":SETTINGS,"input":gate["input"],
+    receipt={"status":"running","generator_profiles":profiles,"source":SOURCE,"settings":SETTINGS,"input":gate["input"],
              "hardware":torch.cuda.get_device_name(),"gpu_memory_bytes":torch.cuda.get_device_properties(0).total_memory,
              "versions":evidence["versions"],"runs":[]}
     start=time.perf_counter()
@@ -189,7 +208,7 @@ def run_gpu(run_id,data,spec,lock,gate):
             sageattention.sageattn=observed
             try:
                 names=["reference.png"]
-                for profile in (("sage",) if export_ab else SETTINGS["profiles"]):
+                for profile in profiles:
                     torch.cuda.reset_peak_memory_stats()
                     pipe.configure_profile(profile,pipeline_type=SETTINGS["pipeline"])
                     if pipe.enable_faster or pipe.low_vram:
