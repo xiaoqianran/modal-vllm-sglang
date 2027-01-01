@@ -5,9 +5,9 @@ import struct
 from pathlib import Path
 from types import ModuleType,SimpleNamespace
 
-import numpy as np
-from PIL import Image
 import pytest
+np=pytest.importorskip('numpy')
+from PIL import Image
 
 from runtime.serving.ovoxel_material_diagnostic import Capture, cpu_replay, replay_files, sample_indices
 
