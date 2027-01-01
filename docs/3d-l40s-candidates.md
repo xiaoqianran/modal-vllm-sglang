@@ -82,3 +82,7 @@ python models/3d-002-trellis2-sage/cpu_finish.py --receipt gpu.json --payload "<
 ```
 
 本地 CPU **同一合成双三角面、双4K像素、相同掩膜**实验，覆盖率76.5625%，NPZ 117,443,718B，序列化0.113s，读取+SHA+验证0.352s；顺序补洞5.778s→并行2.935s，CPU完整 finalize 8.562s→4.375s，GLB 两次 SHA 都为 `ab5b94ca2f80ac41a71017045fd84d99f290d8b2381ed8f7e77a64293b74813b`，回读双4K PBR逐像素相同、未漏任何面。**合成 CPU 基准不是199万面真实资产或云端 A/B。** 真实 payload 大小/Volume commit/下载耗时可能吃掉收益。下一次以同一真实 mesh/UV/像素对照；只有满足精度、总时长和成本门禁才推广，且价格收益 = 避免GPU计费秒×费率 - 新CPU计费/传输/存储。Direct几何导出历史约0.21s，Hi3D 2.24s，UltraShape5.21s，BLIP约10.68s包含材质，不盲目拆分；先度量。
+
+## 合并回归
+
+执行完整本地 pytest：1409 通过、7 跳过、377 子测试通过、3 失败，95.80s；失败为旧基线已复现的 Ming snapshot_warmup KeyError、MAGI-2/Vidu 同名 benchmark import、Basalt native_trace serialized=True。此次相关八组联合测试102通过/6子测试通过，未发现新3D故障；上述非3D旧问题不在本轮修改范围。真实GPU证据绑定 dc018de，验收文档/测试整合版 7f4861d 未改推理运行代码。
