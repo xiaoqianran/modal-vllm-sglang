@@ -1,0 +1,5 @@
+https://github.com/deepbeepmeep/kernels/releases/download/Flash2/flash_attn-2.8.3%2Bcu130torch2.10-cp311-cp311-linux_x86_64.whl#sha256=a90060d3a96a3f85852940af13522433867529ed66f047c25d1391aace3bb998
+https://github.com/PozzettiAndrea/cuda-wheels/releases/download/cumesh-latest/cumesh-0.0.1%2Bcu130torch2.10-cp311-cp311-manylinux_2_35_x86_64.whl#sha256=0c02bce80aae8681abaa5d50ab3816c7bf226a7c93db1626353967eefc3a9d02
+https://github.com/PozzettiAndrea/cuda-wheels/releases/download/flex_gemm-latest/flex_gemm-1.0.0%2Bcu130torch2.10-cp311-cp311-manylinux_2_34_x86_64.manylinux_2_35_x86_64.whl#sha256=481d251b6a82c5b20d2d6a9bb4d007198fe35294068e391fc9a0e135c9fd242b
+https://github.com/PozzettiAndrea/cuda-wheels/releases/download/o_voxel-latest/o_voxel-0.0.1%2Bcu130torch2.10-cp311-cp311-manylinux_2_34_x86_64.manylinux_2_35_x86_64.whl#sha256=1db8c396f2c042a2da58c5a24cdf289c2a4ce24a5417c2805507567b07c03b51
+https://github.com/PozzettiAndrea/cuda-wheels/releases/download/nvdiffrast-latest/nvdiffrast-0.4.0%2Bcu130torch2.10-cp311-cp311-manylinux_2_34_x86_64.manylinux_2_35_x86_64.whl#sha256=9066d1ea8f162f3b8f2661f25bce29e10c34310ee04de633b5c71decfbcd9d9a
