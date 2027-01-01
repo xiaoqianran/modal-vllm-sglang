@@ -73,7 +73,7 @@ def main():
     app=modal.App("wangp-3d-"+args.phase+"-"+args.run_id)
     gpu_memory=65536 if args.uv_backend=="sprint3d" else 131072
     fn=app.function(image=image,gpu="RTX-PRO-6000" if gpu else None,cpu=8 if gpu else 2,
-        memory=gpu_memory if gpu else 8192, timeout=1500 if gpu else 300, startup_timeout=300,
+        memory=gpu_memory if gpu else 8192, timeout=900 if gpu else 300, startup_timeout=240 if gpu else 300,
         min_containers=0,max_containers=1,buffer_containers=0,retries=0,scaledown_window=2,
         single_use_containers=True,volumes=model_mounts(spec),serialized=False)(generate if gpu else preflight)
     from bounded_app import bounded_run
@@ -86,7 +86,7 @@ def main():
             call=fn.spawn(data,args.uv_backend,args.shape_backend,args.supra_static_kv,policy,direct_level=args.direct3d_level)
         print("CALL_ID",call.object_id,flush=True)
         try:
-            receipt=call.get(timeout=1800 if gpu else 600)
+            receipt=call.get(timeout=1140 if gpu else 600)
         except BaseException:
             call.cancel(terminate_containers=True)
             raise

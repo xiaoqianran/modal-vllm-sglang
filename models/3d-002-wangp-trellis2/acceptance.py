@@ -49,7 +49,7 @@ def main():
     image=build_image(BASE/"model.vecshape.candidate.json","sprint3d","vecshape").add_local_file(HERE/"trellis2_runner.py",remote_path="/opt/trellis2_runner.py",copy=False)
     app=modal.App("trellis2-native-"+a.phase+"-"+a.run_id)
     fn=app.function(image=image,gpu="RTX-PRO-6000" if gpu else None,cpu=8 if gpu else 2,
-        memory=(32768,65536) if gpu else 8192,timeout=900 if gpu else 300,startup_timeout=300,
+        memory=(32768,65536) if gpu else 8192,timeout=900 if gpu else 300,startup_timeout=240 if gpu else 300,
         min_containers=0,max_containers=1,buffer_containers=0,retries=0,scaledown_window=2,
         single_use_containers=True,volumes=model_mounts(spec),serialized=False)(run_gpu if gpu else preflight)
     from bounded_app import bounded_run
@@ -57,7 +57,7 @@ def main():
         print("APP_ID",app.app_id,flush=True)
         call=fn.spawn(a.run_id,data,spec,shared,lock,gate) if gpu else fn.spawn(data,spec,shared,lock)
         print("CALL_ID",call.object_id,flush=True)
-        try: result=call.get(timeout=1200 if gpu else 600)
+        try: result=call.get(timeout=1140 if gpu else 600)
         except BaseException:
             call.cancel(terminate_containers=True); raise
         result.update(app_id=app.app_id,call_id=call.object_id,workspace=a.workspace,environment=a.environment)

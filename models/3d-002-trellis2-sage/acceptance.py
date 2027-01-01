@@ -83,20 +83,22 @@ def main():
         raise RuntimeError("Matching CPU gate required")
     if gpu: check_profile_gate(gate,profiles)
     app=modal.App("trellis2-sage-"+a.phase+"-"+a.run_id)
-    fn=app.function(image=build_image(export_ab,xatlas_only),gpu="RTX-PRO-6000" if gpu else None,cpu=8 if gpu else 2,
-        memory=(32768,65536) if gpu else 8192,timeout=900 if gpu else 300,startup_timeout=300,
+    image=build_image(export_ab,xatlas_only)
+    fn=app.function(image=image,gpu="RTX-PRO-6000" if gpu else None,cpu=8 if gpu else 2,
+        memory=(32768,65536) if gpu else 8192,timeout=900 if gpu else 300,startup_timeout=240 if gpu else 300,
         min_containers=0,max_containers=1,buffer_containers=0,retries=0,scaledown_window=2,
         single_use_containers=True,volumes=model_mounts(spec) if gpu or cpu else {},serialized=False)(
         run_gpu if gpu else preflight if cpu else env_only)
     from bounded_app import bounded_run
     with modal.enable_output(),bounded_run(app,a.output,environment_name=a.environment):
-        print("APP_ID",app.app_id,flush=True)
+        print("APP_ID",app.app_id,"IMAGE_ID",image.object_id,flush=True)
+        if gpu and gate.get("image_id") and gate["image_id"]!=image.object_id: raise RuntimeError("Image changed after CPU gate")
         call=fn.spawn(a.run_id,data,spec,lock,gate,a.engine) if gpu else fn.spawn(data,spec,lock,export_ab,xatlas_only,a.engine) if cpu else fn.spawn()
         print("CALL_ID",call.object_id,flush=True)
-        try: result=call.get(timeout=1200 if gpu else 600)
+        try: result=call.get(timeout=1140 if gpu else 600)
         except BaseException:
             call.cancel(terminate_containers=True);raise
-        result.update(app_id=app.app_id,call_id=call.object_id,workspace=a.workspace,environment=a.environment)
+        result.update(image_id=image.object_id,app_id=app.app_id,call_id=call.object_id,workspace=a.workspace,environment=a.environment)
     if gpu:
         for name,sha in result["artifacts"].items():
             download_volume_file(model_volume(),volume_key(f"/model-results/trellis2-sage/{a.run_id}/{name}"),

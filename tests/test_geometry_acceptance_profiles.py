@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from pathlib import Path
 from types import ModuleType, SimpleNamespace as NS
+import ast
 import importlib.util
 import json
 import struct
@@ -140,3 +141,54 @@ def test_sibling_acceptance_module_not_resolved_by_basename(monkeypatch):
         spec.loader.exec_module(module)
         assert module.build_image is wangp_preflight.build_image
     assert sys.modules["acceptance"] is unrelated
+
+
+def test_geometry_only_lock_has_no_restricted_material_dependencies():
+    from direct3d_geometry import check_spec, SETTINGS
+    spec=json.loads((DIRECT/"model.direct3d.candidate.json").read_text())
+    lock=json.loads((DIRECT/"weight-lock.direct3d.json").read_text())
+    check_spec(spec,lock)
+    assert sum(e["size"] for e in lock.values()) == 10_806_966_956
+    assert SETTINGS["passes"] == [512,1024,1536]
+    assert SETTINGS["steps_per_pass"] == 15
+    assert SETTINGS["precision"] == "BF16"
+    with pytest.raises(RuntimeError,match="Geometry-only"):
+        check_spec(spec, dict(lock, **{"Qwen.safetensors": {}}))
+
+
+def test_gpu_budget_is_at_most_authorized_bounds():
+    # Read exact declared configuration, not a simulated elapsed result.
+    for path in (DIRECT/"acceptance.py", DIRECT/"direct3d_geometry.py", FAST/"acceptance.py",
+                 ROOT/"models/3d-002-wangp-trellis2/acceptance.py"):
+        tree=ast.parse(path.read_text(encoding="utf8"))
+        for n in ast.walk(tree):
+            if not isinstance(n,ast.Call) or not isinstance(n.func,ast.Attribute) or n.func.attr!="function":
+                continue
+            kw={i.arg:i.value for i in n.keywords}
+            if "gpu" not in kw: continue
+            for key,limit in (("timeout",900),("startup_timeout",240)):
+                value=kw[key]
+                actual=ast.literal_eval(value.body if isinstance(value,ast.IfExp) else value)
+                assert 0 < actual <= limit
+            for key,limit in (("min_containers",0),("max_containers",1),("retries",0)):
+                assert ast.literal_eval(kw[key]) == limit
+            break
+        else:
+            pytest.fail(f"Missing bounded GPU function in {path}")
+
+
+def test_direct_geometry_plan_on_self_contained_glb(tmp_path):
+    from direct3d_geometry import coarse_info
+    doc={"asset":{"version":"2.0"},"meshes":[{"primitives":[{"attributes":{"POSITION":1},"indices":0}]}],
+         "accessors":[{"count":3},{"count":3}]}
+    payload=json.dumps(doc).encode()
+    payload+=b" "*(-len(payload)%4)
+    raw=struct.pack("<4sIII4s",b"glTF",2,20+len(payload),len(payload),b"JSON")+payload
+    path=tmp_path/"coarse.glb";path.write_bytes(raw)
+    img=tmp_path/"ref.png";Image.new("RGBA",(8,8), (10,20,30,128)).save(img)
+    out=tmp_path/"receipt.json"
+    plan=json.loads(subprocess.check_output([sys.executable,str(DIRECT/"direct3d_geometry.py"),
+         "--profile","local","--workspace","local","--phase","gpu","--mesh",str(path),"--image",str(img),
+         "--run-id","test","--output",str(out)],text=True))
+    assert plan["coarse"]==coarse_info(raw) and plan["settings"]["resolution"]==1536 and not out.exists()
+    with pytest.raises(ValueError):coarse_info(raw[:-1])
