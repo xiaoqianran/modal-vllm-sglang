@@ -73,10 +73,10 @@ class Contracts(unittest.TestCase):
 
     def test_cleanup_scoped_stop(self):
         from types import SimpleNamespace
-        with patch("subprocess.run", side_effect=[SimpleNamespace(stdout='[{}]'), None, SimpleNamespace(stdout='[]')]) as sub:
+        with patch("subprocess.run", side_effect=[SimpleNamespace(stdout='[{}]'), SimpleNamespace(stdout='[{"app_id":"ap-dummy","state":"ephemeral"}]'), None, SimpleNamespace(stdout='[]'), SimpleNamespace(stdout='[{"app_id":"ap-dummy","state":"stopped"}]')]) as sub:
             self.assertTrue(cli.released("ap-dummy", "dummy", "main"))
         self.assertIn("--app-id", sub.call_args_list[0].args[0])
-        self.assertIn("--yes", sub.call_args_list[1].args[0])
+        self.assertIn("--yes", sub.call_args_list[2].args[0])
 
 if __name__ == "__main__":
     unittest.main()

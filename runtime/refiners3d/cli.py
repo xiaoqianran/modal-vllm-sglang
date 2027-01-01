@@ -19,7 +19,11 @@ def released(app_id, profile, env):
     def empty():
         proc = run(base + ["container", "list", "--app-id", app_id, "--json"] + opts,
                    timeout=20, text=True, capture_output=True, check=True)
-        return json.loads(proc.stdout) == []
+        apps = run(base + ["app", "list", "--json"] + opts,
+                   timeout=20, text=True, capture_output=True, check=True)
+        app = next((a for a in json.loads(apps.stdout) if a["app_id"] == app_id), {})
+        print(f"CLEANUP {app_id} state={app.get('state')} containers={len(json.loads(proc.stdout))}", flush=True)
+        return json.loads(proc.stdout) == [] and app.get("state") == "stopped"
     if empty():
         return True
     run(base + ["app", "stop", app_id, "--yes"] + opts, timeout=40, check=True)
