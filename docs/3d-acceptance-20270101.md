@@ -33,3 +33,7 @@ UltraShape 同时完成 PLY（124375675 B，SHA256 `fade3eefea20f1bab528708cff38
 Hi3D App `ap-hp59P3tOokZ8Updq8FxVrp` 在图像编码时遇到 WanGP 原生 `_attention` KeyError，未完成生成，及时停止并确认容器清零。修复 `c412e08` 使用原生 `attention_shared_state(default_attention="sdpa")`，已通过离线针对性回归；未重测 GPU。仍为候选，不自动开启。
 
 整合进一步调整目录：BLIP 原 `3d-004-blip3d` → `3d-003-blip3d`，Hi3D 原 `3d-005-hi3d` → `3d-004-hi3d`，UltraShape 原 `3d-006-ultrashape` → `3d-005-ultrashape`。保留历史快照和 BLIP 原 App/cache service 身份，移动不改变采样、权重或许可。TRELLIS 两个实现仍同属 3d-002，未把本地重复/untracked候选发布为新家族。原有生产服务及所有默认引擎不变。Kandinsky3D 不在此仓库此次验收范围内。
+
+## 合并回归
+
+在隔离工作区进行了全仓库离线回归：集成版 **1393 通过 / 10 跳过 / 3 失败**（377 个子测试通过），额外安装了CPU几何验证的可选依赖。原始远端基线 `82c95cd` 在另一个干净工作区复现了相同三个旧问题（Ming缺少 `snapshot_warmup`、MAGI-2与Vidu同名benchmark导入、Basalt既有serialized声明），另有四个WanGP同名acceptance导入失败。新实现将WanGP公共预检与镜像改为唯一模块名，解决这四项。实际输入的五条新CLI离线预演通过；生产服务清单 `run.py list` 与基线逐字一致。后续收尾的可选依赖提示单独在有/无该依赖的两套本地环境复核；没有新增云端任务。旧的三项非3D故障不在本轮修改范围内。

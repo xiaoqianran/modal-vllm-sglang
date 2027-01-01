@@ -46,8 +46,12 @@ class Contracts(unittest.TestCase):
                 common.checked_gate({**gate, key: None}, expected)
 
     def test_geometry_inputs_and_inverse_transform(self):
-        import numpy as np
-        import trimesh
+        try:
+            import numpy as np
+            import trimesh
+            import scipy
+        except ImportError:
+            self.skipTest("Optional local geometry dependencies; see runtime/refiners3d/README.md")
         from PIL import Image
         mesh = trimesh.creation.box((2, 4, 1))
         mesh.apply_translation((12, -4, 5))

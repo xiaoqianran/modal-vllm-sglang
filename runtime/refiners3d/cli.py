@@ -152,7 +152,10 @@ def main(argv=None):
         if a.image.stat().st_size > MAX_IMAGE or a.mesh.stat().st_size > MAX_MESH:
             p.error("Inputs exceed limits")
         png, mesh, ext = a.image.read_bytes(), a.mesh.read_bytes(), a.mesh.suffix[1:].lower()
-        read_input(png, mesh, ext)
+        try:
+            read_input(png, mesh, ext)
+        except ImportError as exc:
+            p.error("Local geometry validation needs NumPy, SciPy, trimesh and Pillow; see runtime/refiners3d/README.md: "+str(exc))
         expected.update(image_sha256=sha(png), mesh_sha256=sha(mesh))
     if a.phase == "plan":
         print(json.dumps({**plan(a.model), **expected, "paid": False}))
