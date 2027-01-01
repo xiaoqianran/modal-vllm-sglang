@@ -115,7 +115,7 @@ edge-only comparator still misses some of that band. A smooth, edge-free
 Gaussian depth displacement is now rejected in its discrepant center too.
 A dedicated test distinguishes 0.5e-6 retained vs 2e-6 rejected unsafe
 weight; tolerance=0 rejects both. Full
-1024虏 synthetic camera-z fixture with an 8px shifted internal depth edge:
+1024² synthetic camera-z fixture with an 8px shifted internal depth edge:
 8,192/8,192 mismatched source pixels rejected; 1,040,384/1,040,384 matching
 source pixels retained. Fit scale .35, offset .25; wall 3.47s CPU for the
 standalone gate in Windows. Not an actual model speed/quality result and
