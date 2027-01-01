@@ -12,7 +12,7 @@ class Contracts(unittest.TestCase):
         for model in common.MODELS:
             p = common.plan(model)
             self.assertRegex(p["source"], r"^[a-f0-9]{40}$")
-            self.assertGreater(p["download_bytes"], 8_000_000_000)
+            self.assertGreater(p["download_bytes"], 7_000_000_000)
             for repo in p["weights"].values():
                 self.assertRegex(repo["revision"], r"^[a-f0-9]{40}$")
                 for f in repo["files"].values():
@@ -30,6 +30,10 @@ class Contracts(unittest.TestCase):
         with patch.object(cli, "execute", side_effect=AssertionError), contextlib.redirect_stdout(out):
             cli.main(["ultrashape"])
         self.assertIs(json.loads(out.getvalue())["paid"], False)
+
+    def test_dino_is_not_downloaded_twice(self):
+        self.assertEqual(set(common.LOCK["facebook/dinov2-large"]["files"]), {"config.json"})
+        self.assertEqual(common.plan("ultrashape")["download_bytes"], 7_366_231_803)
 
     def test_paid_gates(self):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):

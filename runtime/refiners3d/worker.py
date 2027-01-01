@@ -1,5 +1,6 @@
 """Pinned native callables (no CLI subprocess, GUI, GPU-time network or texture stage)."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import sys
@@ -51,7 +52,16 @@ def preflight(model, png, mesh, ext):
             sharp_sample_pointcloud(geom, 1)
         except (ValueError, IndexError, FloatingPointError) as e:
             raise ValueError("Coarse mesh incompatible with UltraShape sharp-edge sampler") from e
-    paths(model, True)
+    files = paths(model, True)
+    if model == "ultrashape":
+        import torch
+        # Inspect shapes without materializing 7.37 GB; avoid allocating a GPU if the packaged
+        # conditioner is absent. Never load arbitrary Python objects from checkpoint files.
+        state = torch.load(files["infinith/UltraShape", "ultrashape_v1.pt"], weights_only=True, map_location="meta", mmap=True)
+        if not all(isinstance(state.get(k), dict) and state[k] for k in ("dit", "vae", "conditioner")):
+            raise ValueError("Combined checkpoint missing mandatory state dictionaries")
+        if not any(k.startswith("main_image_encoder.model.") for k in state["conditioner"]):
+            raise ValueError("Combined checkpoint lacks embedded DINOv2 weights")
     modal.Volume.from_name("model-store").commit()
     return {"phase": "cpu", "passed": True, "fingerprint": fingerprint(model), "input_geometry": validate_mesh(geom)}
 
@@ -86,10 +96,13 @@ def ultrashape(img, geom, files, seed):
     cfg = OmegaConf.load("configs/infer_dit_refine.yaml").model.params
     # DINOv2 lives in the combined checkpoint too. Initialize the exact architecture using
     # the locked config, then load strict conditioner state. Do not fetch DINO in the GPU.
-    cfg.conditioner_config.params.main_image_encoder.kwargs.version = str(files["facebook/dinov2-large", "config.json"].parent)
+    dino = cfg.conditioner_config.params.main_image_encoder.kwargs
+    dino.config = json.loads(files["facebook/dinov2-large", "config.json"].read_text(encoding="utf8"))
+    dino.pop("version")
+    conditioner_spec = OmegaConf.to_container(cfg.conditioner_config, resolve=True)
     components = {}
     for key, config_key in (("vae", "vae_config"), ("dit", "dit_cfg"), ("conditioner", "conditioner_config")):
-        components[key] = instantiate_from_config(cfg[config_key])
+        components[key] = instantiate_from_config(conditioner_spec if key == "conditioner" else cfg[config_key])
     state = torch.load(files["infinith/UltraShape", "ultrashape_v1.pt"], weights_only=True, map_location="cpu")
     for key, obj in components.items():
         obj.load_state_dict(state[key], strict=True)
