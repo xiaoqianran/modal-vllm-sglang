@@ -118,7 +118,7 @@ mapped abort word, memory watchdog and model loading. This does not establish
 an OOM; the native process did not provide a specific fatal message.
 The official `serve/engine/process.py` prioritized the last ordinary log line
 over the child exit status, so the original run's signal cannot be recovered.
-The 022/023 v0.11.0 release recipe installs runtime13.5.76 and
+The 022/023 historical v0.11.0 release recipe installed runtime13.5.76 and
 cuBLAS13.8.1.7, but Basalt statically links cudart; the wheel version is not the
 engine's actual runtime. The pinned official x64 SM120 release workflow builds
 with CUDA13.0.2, versus this source build's CUDA13.4.92; neither difference

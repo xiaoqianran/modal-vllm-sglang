@@ -44,3 +44,15 @@ def test_muse_022_and_qwen_023_are_independent():
     assert muse["api_key_secret"] == qwen["api_key_secret"] == "qwen4-shared-api-key"
     assert not requires_proxy_auth_for_spec(muse)
     assert requires_proxy_auth_for_spec({k: v for k, v in muse.items() if k != "api_key_secret"})
+
+
+def test_glimmer_and_qwen_use_signed_basalt_release():
+    reference = read_json(ROOT / "models/language-004-hy41-flash-basalt/model.json")
+    for path in (MODEL, ROOT / "models/language-003-qwen4-35b-basalt/model.json"):
+        spec = validate(read_json(path))
+        assert spec["build_commands"] == reference["build_commands"]
+        assert "minisign" in spec["apt_packages"]
+        commands = " ".join(spec["build_commands"])
+        assert "basalt-v0.12.0-linux-x64.tar.gz" in commands
+        assert commands.index("minisign -Vm") < commands.index("sha256sum -c") < commands.index("tar -xzf")
+        assert spec["cache"]["required_files"][0].endswith("-NVFP4.basalt")

@@ -17,14 +17,14 @@
   "apt_packages": [
     "ca-certificates",
     "curl",
-    "ffmpeg"
+    "ffmpeg", "minisign"
   ],
   "env": {
     "LD_LIBRARY_PATH": "/usr/local/lib/python3.12/site-packages/nvidia/cu13/lib"
   },
   "build_commands": [
-    "set -e; curl --fail --location --retry 2 https://github.com/jesdga95/basalt/releases/download/v0.11.0/basalt-v0.11.0-linux-x64.tar.gz -o /tmp/basalt.tar.gz; echo '393250d0c20e77e64867fb1edc11b9703d5d31d4ea129343b500070515854fdc  /tmp/basalt.tar.gz' | sha256sum -c -; mkdir -p /opt/basalt; tar -xzf /tmp/basalt.tar.gz -C /opt/basalt --strip-components 1; rm /tmp/basalt.tar.gz; test -x /opt/basalt/bin/basalt; ldd --version | head -1",
-    "cd /opt/basalt && uv sync --frozen --python 3.12 --no-dev && ls /usr/local/lib/python3.12/site-packages/nvidia/cu13/lib/libcublas.so.13"
+    "set -eu; mkdir -p /opt/basalt /tmp/basalt-release; cd /tmp/basalt-release; for f in release.json release.json.minisig basalt-v0.12.0-linux-x64.tar.gz; do curl --fail --location --retry 2 --max-time 180 https://github.com/jesdga95/basalt/releases/download/v0.12.0/\"$f\" -o \"$f\"; done; minisign -Vm release.json -P RWRhA2IaIZdjqpYwsI09d0kn79OedZqql6BE0BIpxuM49IRvLdET+a65; printf '%s  %s\\n' c8366c300cf896b3bf5221b9a15a52dae27735c1429af51ae7b4712e5f948244 basalt-v0.12.0-linux-x64.tar.gz | sha256sum -c -; python -c 'import json; from pathlib import Path; m=json.loads(Path(\"release.json\").read_text()); assert m[\"schema\"]==1 and m[\"tag\"]==\"v0.12.0\" and m[\"version\"]==\"0.12.0\" and m[\"commit\"]==\"09a63c28966a905ba28752d74fd99a7ce970c961\" and m[\"min_driver\"]==580; a=[a for a in m[\"assets\"] if a[\"platform\"]==\"linux-x64\"]; assert len(a)==1 and a[0][\"name\"]==\"basalt-v0.12.0-linux-x64.tar.gz\" and a[0][\"size\"]==88526560 and a[0][\"sha256\"]==\"c8366c300cf896b3bf5221b9a15a52dae27735c1429af51ae7b4712e5f948244\" and a[0][\"cuda_version\"]==\"13.0.2\" and Path(a[0][\"name\"]).stat().st_size==a[0][\"size\"]'; tar -xzf basalt-v0.12.0-linux-x64.tar.gz -C /opt/basalt --strip-components 1; cp release.json release.json.minisig /opt/basalt/; rm -rf /tmp/basalt-release; test -x /opt/basalt/bin/basalt",
+    "set -eu; cd /opt/basalt; env -u UV_INDEX -u UV_INDEX_URL -u UV_EXTRA_INDEX_URL UV_PYTHON_DOWNLOADS=never uv sync --locked --default-index https://pypi.org/simple --python 3.12 --no-dev; .venv/bin/python -c 'import serve.doctor'; LD_LIBRARY_PATH=/usr/local/lib/python3.12/site-packages/nvidia/cu13/lib bin/basalt --version"
   ],
   "gpu": "RTX-PRO-6000",
   "cpu": 8,

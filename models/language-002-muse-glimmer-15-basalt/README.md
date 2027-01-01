@@ -1,8 +1,8 @@
 # 022 Muse Glimmer 1.5 30B · Basalt
 
-The first implementation reuses the 023 native LLM runtime, authentication and CPU downloader. The temporary single-GPU acceptance below passed on 2026-12-28. Persistent public deployment remains untested.
+The first implementation reuses the 023 native LLM runtime, authentication and CPU downloader. The temporary single-GPU acceptance below passed on 2026-12-28. Persistent public deployment remains untested. The current v0.12.0 release recipe uses the signed manifest and pinned Linux x64 archive; the historical GPU results below are v0.11.0, and v0.12.0 GPU acceptance is pending.
 
-- Upstream engine: [Basalt v0.11.0](https://github.com/jesdga95/basalt/blob/v0.11.0/docs/models/museglimmer.md), verified release archive SHA-256 in model.json; no source build or engine OCI import.
+- Upstream engine: [Basalt v0.12.0](https://github.com/jesdga95/basalt/blob/v0.12.0/docs/models/museglimmer.md), verified release archive SHA-256 in model.json; no source build or engine OCI import.
 - Public pack: [Muse-Glimmer-1.5-30B-NVFP4.basalt](https://huggingface.co/jesdga/Muse-Glimmer-1.5-Basalt), revision `cc9927ff66a17699b784c3840ca2537e61a841d3`, 19,307,681,408 bytes (17.98 GiB); upstream LFS SHA-256 `81e22de281e86879333edc91f5a0b1c9e0bbd98c58f9a6da013921260cab385e`. This is the Basalt maintainer's pack of Meta's NVFP4 release, with vision and DFlash 2 drafter; not a newly quantized BF16 pack.
 - RTX PRO 6000, 1,048,576 max context, INT8 KV, four active request slots sharing the pool, DFlash 2 spec 16, dynamic vision, 300s idle scale-down. This is a configured limit, not evidence four full-context requests fit simultaneously. Engine documentation supports text/image/video input and text output.
 - Provider's 600 W PRO 6000 single-request benchmark (not a Modal measurement): with DFlash 2, conversation 292, structured output 1128, prose 235 tokens/s; without drafter 99/97/99. Test ordinary text, images, streaming/tool calls and actual memory before relying on the speed.
