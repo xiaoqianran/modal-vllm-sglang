@@ -23,15 +23,17 @@ class DepthGate:
 
 def depth_admission(mesh_z, source_z, trusted, *, gap=0.02,
                     highpass=41, boundary_radius=16, min_fit=1000,
-                    min_inlier_fraction=0.65):
+                    min_inlier_fraction=0.65, strict_absolute=True):
     """Fit positive affine source depth to canonical camera-z, reject local edge disagreement.
 
     Mesh depth must be a full first-hit depth map (NaN for missed rays).
     Trusted is the source alpha/silhouette or stricter confidence mask in that
     same grid. Fit uses paired finite-positive trusted pixels; invalid map or
     insufficient coverage/fit is a hard refusal, not an all-green result.
-    A second local residual guard near source depth jumps avoids imposing a
-    brittle global absolute scale on a monocular depth prior.
+    A local residual guard checks both source and mesh depth edges. By
+    default, the opt-in quality policy also rejects absolute disagreement
+    beyond gap after affine fit; set strict_absolute=False for a diagnostic
+    edge-only comparison that can miss broad or smooth disagreements.
     """
     mesh = np.asarray(mesh_z, dtype=np.float64)
     source = np.asarray(source_z, dtype=np.float64)
@@ -43,7 +45,7 @@ def depth_admission(mesh_z, source_z, trusted, *, gap=0.02,
     if (not np.isfinite(gap) or gap <= 0 or type(highpass) is not int or
         highpass < 1 or highpass % 2 == 0 or type(boundary_radius) is not int or
         boundary_radius < 0 or type(min_fit) is not int or min_fit < 3 or
-        not 0 < min_inlier_fraction <= 1):
+        not 0 < min_inlier_fraction <= 1 or type(strict_absolute) is not bool):
         raise ValueError("invalid depth admission policy")
     source_valid = np.isfinite(source) & (source > 0)
     mesh_valid = np.isfinite(mesh) & (mesh > 0)
@@ -88,19 +90,32 @@ def depth_admission(mesh_z, source_z, trusted, *, gap=0.02,
     field = np.zeros(mesh.shape)
     field[valid] = mesh[valid] - fitted[valid]
     smooth = median_filter(field, size=highpass)
-    local_max = maximum_filter(np.where(source_valid, fitted, -np.inf), size=3, mode="constant", cval=-np.inf)
-    local_min = minimum_filter(np.where(source_valid, fitted, np.inf), size=3, mode="constant", cval=np.inf)
-    edge = np.zeros(mesh.shape, dtype=bool)
-    finite = source_valid & np.isfinite(local_max) & np.isfinite(local_min)
-    edge[finite] = (local_max[finite] - local_min[finite]) > gap
+    def depth_edges(values, good):
+        local_max = maximum_filter(np.where(good, values, -np.inf), size=3, mode="constant", cval=-np.inf)
+        local_min = minimum_filter(np.where(good, values, np.inf), size=3, mode="constant", cval=np.inf)
+        finite = good & np.isfinite(local_max) & np.isfinite(local_min)
+        edge = np.zeros(mesh.shape, dtype=bool)
+        edge[finite] = (local_max[finite] - local_min[finite]) > gap
+        return edge
+
+    # Checking only source edges misses geometry-only occluders. Checking
+    # just the high-pass residual can still miss the middle of a broad band.
+    source_edge = depth_edges(fitted, source_valid & np.isfinite(fitted) & (fitted > 0))
+    mesh_edge = depth_edges(mesh, mesh_valid)
+    edge = source_edge | mesh_edge
     near = maximum_filter(edge, size=2 * boundary_radius + 1, mode="constant", cval=False)
-    rejected = valid & near & (np.abs(field - smooth) > gap)
+    local_rejected = valid & near & (np.abs(field - smooth) > gap)
+    absolute_rejected = valid & (np.abs(field) > gap) if strict_absolute else np.zeros_like(valid)
+    rejected = local_rejected | absolute_rejected
     final = valid & ~rejected
-    if int(final.sum()) < min_fit:
-        raise ObservationNotTrusted("depth gate leaves too few observations")
+    if int(final.sum()) < min_fit or int(final.sum()) < min_inlier_fraction * count:
+        raise ObservationNotTrusted("depth gate leaves inadequate valid coverage")
     return DepthGate(final, rejected, dict(trusted_pixels=int(trusted.sum()), paired_pixels=count,
         scale=float(scale), offset=float(offset), median_absolute_residual=median_error,
-        edge_pixels=int(edge.sum()), rejected_depth=int(rejected.sum()),
+        edge_pixels=int(edge.sum()), source_edge_pixels=int(source_edge.sum()),
+        mesh_edge_pixels=int(mesh_edge.sum()), strict_absolute=strict_absolute,
+        rejected_local=int(local_rejected.sum()), rejected_absolute=int(absolute_rejected.sum()),
+        rejected_depth=int(rejected.sum()),
         invalid_or_missed=int((trusted & ~valid).sum()), retained=int(final.sum())))
 
 
@@ -110,7 +125,9 @@ def footprint_safe(keep, uv, *, tolerance=1e-6):
     Equivalent to sampling an unsafe mask with torch grid_sample using
     align_corners=False, padding_mode=border, then thresholding at tolerance,
     with the additional refusal of nonfinite or outside [0,1] projected UV.
-    A pixel with zero bilinear weight cannot contaminate the sample.
+    A pixel with zero bilinear weight cannot contaminate the sample. By
+    default total unsafe contribution <= 1e-6 is tolerated for floating-
+    point parity; this is not a mathematically zero contribution guarantee.
     """
     keep, uv = np.asarray(keep), np.asarray(uv, dtype=np.float64)
     if keep.ndim != 2 or min(keep.shape) < 2 or keep.dtype != np.bool_:

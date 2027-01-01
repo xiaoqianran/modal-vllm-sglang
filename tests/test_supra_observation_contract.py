@@ -40,6 +40,45 @@ class SupraObservationContract(unittest.TestCase):
         self.assertFalse(gate.rejected[~bad].any())
         self.assertEqual(gate.report["rejected_depth"], 128 * 4)
 
+    def test_smooth_source_mesh_only_occluder_band(self):
+        # Adversarial review: no source edge, only a geometry-only 20px
+        # occluder. Local high-pass alone misses its broad interior.
+        x = np.mgrid[:128, :128][1]
+        bad = (x >= 50) & (x < 70)
+        source = (self.base - 0.25) / 0.35
+        geometry = self.base + bad * 0.13
+        gate = depth_admission(geometry, source, self.trusted, **self.config)
+        self.assertEqual(gate.report["source_edge_pixels"], 0)
+        self.assertGreater(gate.report["mesh_edge_pixels"], 0)
+        self.assertTrue(gate.rejected[bad].all())
+        self.assertFalse(gate.rejected[~bad].any())
+        self.assertEqual(gate.report["rejected_depth"], 2560)
+        edge_only = depth_admission(geometry, source, self.trusted,
+                                    strict_absolute=False, **self.config)
+        self.assertLess(edge_only.report["rejected_depth"], 2560)
+
+    def test_rejects_absolute_depth_mismatch_without_edges(self):
+        # Smooth disagreement cannot be detected by a discontinuity-only
+        # gate. This is a synthetic broad shape/depth mismatch, not proof
+        # that either input depth is physically correct.
+        y, x = np.mgrid[:128, :128]
+        source = (self.base - 0.25) / 0.35
+        bump = .08 * np.exp(-((x-64)**2 + (y-64)**2) / 125)
+        gate = depth_admission(self.base+bump, source, self.trusted, **self.config)
+        self.assertEqual(gate.report["source_edge_pixels"], 0)
+        self.assertEqual(gate.report["mesh_edge_pixels"], 0)
+        self.assertTrue(gate.rejected[64,64])
+        self.assertFalse(gate.rejected[0,0])
+
+    def test_footprint_explicit_roundoff_tolerance(self):
+        keep = np.ones((4, 4), bool)
+        keep[1,1] = False
+        # Between [1,0] and [1,1], amount from unsafe pixel is exactly eps
+        # (up to floating-point representation).
+        uv = [[.125+0.5e-6/4, .375], [.125+2e-6/4, .375]]
+        np.testing.assert_array_equal(footprint_safe(keep, uv), [True, False])
+        np.testing.assert_array_equal(footprint_safe(keep, uv, tolerance=0), [False, False])
+
     def test_trusted_but_missing_depth_never_anchors(self):
         source = self.source.copy()
         mesh = self.source_z.copy()

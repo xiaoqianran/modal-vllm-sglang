@@ -82,22 +82,40 @@ source pixels safe.
 - Positive affine alignment of source camera-z to canonical mesh camera-z;
   three robust fits, sufficient overlap, nondegenerate ranges and median
   residual <= .02 canonical length; paired valid-positive depths only.
-- Local depth residual high-pass in a 41px neighborhood, compare near source
-  depth discontinuity (> .02 canonical length; 16px radius by default at
-  1024). These values are prototype policy, not a claim universally optimal.
+- Local depth residual high-pass in a 41px neighborhood near the union of
+  source **and mesh** depth discontinuities (> .02 canonical length; 16px
+  radius at 1024). A source-edge-only rule misses geometry-only occlusion.
+  Even the union plus high-pass can miss the middle of broad or smooth
+  disagreements; the strict opt-in default also rejects absolute calibrated
+  residual > .02 canonical length outside edges, and refuses inadequate valid
+  retained coverage. The optional edge-only diagnostic reproduces this blind
+  spot and must not be used as a guarantee. Actual monocular depth uncertainty
+  and shape disagreement can reject genuine surfaces; conservative refusal is
+  preferred to falsely calling these measured material observations. These
+  values are prototype policy, not universally optimal or equivalent to the
+  upstream source-edge-only filter.
 - Intersect existing per-ray valid geometry/alpha checks with source agreement
   BEFORE deduplicating owner IDs. On the retained voxel centers, use exact
-  bilinear weighted sampling-support rules; no outside/NaN UV or nonzero
-  contribution from an unsafe pixel. Missing source/pair depth is not evidence.
+  bilinear weighted sampling-support rules; outside/NaN UV is forbidden,
+  and the total weight of unsafe source pixels must be <= 1e-6 (floating
+  rounding tolerance, **not** a mathematical zero-contribution guarantee).
+  Missing source/pair depth is not evidence.
 - This CPU oracle's NumPy float64 math is not the GPU production sampler.
   Production should use the same actual Torch grid, normalization, dtype,
   align_corners=False, border padding and weighted unsafe mask, not a rounded
   second projection. Do not replace native DDA with this CPU prototype.
 
-CPU tests on PC2, Windows offline NumPy 2.6.0/SciPy 1.18.1 (9 pass, Torch
-test skipped), then existing WSL PyTorch CPU environment (10/10 pass, including
-10,000 random UV exactly matching Torch unsafe mask threshold 1e-6). Full
-1024² synthetic camera-z fixture with an 8px shifted internal depth edge:
+CPU tests on PC2, Windows offline NumPy 2.6.0/SciPy 1.18.1 (12 pass, Torch
+test skipped), then existing WSL PyTorch CPU environment (13/13 pass, including
+10,000 random UV exactly matching Torch unsafe mask threshold 1e-6). The
+adversarial shape-only 20px-wide occluder with smooth source was missed by
+the first implementation; the strict follow-up rejects all 2,560 mismatching
+pixels with zero erroneous rejections in that synthetic case. The optional
+edge-only comparator still misses some of that band. A smooth, edge-free
+Gaussian depth displacement is now rejected in its discrepant center too.
+A dedicated test distinguishes 0.5e-6 retained vs 2e-6 rejected unsafe
+weight; tolerance=0 rejects both. Full
+1024虏 synthetic camera-z fixture with an 8px shifted internal depth edge:
 8,192/8,192 mismatched source pixels rejected; 1,040,384/1,040,384 matching
 source pixels retained. Fit scale .35, offset .25; wall 3.47s CPU for the
 standalone gate in Windows. Not an actual model speed/quality result and
