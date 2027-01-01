@@ -66,7 +66,7 @@ def test_no_unbounded_or_unconfirmed_execution():
 def test_only_stops_the_owned_app():
     id="ap-"+"X"*22;argv=[]
     def cli(call,**kw):
-        argv.append(call);return SimpleNamespace(stdout=json.dumps([{"App ID":id,"State":"stopped"}] if call[3:5]==["app","list"] else []))
+        argv.append(call);return SimpleNamespace(stdout=json.dumps([{"app_id":id,"state":"stopped"}] if call[3:5]==["app","list"] else []))
     assert entry.confirm_release(id,"main",True,cli)
     assert "stop" in argv[0] and id in argv[0] and "--app-id" in argv[2]
     with pytest.raises(ValueError): entry.confirm_release("unrelated","main",True,cli)

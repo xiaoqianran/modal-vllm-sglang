@@ -53,8 +53,8 @@ def confirm_release(app_id, env, failed, cli=subprocess.run, wait=time.sleep):
     for i in range(6):
         apps=json.loads(run(["app","list","--json"]).stdout)
         cs=json.loads(run(["container","list","--app-id",app_id,"--json"]).stdout)
-        row=next((r for r in apps if r.get("App ID")==app_id),{})
-        if row.get("State","").lower()=="stopped" and cs==[]: return True
+        row=next((r for r in apps if r.get("app_id",r.get("App ID"))==app_id),{})
+        if row.get("state",row.get("State","")).lower()=="stopped" and cs==[]: return True
         if i==1 and not failed: run(["app","stop",app_id,"--yes"],check=False)
         if i<5: wait(2)
     raise RuntimeError(f"Release unverified: {app_id}; manually read app and owned container lists")
@@ -65,7 +65,7 @@ def finish_download_apps(names, env, failed):
     proc=subprocess.run([sys.executable,"-m","modal","app","list","--env",env,"--json"],capture_output=True,
                         text=True,check=True,timeout=25)
     rows=json.loads(proc.stdout)
-    ids={r["App ID"] for r in rows if r.get("Description",r.get("Name")) in names}
+    ids={r.get("app_id",r.get("App ID")) for r in rows if r.get("description",r.get("Description",r.get("Name"))) in names}
     for app_id in ids: confirm_release(app_id,env,failed)
     if not ids: raise RuntimeError("Could not independently verify ephemeral CPU Apps for this download")
     return sorted(ids)
