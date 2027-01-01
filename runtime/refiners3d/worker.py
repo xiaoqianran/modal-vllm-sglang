@@ -9,13 +9,13 @@ import time
 from .common import CACHE, LOCK, MODELS, OUT, fingerprint, frame_evidence, inverse_frame, read_input, validate_mesh
 
 
-def paths(model, fetch):
+def paths(model, fetch, *, cache_only=False):
     from huggingface_hub import hf_hub_download
     resolved = {}
     for repo in MODELS[model][1]:
         for name, spec in LOCK[repo]["files"].items():
             f = Path(hf_hub_download(repo, name, revision=LOCK[repo]["revision"], cache_dir=CACHE,
-                                     local_files_only=not fetch))
+                                     local_files_only=cache_only or not fetch))
             if not f.is_file() or f.stat().st_size != spec["bytes"]:
                 raise ValueError(f"Invalid cached file: {repo}/{name}")
             if fetch:
@@ -24,6 +24,28 @@ def paths(model, fetch):
                         raise ValueError(f"SHA256 mismatch: {repo}/{name}")
             resolved[repo, name] = f
     return resolved
+
+
+def hi3d_attention_probe():
+    """Exercise the upstream entry that previously dereferenced the missing MMGP key."""
+    import torch
+    from mmgp import offload
+    from shared.attention import attention_shared_state, sage_staged, pay_attention
+    before = dict(offload.shared_state)
+    with attention_shared_state(default_attention="sdpa"):
+        if offload.shared_state.get("_attention") != "sdpa":
+            raise RuntimeError("WanGP SDPA attention state was not established")
+        # The actual sage_staged call was the first failing point in GPU conditioning.
+        if sage_staged(torch.device("cpu"), 64, dtype=torch.float32, tokens=4, batch=1) is not None:
+            raise RuntimeError("Unexpected staged CPU attention backend")
+        q = torch.linspace(-1, 1, 256).reshape(1, 4, 1, 64)
+        result = pay_attention([q.clone(), q.clone(), q.clone()])
+        expected = torch.nn.functional.scaled_dot_product_attention(q.transpose(1, 2), q.transpose(1, 2), q.transpose(1, 2)).transpose(1, 2)
+        torch.testing.assert_close(result, expected, atol=1e-5, rtol=1e-5)
+    sentinel = object()
+    if offload.shared_state.get("_attention", sentinel) != before.get("_attention", sentinel):
+        raise RuntimeError("WanGP attention scope did not restore prior state")
+    return {"passed": True, "mode": "sdpa", "CPU_shape": list(result.shape), "restored": True}
 
 
 def setup(model):
@@ -46,9 +68,10 @@ def setup(model):
         assert callable(cubvh.sparse_marching_cubes) and callable(flash_attn_varlen_func)
 
 
-def preflight(model, png, mesh, ext):
+def preflight(model, png, mesh, ext, cached_only=False):
     import modal
     setup(model)
+    attention_probe = hi3d_attention_probe() if model == "hi3d" else None
     _, geom = read_input(png, mesh, ext)
     if model == "ultrashape":
         # Reject inputs with no sharp edges BEFORE spending money on CUDA. Upstream samples them unconditionally.
@@ -57,7 +80,7 @@ def preflight(model, png, mesh, ext):
             sharp_sample_pointcloud(geom, 1)
         except (ValueError, IndexError, FloatingPointError) as e:
             raise ValueError("Coarse mesh incompatible with UltraShape sharp-edge sampler") from e
-    files = paths(model, True)
+    files = paths(model, True, cache_only=cached_only)
     if model == "ultrashape":
         import torch
         # Inspect shapes without materializing 7.37 GB; avoid allocating a GPU if the packaged
@@ -67,8 +90,11 @@ def preflight(model, png, mesh, ext):
             raise ValueError("Combined checkpoint missing mandatory state dictionaries")
         if not any(k.startswith("main_image_encoder.model.") for k in state["conditioner"]):
             raise ValueError("Combined checkpoint lacks embedded DINOv2 weights")
-    modal.Volume.from_name("model-store").commit()
-    return {"phase": "cpu", "passed": True, "fingerprint": fingerprint(model), "input_geometry": validate_mesh(geom)}
+    if not cached_only:
+        modal.Volume.from_name("model-store").commit()
+    return {"phase": "cpu", "passed": True, "fingerprint": fingerprint(model), "input_geometry": validate_mesh(geom),
+            "cached_only": cached_only, "weights_verified_bytes": sum(f.stat().st_size for f in files.values()),
+            "attention_probe": attention_probe}
 
 
 def hi3d_refine(model, mesh, img, seed):

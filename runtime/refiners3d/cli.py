@@ -80,7 +80,7 @@ def execute(a, png, mesh, ext, expected):
     is_gpu = a.phase == "gpu"
     rid = a.model + "-" + uuid.uuid4().hex[:12]
     app = modal.App("mesh-refine-" + rid)
-    vol = modal.Volume.from_name("model-store", version=2, create_if_missing=not is_gpu)
+    vol = modal.Volume.from_name("model-store", version=2, create_if_missing=not is_gpu and not a.cached_only)
     opt = {"region": "us"} if a.model == "ultrashape" else {}
     # No queue, no background deployment. Each invocation gets its own short-lived App.
     image = image_for(a.model)
@@ -98,7 +98,7 @@ def execute(a, png, mesh, ext, expected):
             if is_gpu and image_id != json.loads(a.gate.read_text(encoding="utf8")).get("image_id"):
                 raise ValueError("CPU and GPU image IDs differ; rerun CPU gate")
             args = (a.model, png, mesh, ext)
-            call = fn.spawn(*args, a.seed, rid) if is_gpu else fn.spawn(*args)
+            call = fn.spawn(*args, a.seed, rid) if is_gpu else fn.spawn(*args, a.cached_only)
             print("CALL_ID", call.object_id, flush=True)
             try:
                 result = call.get(timeout=(GPU_LIMIT if is_gpu else 1800) + 270)
@@ -132,6 +132,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("model", choices=MODELS)
     p.add_argument("--phase", choices=["plan", "cpu", "gpu"], default="plan")
+    p.add_argument("--cached-only", action="store_true", help="CPU gate only: validate pinned local weights without fetching any missing file")
     p.add_argument("--execute", action="store_true", help="Allow bounded paid phase")
     p.add_argument("--private-research-license-reviewed", action="store_true")
     p.add_argument("--profile")
@@ -143,6 +144,8 @@ def main(argv=None):
     p.add_argument("--gate", type=Path)
     p.add_argument("--seed", type=int, default=42)
     a = p.parse_args(argv)
+    if a.cached_only and a.phase != "cpu":
+        p.error("--cached-only is a CPU gate option")
     if (a.image is None) != (a.mesh is None):
         p.error("Supply both a coarse mesh and corresponding RGBA image")
     if a.phase != "plan" and not (a.execute and a.private_research_license_reviewed and a.profile and a.workspace and a.out and a.image):
@@ -165,7 +168,10 @@ def main(argv=None):
     if a.phase == "gpu":
         if not a.gate:
             p.error("GPU requires a successful CPU receipt for this exact account, code, model and both inputs")
-        checked_gate(json.loads(a.gate.read_text(encoding="utf8")), expected)
+        gate = json.loads(a.gate.read_text(encoding="utf8"))
+        checked_gate(gate, expected)
+        if not gate.get("release_verified") or (a.model == "hi3d" and not (gate.get("attention_probe") or {}).get("passed")):
+            p.error("CPU gate must include released App and passed native Hi3D attention probe")
     result = execute(a, png, mesh, ext, expected)
     a.out.parent.mkdir(parents=True, exist_ok=True)
     with a.out.open("x", encoding="utf8") as f:

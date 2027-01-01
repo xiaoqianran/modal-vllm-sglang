@@ -104,6 +104,30 @@ class Contracts(unittest.TestCase):
                 hi3d_refine(SimpleNamespace(refine_mesh=fail), "mesh", "image", 42)
             self.assertEqual(state, {})
 
+    def test_cached_cpu_keeps_sha_validation_and_never_downloads(self):
+        import hashlib
+        import tempfile
+        import sys
+        from pathlib import Path
+        from types import SimpleNamespace
+        from runtime.refiners3d import worker
+        data = b"cached model"
+        with tempfile.TemporaryDirectory() as temp:
+            local = Path(temp) / "fixture.safetensors"
+            local.write_bytes(data)
+            spec = {"DeepBeepMeep/3D": {"revision": "a"*40, "files": {"fixture.safetensors": {
+                "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}}}}
+            def cached_download(repo, name, **kw):
+                self.assertEqual(repo, "DeepBeepMeep/3D")
+                self.assertIs(kw["local_files_only"], True)
+                self.assertEqual(kw["revision"], "a"*40)
+                return str(local)
+            with patch.object(worker, "LOCK", spec), patch.dict(sys.modules, {"huggingface_hub": SimpleNamespace(hf_hub_download=cached_download)}):
+                self.assertEqual(len(worker.paths("hi3d", True, cache_only=True)), 1)
+                local.write_bytes(b"X" * len(data))
+                with self.assertRaisesRegex(ValueError, "SHA256 mismatch"):
+                    worker.paths("hi3d", True, cache_only=True)
+
     def test_cleanup_scoped_stop(self):
         from types import SimpleNamespace
         with patch("subprocess.run", side_effect=[SimpleNamespace(stdout='[{}]'), SimpleNamespace(stdout='[{"app_id":"ap-dummy","state":"ephemeral"}]'), None, SimpleNamespace(stdout='[]'), SimpleNamespace(stdout='[{"app_id":"ap-dummy","state":"stopped"}]')]) as sub:
