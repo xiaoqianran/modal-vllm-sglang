@@ -4,7 +4,7 @@ Two independent candidates, not active public endpoints. No weight data lives in
 
 ## Operator: from the repository root (PC2, PowerShell)
 
-1. Choose one authorized profile/workspace and verified input pair (same object, same forward/up, glTF Y-up for GLB; PLY uses the provided frame, no implicit conversion). Example: use the upstream UltraShape `inputs/image/1.png` and `inputs/coarse_mesh/1.glb` from the pinned code checkout or your own matched assets. Do not use arbitrary mismatched files. Local dependencies for checking the inputs are trimesh, scipy, numpy and Pillow. Use a new receipt directory for each test. `uv run --no-project --with modal==1.7.1 --with modal-benchmark==1.6.0 --with trimesh==4.4.7 --with numpy==1.26.4 --with scipy --with pillow --python 3.12 python` can substitute for `python` below.
+1. Choose one authorized profile/workspace and verified input pair (same object, same forward/up, glTF Y-up for GLB; PLY uses the provided frame, no implicit conversion). Example: use the upstream UltraShape `inputs/image/1.png` and `inputs/coarse_mesh/1.glb` from the pinned code checkout or your own matched assets. Do not use arbitrary mismatched files. Local dependencies for checking the inputs are trimesh, scipy, numpy and Pillow. Use a new receipt directory for each test. `uv run --no-project --with "modal[api-proxy-support]==1.7.1" --with modal-benchmark==1.6.0 --with trimesh==4.4.7 --with numpy==1.26.4 --with scipy --with pillow --python 3.12 python` can substitute for `python` below.
 2. Inspect with no network/Modal call:
 ```powershell
 $model = 'hi3d' # or ultrashape, independently
