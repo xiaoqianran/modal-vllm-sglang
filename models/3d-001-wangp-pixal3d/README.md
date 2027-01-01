@@ -37,7 +37,7 @@ uv run python models/3d-001-wangp-pixal3d/acceptance.py --phase gpu --profile YO
 
 ### Independent 1536 geometric refinement (no material weights)
 
-For a fair refiner comparison use the **same already-coarse GLB and its matching transparent reference image**. The geometry-only CLI is separate from the preceding chain: it downloads neither VecShape, SUPRA-Tex, Qwen, nor background-removal checkpoints. The two exact BF16 weights plus three license/notice files occupy **10,806,966,956 bytes**. Native 1.1 geometry uses original 15 steps at each 512/1024/1536 stage, CFG 4, 180,000 token cap and native four-million-face target. The original coordinate frame is retained; input/output mesh counts and bounds are measured. A material-free GLB is not a PBR artifact.
+For a fair refiner comparison use the **same already-coarse GLB and its matching transparent reference image**. The geometry-only CLI is separate from the preceding chain: it downloads neither VecShape, SUPRA-Tex, Qwen, nor background-removal checkpoints. The two exact BF16 weights plus three license/notice files occupy **10,806,966,956 bytes**. Native 1.1 geometry uses original 15 steps at each 512/1024/1536 stage, CFG 4, 180,000 token cap and native four-million-face target. The original coordinate frame is retained; input/output mesh counts and bounds are measured. A material-free GLB is not a PBR artifact. [Standalone geometry 1536 single-card acceptance](../../docs/3d-acceptance-20270101.md) passed; this is not an end-to-end 1536 SUPRA-texturing acceptance.
 
 ```powershell
 # Set/verify the selected profile and shared V2 Volume before download.

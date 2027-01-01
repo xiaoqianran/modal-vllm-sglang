@@ -10,6 +10,16 @@
 
 [MAGI-2 482B · SGLang Diffusion · B200+:4](models/video-005-magi2-sglang/README.md)：私有非商业研究候选；NVFP4、共享 Volume V2、独立显式验收入口（尚未 GPU 验收）。
 
+### 独立 3D 几何 / PBR 验收
+
+- [3d-001 · Direct3D-V3 1.1](models/3d-001-wangp-pixal3d/README.md)：在原有链之外，支持已验证的单卡 1536 BF16 独立精修，不加载 SUPRA/Qwen。
+- [3d-002 · TRELLIS.2](models/3d-002-trellis2-sage/README.md)：原生 FlashAttention、Sage 单选或 A/B；Sage 单选已验收 1536 + 双 4K PBR。
+- [3d-003 · BLIP-3D](models/3d-003-blip3d/README.md)：单卡 1024 图生 3D + 双 2K PBR 已验收，保留原内部缓存身份。
+- [3d-004 · Hi3D](models/3d-004-hi3d/README.md)：CPU 通过，GPU 首次失败，已修复原生注意力上下文；修复后 GPU 未重测。
+- [3d-005 · UltraShape](models/3d-005-ultrashape/README.md)：单卡 1024 独立几何精修已验收，非 PBR 模型。
+
+这些均为有许可审核、显式付费门禁及独立停机核验的离线候选，不自动部署或改变现有服务默认值。真实时间、显存、输入/产物 SHA、验收版本与限制见 [2027-01-01 单卡验收记录](docs/3d-acceptance-20270101.md)。
+
 ### 异步媒体 HTTP API
 
 部署 `pipeline/deploy_shot.py` 时，`tasks` 与长工作流同属编排 App，使用独立容器池。旧域名迁移期间可单独部署 `task_api.py`，两个入口需使用同一个 Modal 环境和 Volume。先升级旧入口再切流，原版入口不识别新版记录。SDK 与模型直连无需经过此入口。

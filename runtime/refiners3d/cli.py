@@ -34,14 +34,47 @@ def released(app_id, profile, env):
     raise RuntimeError("Stop requested but containers not verified empty for " + app_id)
 
 
+def require_transfer_client():
+    """Refuse a paid run before App creation if local verified readback cannot work."""
+    try:
+        from modal_benchmark.transfer import download_volume_file, RelayPolicy
+    except ImportError as exc:
+        raise RuntimeError("Local artifact transfer requires modal-benchmark; install repository dependencies before GPU execution") from exc
+    if not callable(download_volume_file) or not callable(RelayPolicy):
+        raise RuntimeError("Incompatible modal-benchmark transfer interface")
+
+
+def remote_receipt_path(output):
+    return output.with_suffix(output.suffix + ".remote.json")
+
+
+def collect_artifacts(volume, output, receipt):
+    """Persist durable server success before local transfer, including any failed transfer."""
+    from runtime.utils.files import atomic_json, download_volume_file
+    if set(receipt["artifacts"]) != {"mesh.glb", "mesh.ply"}:
+        raise ValueError("Missing geometry artifacts")
+    recovery = remote_receipt_path(output)
+    if recovery.exists():
+        raise FileExistsError(recovery)
+    remote = {**receipt, "delivery_status": "pending"}
+    atomic_json(recovery, remote)
+    for name, meta in receipt["artifacts"].items():
+        rid = receipt["run_id"]
+        download_volume_file(volume, f"/inference/model-results/mesh-refiners/{rid}/{name}", output.parent/(rid+"-"+name),
+                             expected_sha256=meta["sha256"], max_bytes=512 << 20, refuse_existing=True)
+    remote["delivery_status"] = "verified"
+    atomic_json(recovery, remote)
+
+
 def execute(a, png, mesh, ext, expected):
     if any(os.getenv(k) for k in ("MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET", "MODAL_SERVER_URL", "MODEL_VOLUME_NAME")):
         raise ValueError("Unset Modal token/server/volume overrides; use the named profile")
     os.environ.update(MODAL_PROFILE=a.profile, MODAL_ENVIRONMENT=a.environment)
+    if a.phase == "gpu":
+        require_transfer_client()
     import modal
     from .images import image_for
     from .worker import preflight, run
-    from runtime.utils.files import download_volume_file
     if modal.Workspace.from_context().hydrate().name != a.workspace:
         raise RuntimeError("Wrong Modal workspace; no app started")
     is_gpu = a.phase == "gpu"
@@ -86,14 +119,13 @@ def execute(a, png, mesh, ext, expected):
                 raise RuntimeError("App cleanup unverified: " + app_id)
         raise
     verified = released(app_id, a.profile, a.environment)
+    receipt = {**result, **expected, "run_id": rid, "app_id": app_id, "call_id": call.object_id,
+               "image_id": image_id, "release_verified": verified,
+               "release_check": "modal container list --env "+a.environment+" --json; filter by this app_id"}
     if is_gpu:
-        if set(result["artifacts"]) != {"mesh.glb", "mesh.ply"}:
-            raise ValueError("Missing geometry artifacts")
-        for name, meta in result["artifacts"].items():
-            download_volume_file(vol, f"/inference/model-results/mesh-refiners/{rid}/{name}", a.out.parent/(rid+"-"+name),
-                                 expected_sha256=meta["sha256"], max_bytes=512 << 20, refuse_existing=True)
-    return {**result, **expected, "run_id": rid, "app_id": app_id, "call_id": call.object_id,
-            "image_id": image_id, "release_verified": verified, "release_check": "modal container list --env "+a.environment+" --json; filter by this app_id"}
+        collect_artifacts(vol, a.out, receipt)
+        receipt["delivery_status"] = "verified"
+    return receipt
 
 
 def main(argv=None):
@@ -125,8 +157,8 @@ def main(argv=None):
     if a.phase == "plan":
         print(json.dumps({**plan(a.model), **expected, "paid": False}))
         return
-    if a.out.exists():
-        p.error("Output receipt already exists")
+    if a.out.exists() or (a.phase == "gpu" and remote_receipt_path(a.out).exists()):
+        p.error("Output receipt already exists; recover the existing result instead of repeating GPU")
     if a.phase == "gpu":
         if not a.gate:
             p.error("GPU requires a successful CPU receipt for this exact account, code, model and both inputs")

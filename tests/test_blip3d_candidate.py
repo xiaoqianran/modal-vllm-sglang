@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 import pytest
 
 BASE = Path(__file__).resolve().parents[1]
-DIR = BASE / "models" / "3d-004-blip3d"
+DIR = BASE / "models" / "3d-003-blip3d"
 sys.path.insert(0,str(DIR))
 import blip_contract as bc
 # Sibling candidates also have acceptance.py; avoid shadowing imports during suite collection.

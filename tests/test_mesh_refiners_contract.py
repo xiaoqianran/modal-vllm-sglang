@@ -107,5 +107,43 @@ class Contracts(unittest.TestCase):
         self.assertIn("--app-id", sub.call_args_list[0].args[0])
         self.assertIn("--yes", sub.call_args_list[2].args[0])
 
+    def test_refiner_import_ignores_unrelated_acceptance_module(self):
+        import sys
+        from types import SimpleNamespace
+        from runtime.refiners3d.images import image_for
+        # A neighboring model or test may import another acceptance.py first.
+        with patch.dict(sys.modules, {"acceptance": SimpleNamespace()}), \
+                patch("runtime.serving.modal_setup.runtime_image") as build:
+            image_for("hi3d")
+        commands=build.call_args.kwargs["commands"]
+        self.assertTrue(any("WanGP.git" in cmd for cmd in commands))
+        self.assertTrue(any("trimesh==4.4.7" in cmd for cmd in commands))
+
+
+    def test_local_download_client_preflight(self):
+        import sys
+        with patch.dict(sys.modules, {"modal_benchmark.transfer": None}):
+            with self.assertRaisesRegex(RuntimeError, "Local artifact transfer"):
+                cli.require_transfer_client()
+
+    def test_remote_receipt_survives_local_download_failure(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        with TemporaryDirectory() as td:
+            output=Path(td)/"one.json"
+            receipt={"run_id":"ultrashape-abc","app_id":"ap-test","release_verified":True,
+                     "artifacts":{"mesh.glb":{"sha256":"a"*64},"mesh.ply":{"sha256":"b"*64}}}
+            with patch("runtime.utils.files.download_volume_file",side_effect=RuntimeError("readback failed")):
+                with self.assertRaisesRegex(RuntimeError,"readback failed"):
+                    cli.collect_artifacts(None,output,receipt)
+            sidecar=json.loads(cli.remote_receipt_path(output).read_text(encoding="utf8"))
+            self.assertTrue(sidecar["release_verified"])
+            self.assertEqual(sidecar["delivery_status"],"pending")
+            self.assertEqual(sidecar["artifacts"],receipt["artifacts"])
+            self.assertFalse(output.exists())
+            with self.assertRaises(FileExistsError):
+                cli.collect_artifacts(None,output,receipt)
+
+
 if __name__ == "__main__":
     unittest.main()

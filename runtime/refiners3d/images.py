@@ -10,7 +10,7 @@ from .common import CUBVH, ROOT, ULTRA
 def image_for(model):
     from runtime.serving.modal_setup import runtime_image
     sys.path.insert(0, str(ROOT.parents[1] / "models" / "3d-001-wangp-pixal3d"))
-    base_recipe = importlib.import_module("acceptance")
+    base_recipe = importlib.import_module("wangp_preflight")
     apt = ["git", "ffmpeg", "libgl1", "libglib2.0-0", "libportaudio2", "libsndfile1", "build-essential", "pkg-config"]
     if model == "hi3d":
         commands = base_recipe.image_commands() + ["uv pip install --system --only-binary=:all: trimesh==4.4.7 --no-deps"]
