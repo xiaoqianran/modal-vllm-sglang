@@ -1,6 +1,6 @@
 # Mesh refinement acceptance
 
-Two independent candidates, not active public endpoints. No weight data lives in git. The CPU step resolves only the manifest's files, verifies their SHA-256 and stores them in the shared Hugging Face cache on Volume V2 `model-store`. The GPU phase is offline and requires a passing CPU receipt for exactly the same adapter, Modal image, input bytes, environment and workspace. One GPU/call, no retries, no idle pool or fallback, no automatic post-failure retry. Execution timeout is 900s, startup timeout is 300s; **not a hard dollar ceiling**. Image build time and Volume charges are separate.
+Two independent candidates, not active public endpoints. No weight data lives in git. The CPU step resolves only the manifest's files, verifies their SHA-256 and stores them in the shared Hugging Face cache on Volume V2 `model-store`. The GPU phase is offline and requires a passing CPU receipt for exactly the same adapter, Modal image, input bytes, environment and workspace. One GPU/call, no retries, no idle pool or fallback, no automatic post-failure retry. Execution timeout is 900s, startup timeout is 240s; **not a hard dollar ceiling**. Image build time and Volume charges are separate.
 
 ## Operator: from the repository root (PC2, PowerShell)
 

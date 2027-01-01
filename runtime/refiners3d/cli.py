@@ -51,7 +51,7 @@ def execute(a, png, mesh, ext, expected):
                       memory=(32768, 98304) if is_gpu else (4096, 16384),
                       gpu="RTX-PRO-6000" if is_gpu else None, min_containers=0, max_containers=1,
                       buffer_containers=0, retries=0, single_use_containers=True, scaledown_window=2,
-                      timeout=GPU_LIMIT if is_gpu else 1800, startup_timeout=300, **opt)(run if is_gpu else preflight)
+                      timeout=GPU_LIMIT if is_gpu else 1800, startup_timeout=240, **opt)(run if is_gpu else preflight)
     app_id = None
     try:
         with modal.enable_output(), app.run(environment_name=a.environment):
@@ -64,7 +64,7 @@ def execute(a, png, mesh, ext, expected):
             call = fn.spawn(*args, a.seed, rid) if is_gpu else fn.spawn(*args)
             print("CALL_ID", call.object_id, flush=True)
             try:
-                result = call.get(timeout=(GPU_LIMIT if is_gpu else 1800) + 330)
+                result = call.get(timeout=(GPU_LIMIT if is_gpu else 1800) + 270)
             except BaseException:
                 call.cancel(terminate_containers=True)
                 raise
