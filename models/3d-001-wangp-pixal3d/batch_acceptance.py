@@ -8,7 +8,7 @@ import time
 
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE.parents[1]))
-from acceptance import build_image,validate_receipts
+from wangp_preflight import build_image,validate_receipts
 from runtime.config.model_spec import validate
 from runtime.utils.files import atomic_json,read_json
 from runtime.utils.outputs import validate_path_component

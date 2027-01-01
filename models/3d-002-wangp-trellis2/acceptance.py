@@ -8,7 +8,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 BASE = HERE.parent / "3d-001-wangp-pixal3d"
 sys.path[:0] = [str(HERE.parents[1]), str(BASE)]
-from acceptance import build_image
+from wangp_preflight import build_image
 from wangp_runner import SOURCE, check_image
 from runtime.utils.files import atomic_json, read_json, download_volume_file
 from runtime.config.storage import volume_key

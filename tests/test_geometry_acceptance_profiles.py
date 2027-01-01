@@ -1,7 +1,8 @@
 """Offline orchestration/observation gates, not evidence of running a GPU."""
 from contextlib import contextmanager
 from pathlib import Path
-from types import SimpleNamespace as NS
+from types import ModuleType, SimpleNamespace as NS
+import importlib.util
 import json
 import struct
 import subprocess
@@ -121,3 +122,21 @@ def test_executable_plan_is_local(tmp_path, script, specific, field, expected):
     assert plan["status"]=="plan" and plan[field]==expected and not out.exists()
     if script == FAST/"acceptance.py": assert plan["uv_backends"] == ["xatlas"]
 
+
+
+def test_sibling_acceptance_module_not_resolved_by_basename(monkeypatch):
+    # Other workflow tests import their own unrelated `acceptance.py`.
+    # A stale/bogus entry must never resolve WanGP image/gate dependencies.
+    unrelated=ModuleType("acceptance")
+    monkeypatch.setitem(sys.modules, "acceptance", unrelated)
+    import wangp_preflight
+    for name, path in (
+        ("test_isolated_batch_entry", DIRECT/"batch_acceptance.py"),
+        ("test_isolated_native_entry", ROOT/"models/3d-002-wangp-trellis2/acceptance.py"),
+    ):
+        spec=importlib.util.spec_from_file_location(name,path)
+        module=importlib.util.module_from_spec(spec)
+        monkeypatch.syspath_prepend(str(path.parent))
+        spec.loader.exec_module(module)
+        assert module.build_image is wangp_preflight.build_image
+    assert sys.modules["acceptance"] is unrelated
