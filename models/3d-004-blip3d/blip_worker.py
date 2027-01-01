@@ -44,8 +44,26 @@ def cpu_audit(resolution, material):
     from concurrent.futures import ThreadPoolExecutor
     from runtime.config.model_cache import verify_cache
     versions = environment()
+    # Import exactly those CPU-safe classes the GPU route will need. FlexGEMM, CUDA
+    # capability selection and rasterization are verified only on a real GPU.
+    import inspect
+    from blip3d.utils import backend
+    backend.setup("eval")
+    from blip3d.infer.pipeline import Pipeline
+    from blip3d.cond.encoder import QWEN_DEFAULT, DINO_DEFAULT
+    from transformers import AutoModelForImageTextToText, DINOv3ViTModel, AutoProcessor
+    if not {"ss","shape","shape_1024","tex_1024"} <= set(inspect.signature(Pipeline.cascade_1024).parameters):
+        raise RuntimeError("Missing native HR tower signature")
+    if not {"prep","seed","prep_1024","resolution","max_num_tokens"} <= set(inspect.signature(Pipeline.generate).parameters):
+        raise RuntimeError("Unexpected native sampler signature")
     lock = selection(resolution, material)
     paths, fingerprint = verify_cache(spec_for(resolution, material), phase="blip_cpu")
+    qwen=lock["qwen"]
+    if QWEN_DEFAULT!=qwen["model"]+"@"+qwen["revision"] or DINO_DEFAULT!="camenduru/dinov3-vitl16-pretrain-lvd1689m@3c276edd87d6f6e569ff0c4400e086807d0f3881":
+        raise RuntimeError("Upstream encoder identities changed")
+    processor=AutoProcessor.from_pretrained(str(paths["qwen"]),local_files_only=True)
+    if not getattr(processor,"image_processor",None) or not getattr(processor,"tokenizer",None):
+        raise RuntimeError("Incomplete verified Qwen vision processor")
     jobs = [(paths[k]/name, file) for k,repo in lock.items() for name,file in repo["files"].items()]
     def audit(job):
         p,f=job; size=p.stat().st_size

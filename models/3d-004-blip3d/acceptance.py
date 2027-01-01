@@ -103,6 +103,7 @@ def main(argv=None):
              startup_timeout_s=STARTUP),indent=2));return
     if not all((a.private_research,a.confirm_dino_rights,a.workspace,a.profile,a.run_id,a.output)): p.error("Execution requires --private-research, --confirm-dino-rights, profile, workspace, run-id and fresh output")
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,32}",a.run_id): p.error("Invalid run-id")
+    if a.output.suffix.lower()!=".json": p.error("--output must be a new .json receipt")
     if any(p.exists() for p in (a.output,a.output.with_suffix(".glb"),a.output.with_name(a.output.stem+"-warm.glb"))): raise FileExistsError(a.output)
     if any(os.getenv(k) for k in ("MODAL_TOKEN_ID","MODAL_TOKEN_SECRET","MODAL_SERVER_URL","MODEL_VOLUME_NAME")):
         raise RuntimeError("Remove environment overrides; keep explicit profile and project volume")
