@@ -109,7 +109,7 @@ def test_hi3d_observation_preserves_native_adaptation():
 
 def test_ada_plans_keep_quality_and_cache_identity(tmp_path):
     import struct
-    png=tmp_path/"reference.png";Image.new("RGBA",(64,64),(10,20,30,128)).save(png)
+    png=tmp_path/"reference.png";im=Image.new("RGBA",(64,64),(0,0,0,0));im.paste((10,20,30,255),(8,8,56,56));im.save(png)
     doc={"asset":{"version":"2.0"},"meshes":[{"primitives":[{"attributes":{"POSITION":1},"indices":0}]}],"accessors":[{"count":3},{"count":3}]}
     raw=json.dumps(doc).encode();raw+=b" "*(-len(raw)%4)
     mesh=tmp_path/"mesh.glb";mesh.write_bytes(struct.pack("<4sIII4s",b"glTF",2,20+len(raw),len(raw),b"JSON")+raw)

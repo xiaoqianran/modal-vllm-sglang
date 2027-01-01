@@ -52,4 +52,6 @@ def test_rgba_required():
     b=io.BytesIO(); Image.new("RGB",(2,2)).save(b,format="PNG")
     with pytest.raises(ValueError,match="RGBA"):image_info(b.getvalue())
     b=io.BytesIO(); Image.new("RGBA",(2,2),(1,2,3,4)).save(b,format="PNG")
-    assert image_info(b.getvalue())["size"]==[2,2]
+    with pytest.raises(ValueError,match="solid"):image_info(b.getvalue())
+    b=io.BytesIO(); im=Image.new("RGBA",(4,4),(0,0,0,0));im.paste((1,2,3,255),(0,0,3,3));im.save(b,format="PNG")
+    assert image_info(b.getvalue())["size"]==[4,4]

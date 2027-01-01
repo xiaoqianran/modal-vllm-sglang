@@ -42,7 +42,7 @@ def environment():
 
 
 @measure_host_memory
-def cpu_audit(resolution, material,gpu=PRO):
+def cpu_audit(resolution, material,gpu=PRO,material_diagnostic=False):
     from concurrent.futures import ThreadPoolExecutor
     from runtime.config.model_cache import verify_cache
     host_stage("abi_and_wheels")
@@ -80,8 +80,13 @@ def cpu_audit(resolution, material,gpu=PRO):
         if expected!=h.hexdigest(): raise ValueError("Bad digest: "+str(p))
         return size
     with ThreadPoolExecutor(max_workers=3) as ex: total=sum(ex.map(audit,jobs))
-    return dict(status="passed",abi="cp311-torch2.10.0-cu130-"+gpu_profile(gpu)["sm"],gpu_profile=gpu_profile(gpu),native_architecture_gate=native_audit,versions=versions,source=SOURCE,files=len(jobs),bytes=total,
+    report=dict(status="passed",abi="cp311-torch2.10.0-cu130-"+gpu_profile(gpu)["sm"],gpu_profile=gpu_profile(gpu),native_architecture_gate=native_audit,versions=versions,source=SOURCE,files=len(jobs),bytes=total,
                 cache_fingerprint=fingerprint,sha_checked=True)
+    if material_diagnostic:
+        if material!="pbr":raise ValueError("Material diagnostic requires PBR")
+        from runtime.serving.ovoxel_material_diagnostic import diagnostic_gate
+        report["material_diagnostic_gate"]=diagnostic_gate()
+    return report
 
 
 def make_engine(paths, resolution, material, temp):
@@ -133,7 +138,7 @@ def generate(pipe, text, views, resolution, material, seed):
 
 
 @measure_host_memory
-def run_gpu(text, data, resolution, material, seed, expected, fingerprint, run_id, repeat=1,gpu=PRO):
+def run_gpu(text, data, resolution, material, seed, expected, fingerprint, run_id, repeat=1,gpu=PRO,diagnostic=None):
     if type(repeat) is not int or repeat not in (1,2): raise ValueError("repeat must be 1 or 2")
     import threading
     import pynvml as nv
@@ -149,9 +154,9 @@ def run_gpu(text, data, resolution, material, seed, expected, fingerprint, run_i
         except Exception as exc: errors.append(type(exc).__name__)
     thread=threading.Thread(target=sample,daemon=True);thread.start()
     try:
-        report=_run(text,data,resolution,material,seed,expected,fingerprint,run_id,gpu)
+        report=_run(text,data,resolution,material,seed,expected,fingerprint,run_id,gpu,diagnostic)
         if repeat==2:
-            report["warm"]=_run(text,data,resolution,material,seed,expected,fingerprint,run_id+"-warm",gpu)
+            report["warm"]=_run(text,data,resolution,material,seed,expected,fingerprint,run_id+"-warm",gpu,diagnostic)
     finally:
         stop.set();thread.join(timeout=3);nv.nvmlShutdown()
     report.update(peak_nvml_sampled_gib=peak[0]/2**30 if peak[0] else None,
@@ -159,7 +164,7 @@ def run_gpu(text, data, resolution, material, seed, expected, fingerprint, run_i
     return report
 
 
-def _run(text, data, resolution, material, seed, expected, fingerprint, run_id,gpu=PRO):
+def _run(text, data, resolution, material, seed, expected, fingerprint, run_id,gpu=PRO,diagnostic=None):
     global _ENGINE
     from runtime.config.model_cache import verify_cache
     from runtime.serving.modal_setup import model_volume
@@ -173,6 +178,9 @@ def _run(text, data, resolution, material, seed, expected, fingerprint, run_id,g
     if fp!=fingerprint: raise ValueError("CPU weight audit stale")
     assert_torch_device(torch,gpu)
     versions=environment(); name=torch.cuda.get_device_name(0)
+    if diagnostic:
+        from runtime.serving.ovoxel_material_diagnostic import Capture,diagnostic_gate,LAYOUT
+        if diagnostic!=diagnostic_gate() or material!="pbr":raise RuntimeError("Material diagnostic gate mismatch")
     # Reject implicit CUDA C++ extension compilation. Allow shape-dependent Triton kernels with ABI-specific cache.
     from torch.utils import cpp_extension
     def refuse(*a,**k): raise RuntimeError("Runtime C++/CUDA extension build forbidden; provide matching wheels")
@@ -204,6 +212,9 @@ def _run(text, data, resolution, material, seed, expected, fingerprint, run_id,g
         if lat.info.get("empty") or int(lat.resolution)!=resolution: raise ValueError("Empty geometry or resolution fallback")
         t=sync();timings["conditioning_sampling_s"]=t-cursor;cursor=t
         host_stage("decode")
+        if diagnostic:
+            from runtime.serving.ovoxel_material_diagnostic import array_archive
+            latent_info=array_archive(Path(td)/"pbr-latents.npz",{"coords":lat.coords,"shape_raw":lat.shape_raw,"tex_raw":lat.tex_raw})
         mesh=decode(pipe.dec.shape,pipe.dec.tex if material=="pbr" else None,lat)
         verify_resident()
         t=sync();timings["decode_s"]=t-cursor;cursor=t
@@ -212,7 +223,12 @@ def _run(text, data, resolution, material, seed, expected, fingerprint, run_id,g
         glb=Path(td)/"asset.glb"
         if material=="pbr":
             if not hasattr(mesh,"attrs"): raise ValueError("Missing PBR attributes")
-            export_glb(mesh,str(glb))
+            if diagnostic:
+                import o_voxel.postprocess as op
+                if mesh.layout!=LAYOUT:raise RuntimeError("Unexpected diagnostic channel layout")
+                capture=Capture(Path(td),"pbr")
+                with capture.instrument(op):export_glb(mesh,str(glb))
+            else:export_glb(mesh,str(glb))
         else:
             import trimesh
             verts=mesh.vertices.detach().cpu().numpy()[:,[0,2,1]].copy();verts[:,2]*=-1
@@ -229,6 +245,13 @@ def _run(text, data, resolution, material, seed, expected, fingerprint, run_id,g
                     settings=lat.info,precision="released mixed BF16 / FP32; upstream FP16 decoder weights",
                     peak_torch_allocated_gib=torch.cuda.max_memory_allocated()/2**30,
                     peak_torch_reserved_gib=torch.cuda.max_memory_reserved()/2**30,cache_fingerprint=fp)
+        if diagnostic:
+            report["material_diagnostic"]=capture.finish(glb)
+            if report["material_diagnostic"]["exporter_sha256"]!=diagnostic["exporter_sha256"]:raise RuntimeError("Exporter source changed")
+            report["material_diagnostic"]["decoded_latent_inputs"]=latent_info
+            report["material_diagnostic"]["artifacts"]["pbr-latents.npz"]={"sha256":latent_info["sha256"],"bytes":latent_info["bytes"]}
+            for filename in report["material_diagnostic"]["artifacts"]:
+                shutil.copyfile(Path(td)/filename,out/filename)
         host_stage("artifact_commit")
         atomic_json(out/"receipt.json",report); model_volume().commit()
         timings["write_commit_s"]=sync()-cursor;return report
