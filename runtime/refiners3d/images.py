@@ -35,6 +35,7 @@ def image_for(model):
             CUBVH + " && git checkout --detach FETCH_HEAD && git submodule update --init --recursive && "
             "CC=/usr/bin/gcc CXX=/usr/bin/g++ CUDAHOSTCXX=/usr/bin/g++ CUDA_HOME=/usr/local/cuda TORCH_CUDA_ARCH_LIST=12.0 MAX_JOBS=4 python -m pip wheel --no-build-isolation --no-deps -w /opt/refiner-wheels . && "
             "uv pip install --system --no-deps /opt/refiner-wheels/cubvh-*.whl && uv pip check --system",
+            "uv pip install --system --only-binary=:all: --no-deps pymeshlab==2022.2.post3 && uv pip check --system",
         ]
     return runtime_image(base, python_version="3.11", uv_packages=["uv"], apt_packages=apt,
                          env={"PYTHONUNBUFFERED": "1"}, commands=commands)
