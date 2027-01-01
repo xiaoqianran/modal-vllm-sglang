@@ -8,6 +8,30 @@ Server 的区域枚举不能直接套到 Function。仅区域路由不加价；�
 会产生官方计费乘数（见 [Functions](https://modal.com/docs/guide/functions)）。
 即使路由亚洲，GPU 也可能位于其他地区；应记录实际 `MODAL_REGION` 和 `MODAL_CLOUD_PROVIDER`。
 
+## 默认计算位置：全球调度
+
+普通模型（LLM、图像、语音、视频等）、编排和 CPU 下载不传计算 `region`，让 Modal
+在全球合适的资源池中选择容器；不要为模拟全球调度而枚举固定区域。按
+[官方区域计费](https://modal.com/docs/guide/region-selection)，宽区/窄区固定分别为
+1.15×/1.75×，无地域需求时无需承担这项额外成本。仅记录实际运行位置，不把
+`MODAL_REGION` 环境变量当作默认放置限制。保留用户明确指定的地域、区域 A/B 和
+`routing_region` 请求入口设置；它们不是生产默认计算位置。
+
+许可例外：
+
+- [MiniMax H3](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE) 及
+  Singularity 衍生候选有美、欧盟、英、韩地域排除，已有候选限制不得改成自动全球。
+- [Vidu S3](https://huggingface.co/GensPI/Vidu-S3/blob/main/LICENSE) 同样排除这些地域；
+  专用验收 CPU/GPU 统一沿用已有 `ap-southeast` 计算区域，不做全球回退。
+- [HunyuanVideo-Foley](https://huggingface.co/tencent/HunyuanVideo-Foley/blob/main/LICENSE)
+  排除欧盟、英国和韩国；计算由 `us-east` 放宽至允许的 `us`，NeuTTS CPU
+  仍无地域限制。
+
+计算地域约束不等于完整许可或数据驻留合规。按 [Modal 数据驻留说明](https://modal.com/docs/guide/data-residency)，
+普通 Volume、Image 与异步载荷位于美国；涉及美国排除条款的权重/结果不能仅依赖
+`region` 确保合规。旧候选的美国持久化缓存和载荷路径应在获得适当授权或改造为
+合规数据路径前暂停实际下载与验收；本次没有下载权重、重新部署或启动 GPU。
+
 ## Opt-in 部署（独立 LLM HTTP）
 
 在拟创建-而非现有生产 App 的 `model.json` 中明确配置以下三个字段（以 Qwen4 为例）：

@@ -86,7 +86,8 @@ def main():
     fn = app.function(image=image, gpu="B200" if gpu else None,
                       cpu=config["cpu"] if gpu else 2, memory=config["memory"] if gpu else 8192,
                       timeout=1500 if gpu else 240, startup_timeout=300,
-                      region=None if gpu else "ap-southeast", max_containers=1, min_containers=0,
+                      # Vidu weights exclude the US, EU, UK and Korea. Never fall back globally.
+                      region="ap-southeast", max_containers=1, min_containers=0,
                       buffer_containers=0, retries=0, scaledown_window=2, single_use_containers=True,
                       volumes=model_mounts(config), serialized=False)(
                           render_remote if gpu else environment_remote)

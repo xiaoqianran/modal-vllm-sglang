@@ -41,6 +41,7 @@ uv run python run.py stop 023 --dry-run
 - download 加 `--execute` 才调用云端，配合 `--check-only` 可检查缓存。deploy 去掉 `--dry-run` 后对目标 app.py 执行 Modal rolling 部署。info、logs 和 stop 直接调用 Modal CLI，stop 保留原生确认。
 - 上述 deploy 是单服务手动部署入口。受版本管理的分镜服务继续使用下文的 prepare 和 check-deployment。status 仍用于本地任务目录。
 
+- 普通模型、任务编排与下载默认不指定计算 `region`，由 Modal 全球调度。地域许可、数据驻留以及明确的基准对照除外。
 - 独立 LLM HTTP 服务支持可选 `routing_region`，默认保留现有美国入口；非默认地区必须创建地域后缀新 App/端点，不能原地切换。详见 [Modal 区域路由与压测](docs/modal-routing.md)。
 - 旧 pipeline 导入与单模型脚本继续可用。工作流实现位于 orchestration，job_state 负责校验任务快照及写入状态。模型容器依赖仍由各自镜像和独立锁文件控制。
 

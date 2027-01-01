@@ -61,7 +61,8 @@ def create_app(config_path):
     image = (build_image(spec, offline=True)
              .add_local_file(str(path), "/opt/model.json", copy=False)
              .add_local_file(str(path.with_name("adapter.py")), "/opt/native_adapter.py", copy=False))
-    resources = {} if spec["kind"] == "tts" else {"gpu": spec["gpu"], "region": "us-east"}
+    # HunyuanVideo-Foley has territorial exclusions; widen only to the permitted US pool.
+    resources = {} if spec["kind"] == "tts" else {"gpu": spec["gpu"], "region": "us"}
     handle = app.cls(image=image, serialized=False, cpu=spec["cpu"], memory=spec["memory"],
                      volumes=model_mounts(spec), min_containers=0, max_containers=1,
                      scaledown_window=spec["scaledown_window"], timeout=spec["timeout"],

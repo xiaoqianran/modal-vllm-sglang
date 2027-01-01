@@ -4,6 +4,18 @@ Native [SGLang Vidu-S3 cookbook](https://docs.sglang.io/cookbook/diffusion/GensP
 Editing Pro quantized backbone/refiner, T5Gemma and Wan2.2 VAE are pinned in
 `model.candidate.json`. This is not a production endpoint. Avatar Pro is validated below; Mini variants are not validated.
 
+## Territory gate
+
+The [Vidu S3 community license](https://huggingface.co/GensPI/Vidu-S3/blob/main/LICENSE)
+excludes the US, EU, UK, and Republic of Korea without separate written
+authorization. Keep the acceptance CPU and GPU in the existing Southeast Asia
+compute region; do not use unrestricted scheduling for these weights. This
+alone does not certify data residency: the legacy shared Modal Volume and
+asynchronous RPC payloads are stored in the US under
+[Modal's data residency policy](https://modal.com/docs/guide/data-residency).
+Do not execute the legacy download or acceptance commands until the applicable
+license authorization or a compliant storage/transport path is established.
+
 ## Reproduce
 
 Select the intended Modal profile/environment. CPU download requires gated
