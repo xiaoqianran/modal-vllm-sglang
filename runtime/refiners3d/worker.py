@@ -32,7 +32,12 @@ def setup(model):
     sys.path.insert(0, source)
     if model == "hi3d":
         from models.hi3d.hi3d_main import model_factory
+        from mmgp import offload
+        from shared.attention import attention_shared_state
         assert callable(model_factory.refine_mesh)
+        with attention_shared_state(default_attention="sdpa"):
+            if offload.shared_state.get("_attention") != "sdpa":
+                raise RuntimeError("WanGP SDPA attention state was not established")
     else:
         import cubvh
         from flash_attn import flash_attn_varlen_func
@@ -66,6 +71,14 @@ def preflight(model, png, mesh, ext):
     return {"phase": "cpu", "passed": True, "fingerprint": fingerprint(model), "input_geometry": validate_mesh(geom)}
 
 
+def hi3d_refine(model, mesh, img, seed):
+    # The native runner otherwise leaves MMGP _attention undefined. Scope the official
+    # context around image encoding and all refinement passes; SDPA keeps the BF16 baseline.
+    from shared.attention import attention_shared_state
+    with attention_shared_state(default_attention="sdpa"):
+        return model.refine_mesh(mesh, img, level=1536, max_faces=0, steps=25, seed=seed)
+
+
 def hi3d(img, geom, files, seed):
     import torch
     import trimesh
@@ -81,7 +94,7 @@ def hi3d(img, geom, files, seed):
     mesh = Mesh(torch.tensor(geom.vertices, dtype=torch.float32), torch.tensor(geom.faces, dtype=torch.long))
     torch.cuda.synchronize()
     loaded = time.perf_counter()
-    result = model.refine_mesh(mesh, img, level=1536, max_faces=0, steps=25, seed=seed)
+    result = hi3d_refine(model, mesh, img, seed)
     mesh = trimesh.Trimesh(result.vertices.detach().cpu().numpy(), result.faces.detach().cpu().numpy(), process=False)
     return mesh, loaded, {"method": "WanGP Frame.to_mesh in each pass; no axis permutation", "units": "input"}
 

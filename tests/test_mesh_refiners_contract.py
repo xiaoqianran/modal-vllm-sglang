@@ -71,6 +71,35 @@ class Contracts(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Transparent"):
             common.read_input(b.getvalue(), mesh.export(file_type="glb"), "glb")
 
+    def test_hi3d_native_attention_context_covers_full_refinement(self):
+        import sys
+        from types import SimpleNamespace
+        from runtime.refiners3d.worker import hi3d_refine
+        state = {}
+        @contextlib.contextmanager
+        def attention_shared_state(default_attention=None):
+            self.assertEqual(default_attention, "sdpa")
+            state["_attention"] = default_attention
+            try:
+                yield
+            finally:
+                state.pop("_attention")
+        def refine_mesh(mesh, image, **kwargs):
+            self.assertEqual(state["_attention"], "sdpa")
+            self.assertEqual(kwargs, dict(level=1536, max_faces=0, steps=25, seed=42))
+            return "geometry"
+        modules = {"shared.attention": SimpleNamespace(attention_shared_state=attention_shared_state)}
+        with patch.dict(sys.modules, modules):
+            out = hi3d_refine(SimpleNamespace(refine_mesh=refine_mesh), "mesh", "image", 42)
+            self.assertEqual(out, "geometry")
+            self.assertEqual(state, {})
+            with self.assertRaises(RuntimeError):
+                def fail(*args, **kwargs):
+                    self.assertEqual(state["_attention"], "sdpa")
+                    raise RuntimeError("refiner failure")
+                hi3d_refine(SimpleNamespace(refine_mesh=fail), "mesh", "image", 42)
+            self.assertEqual(state, {})
+
     def test_cleanup_scoped_stop(self):
         from types import SimpleNamespace
         with patch("subprocess.run", side_effect=[SimpleNamespace(stdout='[{}]'), SimpleNamespace(stdout='[{"app_id":"ap-dummy","state":"ephemeral"}]'), None, SimpleNamespace(stdout='[]'), SimpleNamespace(stdout='[{"app_id":"ap-dummy","state":"stopped"}]')]) as sub:
