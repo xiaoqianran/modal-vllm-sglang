@@ -33,7 +33,7 @@ def image_for(model):
             "uv pip install --system --no-deps --require-hashes " + shlex.quote(base_recipe.WHEELS[0]),
             "git init /opt/cubvh && cd /opt/cubvh && git fetch --depth=1 https://github.com/ashawkey/cubvh.git " +
             CUBVH + " && git checkout --detach FETCH_HEAD && git submodule update --init --recursive && "
-            "CUDA_HOME=/usr/local/cuda TORCH_CUDA_ARCH_LIST=12.0 MAX_JOBS=4 python -m pip wheel --no-build-isolation --no-deps -w /opt/refiner-wheels . && "
+            "CC=/usr/bin/gcc CXX=/usr/bin/g++ CUDAHOSTCXX=/usr/bin/g++ CUDA_HOME=/usr/local/cuda TORCH_CUDA_ARCH_LIST=12.0 MAX_JOBS=4 python -m pip wheel --no-build-isolation --no-deps -w /opt/refiner-wheels . && "
             "uv pip install --system --no-deps /opt/refiner-wheels/cubvh-*.whl && uv pip check --system",
         ]
     return runtime_image(base, python_version="3.11", uv_packages=["uv"], apt_packages=apt,
