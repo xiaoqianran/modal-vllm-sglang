@@ -1,0 +1,509 @@
+{
+  "scope": "One private 2027-01-01 Direct3D geometry-only fixture; no universal quality or cost claim; GPU pass qualifies this route only.",
+  "source_commit": "dc018de981b73742087ce62b7e8e1bc614b192e0",
+  "previous_pro_commit": "1cdc645",
+  "cpu": {
+    "app_id": "ap-wbcQaZLP1rzGruPA1eXwDW",
+    "image_id": "im-wSwb5Na2SCPwh5FE2J3qmF",
+    "status": "passed",
+    "wall_seconds": 81.794,
+    "weights_bytes": 10806966956,
+    "weights": {
+      "direct3d_v3_bf16.safetensors": {
+        "bytes": 9125710262,
+        "sha256": "58ff4c194972c83b12d3b1b836c32ced535979be126c1c7c39735e4d3736d286"
+      },
+      "direct3d_v3/LICENSE": {
+        "bytes": 1081,
+        "sha256": "8b825e286e604a8629157e2fdf05b40c304cba6dc3b69d3f95fbf104ee4c6df1"
+      },
+      "direct3d_v3/NOTICE": {
+        "bytes": 414,
+        "sha256": "c36c6461ee2b7edc3df86aff96d6c17127c281f52510e60c299787c328df6f16"
+      },
+      "dinov3_vith16plus/dinov3_vith16plus_lvd1689m_bf16.safetensors": {
+        "bytes": 1681247696,
+        "sha256": "a29ef35101a16966972a0d50732a6f3a608ff7cfffb2afa9bbe9007cb842cc53"
+      },
+      "dinov3_vith16plus/LICENSE_DINOv3.md": {
+        "bytes": 7503,
+        "sha256": "25d122eb8f5b880fd23c736fb6ea8018ee45c12237e00b8a86d14c653904999e"
+      }
+    },
+    "installed_architecture_gate": {
+      "profile": {
+        "gpu": "L40S",
+        "architecture": "8.9",
+        "sm": "sm89",
+        "capability": [
+          8,
+          9
+        ],
+        "nominal_vram_gib": 48,
+        "resource_contract_sha256": "65cfe86f1c95ef24dc152362736f518683ded88b542815d23a40d424a5bf3ad3",
+        "qualification": "unverified-sm89-candidate"
+      },
+      "status": "binary-compatible-candidate",
+      "torch_arch_flags": "sm_75 sm_80 sm_86 sm_90 sm_100 sm_120 compute_120",
+      "packages": {
+        "flash-attn": {
+          "version": "2.8.3+cu130torch2.10",
+          "binaries": {
+            "flash_attn_2_cuda.cpython-311-x86_64-linux-gnu.so": [
+              80,
+              90,
+              100,
+              120
+            ]
+          },
+          "compatible": [
+            80
+          ]
+        },
+        "wgpkernels": {
+          "version": "1.9.0+cu130",
+          "binaries": {
+            "wgpkernels/attn/libwgp_attn.so": [
+              80,
+              86,
+              87,
+              88,
+              89,
+              90,
+              100,
+              103,
+              110,
+              120,
+              121
+            ],
+            "wgpkernels/experts/libwgp_experts.so": [
+              80,
+              86,
+              87,
+              88,
+              89,
+              90,
+              100,
+              103,
+              110,
+              120,
+              121
+            ],
+            "wgpkernels/fp8/libwgp_fp8.so": [
+              75,
+              80,
+              86,
+              87,
+              88,
+              89,
+              90,
+              100,
+              103,
+              110,
+              120,
+              121
+            ],
+            "wgpkernels/fp8rows/libwgp_fp8rows.so": [
+              120,
+              121
+            ],
+            "wgpkernels/int4/libwgp_int4.so": [
+              75,
+              80,
+              86,
+              87,
+              88,
+              89,
+              90,
+              100,
+              103,
+              110,
+              120,
+              121
+            ],
+            "wgpkernels/int8/libwgp_int8.so": [
+              75,
+              80,
+              86,
+              87,
+              88,
+              89,
+              90,
+              100,
+              103,
+              110,
+              120,
+              121
+            ],
+            "wgpkernels/lmparts/libwgp_lmparts.so": [
+              89
+            ],
+            "wgpkernels/moe/libwgp_moe.so": [
+              89,
+              90,
+              103,
+              110
+            ],
+            "wgpkernels/ops/libwgp_ops_v2.so": [
+              80,
+              86,
+              87,
+              88,
+              89,
+              90,
+              100,
+              103,
+              110,
+              120,
+              121
+            ]
+          },
+          "compatible": [
+            80,
+            86,
+            87,
+            88,
+            89
+          ]
+        },
+        "sagegp": {
+          "version": "1.0.6+cu130torch2.10.0andhigher",
+          "binaries": {
+            "sageattention/_fused.abi3.so": [
+              80,
+              89
+            ],
+            "sageattention/_qattn_sm80.abi3.so": [
+              80
+            ],
+            "sageattention/_qattn_sm89.abi3.so": [
+              89
+            ],
+            "sagegp/sm89/cubins/split_sm89.fatbin": [
+              89
+            ]
+          },
+          "compatible": [
+            80,
+            89
+          ]
+        }
+      }
+    },
+    "release": {
+      "app_id": "ap-wbcQaZLP1rzGruPA1eXwDW",
+      "release_verified": true,
+      "errors": [],
+      "state": "stopped",
+      "owned_count": 0
+    }
+  },
+  "input_image": {
+    "size": [
+      986,
+      1161
+    ],
+    "sha256": "ccfa824dc676397132973ede5799a04205a38c96cf021c73d450ad3b686c42d7"
+  },
+  "input_mesh": {
+    "sha256": "e91d3836f418f03b7c43977b72dd2d2ed5ac282f4c2c245adf88ee0480e80dbb",
+    "bytes": 26370512,
+    "mesh_definition_triangles": 1465080
+  },
+  "settings": {
+    "resolution": 1536,
+    "passes": [
+      512,
+      1024,
+      1536
+    ],
+    "steps_per_pass": 15,
+    "guidance": 4.0,
+    "seed": 42,
+    "max_tokens": 180000,
+    "max_faces": 4000000,
+    "precision": "BF16",
+    "coordinate_policy": "native Direct3D in input mesh frame, no external axis or scale transform"
+  },
+  "actual_passes": [
+    512,
+    1024,
+    1536
+  ],
+  "l40s": {
+    "gpu": "NVIDIA L40S, 8.9",
+    "image_id": "im-wSwb5Na2SCPwh5FE2J3qmF",
+    "app_id": "ap-M8oySIYEyYjRxakFU6wIFW",
+    "glb": {
+      "sha256": "1be7c479aaffe7d8ba1257b0913787199deed7ed42b4aa1972c48a494b413f51",
+      "bytes": 96002028,
+      "mesh_definition_triangles": 4000000
+    },
+    "mesh": {
+      "vertices": 2000043,
+      "faces": 4000000,
+      "bounds": [
+        [
+          -0.9687771797180176,
+          -0.996385931968689,
+          -0.3587973117828369
+        ],
+        [
+          0.9301683306694031,
+          0.9622608423233032,
+          0.3226722180843353
+        ]
+      ]
+    },
+    "measurements": {
+      "session_seconds": 8.816983044,
+      "load_seconds": 9.796124068,
+      "generation_seconds": 147.27602263699998,
+      "export_seconds": 0.3078176200000087,
+      "total_seconds": 166.389651554,
+      "torch_allocated_peak_bytes": 17994809902,
+      "torch_reserved_peak_bytes": 19058917376,
+      "host_memory": {
+        "interval_ms": 200,
+        "overall": {
+          "cgroup_current_bytes": 24606175232,
+          "cgroup_limit_bytes": 68719476736,
+          "process_rss_bytes": 21037096960,
+          "process_kernel_hwm_bytes": 21373108224,
+          "nvml_device_used_bytes": 20148518912,
+          "nvml_device_total_bytes": 48305799168
+        },
+        "sampled_stages": {
+          "startup": {
+            "cgroup_current_bytes": 6437093376,
+            "cgroup_limit_bytes": 68719476736,
+            "process_rss_bytes": 6508912640,
+            "process_kernel_hwm_bytes": 6508912640,
+            "nvml_device_used_bytes": 1030881280,
+            "nvml_device_total_bytes": 48305799168
+          },
+          "weights_load": {
+            "cgroup_current_bytes": 17447874560,
+            "cgroup_limit_bytes": 68719476736,
+            "process_rss_bytes": 17519730688,
+            "process_kernel_hwm_bytes": 17711898624,
+            "nvml_device_used_bytes": 11889934336,
+            "nvml_device_total_bytes": 48305799168
+          },
+          "geometry_refine": {
+            "cgroup_current_bytes": 24606175232,
+            "cgroup_limit_bytes": 68719476736,
+            "process_rss_bytes": 20990939136,
+            "process_kernel_hwm_bytes": 21149679616,
+            "nvml_device_used_bytes": 20148518912,
+            "nvml_device_total_bytes": 48305799168
+          },
+          "cpu_glb_export": {
+            "cgroup_current_bytes": 20965240832,
+            "cgroup_limit_bytes": 68719476736,
+            "process_rss_bytes": 21037096960,
+            "process_kernel_hwm_bytes": 21373108224,
+            "nvml_device_used_bytes": 20148518912,
+            "nvml_device_total_bytes": 48305799168
+          },
+          "artifact_commit": {
+            "cgroup_current_bytes": 20965240832,
+            "cgroup_limit_bytes": 68719476736,
+            "process_rss_bytes": 21037096960,
+            "process_kernel_hwm_bytes": 21373108224,
+            "nvml_device_used_bytes": 20148518912,
+            "nvml_device_total_bytes": 48305799168
+          }
+        },
+        "nvml_status": "active",
+        "scope": "cgroup covers container; RSS only this process; kernel HWM lifetime, not stage-local; NVML device total used VRAM sampled separately from Torch allocator"
+      },
+      "host_memory_request": {
+        "request_mib": 16384,
+        "hard_cap_mib": 65536,
+        "proven_to_fit": false
+      },
+      "native_attention_smoke": {
+        "passed": true,
+        "kernels": [
+          "bf16_sdpa",
+          "flash_attn"
+        ],
+        "max_abs_error": {
+          "bf16_sdpa": 0.0,
+          "flash_attn": 0.00390625
+        }
+      },
+      "resident_before": {
+        "image_encoder": {
+          "torch.bfloat16": 1681182720
+        },
+        "transformer": {
+          "torch.bfloat16": 3041828778
+        },
+        "transformer2": {
+          "torch.bfloat16": 3041828778
+        },
+        "transformer3": {
+          "torch.bfloat16": 3041828778
+        }
+      },
+      "resident_after": {
+        "image_encoder": {
+          "torch.bfloat16": 1681182720
+        },
+        "transformer": {
+          "torch.bfloat16": 3041828778
+        },
+        "transformer2": {
+          "torch.bfloat16": 3041828778
+        },
+        "transformer3": {
+          "torch.bfloat16": 3041828778
+        }
+      }
+    },
+    "release": {
+      "app_id": "ap-M8oySIYEyYjRxakFU6wIFW",
+      "release_verified": true,
+      "errors": [],
+      "state": "stopped",
+      "owned_count": 0
+    }
+  },
+  "pro": {
+    "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition, 12.0",
+    "app_id": "ap-Dam9eNNGwYBYCkxcjED9Fu",
+    "glb": {
+      "sha256": "2ab0c417d1bdebaff72a582b6fb24a63911903a87056be4e63e52d1f555e1677",
+      "bytes": 96000252,
+      "mesh_definition_triangles": 4000000
+    },
+    "mesh": {
+      "vertices": 1999969,
+      "faces": 4000000,
+      "bounds": [
+        [
+          -0.9656630158424377,
+          -0.9973012804985046,
+          -0.35940173268318176
+        ],
+        [
+          0.938945472240448,
+          0.9622836112976074,
+          0.32485878467559814
+        ]
+      ]
+    },
+    "measurements": {
+      "session_seconds": 19.671677837,
+      "load_seconds": 15.004687493000002,
+      "generation_seconds": 97.73418779099998,
+      "export_seconds": 0.20816561199998773,
+      "total_seconds": 132.785914228,
+      "torch_allocated_peak_bytes": 17787156630,
+      "torch_reserved_peak_bytes": 19629342720
+    }
+  },
+  "quality": {
+    "base": {
+      "path": "d-gpu-0101-result.glb",
+      "sha256": "2ab0c417d1bdebaff72a582b6fb24a63911903a87056be4e63e52d1f555e1677",
+      "faces": 4000000,
+      "vertices": 1999969,
+      "bounds": [
+        [
+          -0.9656630158424377,
+          -0.9973012804985046,
+          -0.35940173268318176
+        ],
+        [
+          0.938945472240448,
+          0.9622836112976074,
+          0.32485878467559814
+        ]
+      ],
+      "glb": {
+        "textures": [],
+        "primitives": 1,
+        "uv": false,
+        "materials": [
+          {
+            "baseColorFactor": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ],
+            "metallicFactor": 0.0,
+            "roughnessFactor": 1.0
+          }
+        ]
+      }
+    },
+    "candidate": {
+      "path": "dl40s-gpu-0101-result.glb",
+      "sha256": "1be7c479aaffe7d8ba1257b0913787199deed7ed42b4aa1972c48a494b413f51",
+      "faces": 4000000,
+      "vertices": 2000043,
+      "bounds": [
+        [
+          -0.9687771797180176,
+          -0.996385931968689,
+          -0.3587973117828369
+        ],
+        [
+          0.9301683306694031,
+          0.9622608423233032,
+          0.3226722180843353
+        ]
+      ],
+      "glb": {
+        "textures": [],
+        "primitives": 1,
+        "uv": false,
+        "materials": [
+          {
+            "baseColorFactor": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ],
+            "metallicFactor": 0.0,
+            "roughnessFactor": 1.0
+          }
+        ]
+      }
+    },
+    "sample_count_per_mesh": 100000,
+    "base_to_candidate": {
+      "median_rel": 0.002764984658629476,
+      "p95_rel": 0.005514822519599306,
+      "fraction_within_1pct": 0.99855,
+      "abs_normal_dot_median": 0.949142951373587
+    },
+    "candidate_to_base": {
+      "median_rel": 0.0027647464629485187,
+      "p95_rel": 0.005505633526483911,
+      "fraction_within_1pct": 0.99766,
+      "abs_normal_dot_median": 0.9494883274242528
+    },
+    "center_drift_rel": 0.0030693381127638946,
+    "max_extent_ratio": 0.9995212672295815,
+    "note": "Surface-to-surface sample nearest-neighbor diagnostic, no alignment, not ground truth or texture/visual proof; sampling floor applies."
+  },
+  "local_receipt_sha256": {
+    "direct-l40s-cpu.json": "c46960fe7c529091e45c16104ddba973efcd7d48f7dfdf701af93cd8fe189698",
+    "direct-l40s-gpu.json": "d92e0e003de83a64b4bf9646692445f398d6912f9cf7455fcaba8eb9b30b5566",
+    "direct-l40s-quality-vs-pro.json": "814dcfc11f97c0f8ed6f42a5daf89c569463d9fb1e1844f98d754ceb7e5f72cf",
+    "direct-l40s-cpu.json.release.json": "88da93f289e8f4fa63ae825343932f24426b9d98079da9f758f9b71184d9903a",
+    "direct-l40s-gpu.json.release.json": "c86442d837bd7c1ea2249f7fff3226e4aaac79a9363d82ffbc91f46860f7665d"
+  },
+  "pricing": {
+    "source": "https://modal.com/pricing",
+    "l40s_per_second_usd": 0.000553,
+    "pro6000_per_second_usd": 0.000942,
+    "meaning": "function timer estimate only, not billed wall-time or actual total invoice"
+  }
+}

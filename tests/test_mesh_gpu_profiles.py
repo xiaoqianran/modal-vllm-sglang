@@ -183,3 +183,29 @@ def test_nvml_device_used_is_separate_from_process_ram(monkeypatch):
     assert proof["nvml_status"]=="active" and lib.closed
     assert proof["sampled_stages"]["load"]["nvml_device_used_bytes"]==40
     assert proof["overall"]["nvml_device_total_bytes"]==100
+
+def test_direct_l40s_measured_scope_and_resource_proof():
+    # Historical evidence is intentionally not a synthetic universal pass or
+    # runtime authorization: preserve its exact tested source and constraints.
+    a=json.loads((ROOT/"docs/3d-direct3d-l40s-acceptance.json").read_text(encoding="utf8"))
+    assert a["source_commit"]=="dc018de981b73742087ce62b7e8e1bc614b192e0"
+    assert a["actual_passes"]==[512,1024,1536]
+    assert a["settings"]["precision"]=="BF16" and a["settings"]["steps_per_pass"]==15
+    v=a["l40s"];p=a["pro"];q=a["quality"];measured=v["measurements"]
+    assert v["gpu"]=="NVIDIA L40S, 8.9"
+    assert v["image_id"]==a["cpu"]["image_id"]
+    assert a["cpu"]["release"]["state"]==v["release"]["state"]=="stopped"
+    assert a["cpu"]["release"]["owned_count"]==v["release"]["owned_count"]==0
+    assert measured["resident_before"]==measured["resident_after"]
+    assert measured["native_attention_smoke"]["passed"]
+    assert v["glb"]["mesh_definition_triangles"]==p["glb"]["mesh_definition_triangles"]==4_000_000
+    assert q["candidate"]["sha256"]==v["glb"]["sha256"]!=p["glb"]["sha256"]==q["base"]["sha256"]
+    assert q["sample_count_per_mesh"]==100000
+    assert min(q[k]["fraction_within_1pct"] for k in ("base_to_candidate","candidate_to_base"))>.99
+    host=measured["host_memory"]["overall"];ram=measured["host_memory_request"]
+    assert ram["request_mib"]<<20 < host["cgroup_current_bytes"] < ram["hard_cap_mib"]<<20
+    assert host["cgroup_limit_bytes"]==ram["hard_cap_mib"]<<20
+    assert measured["host_memory"]["nvml_status"]=="active"
+    assert host["nvml_device_used_bytes"]>measured["torch_allocated_peak_bytes"]
+    assert measured["total_seconds"]>p["measurements"]["total_seconds"]
+    assert measured["total_seconds"]*a["pricing"]["l40s_per_second_usd"]<p["measurements"]["total_seconds"]*a["pricing"]["pro6000_per_second_usd"]

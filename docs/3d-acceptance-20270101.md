@@ -42,3 +42,7 @@ Hi3D App `ap-hp59P3tOokZ8Updq8FxVrp` 在图像编码时遇到 WanGP 原生 `_att
 ## 合并回归
 
 在隔离工作区进行了全仓库离线回归：集成版 **1393 通过 / 10 跳过 / 3 失败**（377 个子测试通过），额外安装了CPU几何验证的可选依赖。原始远端基线 `82c95cd` 在另一个干净工作区复现了相同三个旧问题（Ming缺少 `snapshot_warmup`、MAGI-2与Vidu同名benchmark导入、Basalt既有serialized声明），另有四个WanGP同名acceptance导入失败。新实现将WanGP公共预检与镜像改为唯一模块名，解决这四项。实际输入的五条新CLI离线预演通过；生产服务清单 `run.py list` 与基线逐字一致。后续收尾的可选依赖提示单独在有/无该依赖的两套本地环境复核；没有新增云端任务。旧的三项非3D故障不在本轮修改范围内。
+
+## 后续 L40S 真机验收
+
+仅 Direct3D 1536 BF16：同一输入/15步每段/400万面，NVIDIA L40S SM89 函数内166.39s，精修147.28s，NVML采样峰值18.76GiB、cgroup采样峰值22.92GiB，16GiB软请求动态至64GiB cap内。CPU/GPU App 均停止、所属容器0。[完整对照与证据](3d-l40s-candidates.md)。PRO6000保留默认；其余四条 L40S 路线没有启动GPU。
