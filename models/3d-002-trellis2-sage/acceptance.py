@@ -49,6 +49,7 @@ def main():
     p.add_argument("--ram-gib",type=int,choices=(16,32),help="Soft host RAM request; fixed 64 GiB hard cap")
     p.add_argument("--engine",choices=("native","sage","ab"),help="Run native FlashAttention only, Sage only, or both sequentially. Default: historical A/B; export experiments use Sage.")
     p.add_argument("--experiment",choices=("attention","export-uv","export-xatlas","export-cpu-finish"),default="attention")
+    p.add_argument("--material-diagnostic",action="store_true",help="Opt-in raw voxel and sample-hit capture; native exporter only")
     p.add_argument("--profile",required=True)
     p.add_argument("--workspace",required=True)
     p.add_argument("--environment",default="main")
@@ -62,13 +63,14 @@ def main():
     export_ab = a.experiment!="attention"
     defer_cpu = a.experiment=="export-cpu-finish"
     xatlas_only = a.experiment in ("export-xatlas","export-cpu-finish")
+    if a.material_diagnostic and export_ab:p.error("Material diagnostic requires native export")
     try: profiles=profiles_for(a.engine,export_ab)
     except ValueError as exc: p.error(str(exc))
     data=a.image.read_bytes(); info=image_info(data)
     spec=validate(read_json(HERE/"model.candidate.json")); lock=read_json(HERE/"weight-lock.json")
     if not a.execute:
         print(json.dumps({"status":"plan","gpu_profile":gpu_profile(a.gpu),"host_memory_request":host_memory_record(a.gpu,a.ram_gib),"input":info,"settings":SETTINGS,"phase":a.phase,"experiment":a.experiment,
-                          "generator_profiles":profiles,
+                          "generator_profiles":profiles,"material_diagnostic":a.material_diagnostic,
                           "uv_backends":["xatlas","sprint3d"] if a.experiment=="export-uv" else ["xatlas"],"defer_cpu_finish":defer_cpu}));return
     recovery=a.output.with_suffix(a.output.suffix+".remote.json")
     if a.output.exists() or recovery.exists(): raise FileExistsError(a.output)
@@ -84,6 +86,7 @@ def main():
     if gpu and (not gate or gate["status"]!="passed" or gate["input"]!=info or gate["settings"]!=SETTINGS
                 or gate["environment_gate"]["source"]!=SOURCE or gate.get("workspace")!=a.workspace
                 or gate.get("environment")!=a.environment or gate.get("gpu_tested") is not False
+                or bool(gate.get("material_diagnostic"))!=a.material_diagnostic
                 or bool(gate.get("export_gate"))!=export_ab
                 or gate.get("export_gate",{}).get("xatlas_only",False)!=xatlas_only
                 or gate.get("export_gate",{}).get("cpu_finish",False)!=defer_cpu):
@@ -102,7 +105,7 @@ def main():
     with modal.enable_output(),bounded_run(app,a.output,environment_name=a.environment):
         print("APP_ID",app.app_id,"IMAGE_ID",image.object_id,flush=True)
         if gpu and gate.get("image_id") and gate["image_id"]!=image.object_id: raise RuntimeError("Image changed after CPU gate")
-        call=fn.spawn(a.run_id,data,spec,lock,gate,a.engine,a.gpu) if gpu else fn.spawn(data,spec,lock,export_ab,xatlas_only,a.engine,a.gpu,defer_cpu) if cpu else fn.spawn(a.gpu,a.engine)
+        call=fn.spawn(a.run_id,data,spec,lock,gate,a.engine,a.gpu) if gpu else fn.spawn(data,spec,lock,export_ab,xatlas_only,a.engine,a.gpu,defer_cpu,a.material_diagnostic) if cpu else fn.spawn(a.gpu,a.engine)
         print("CALL_ID",call.object_id,flush=True)
         try: result=call.get(timeout=1140 if gpu else 600)
         except BaseException:

@@ -20,6 +20,18 @@ def image_info(data):
         im.load()
         if im.mode != "RGBA" or im.getextrema()[3][0] == 255:
             raise ValueError("RGBA foreground image required")
+        # Upstream preprocess_image computes its square from alpha > 0.8*255
+        # after downscaling. Reject empty/zero-width crops before paying for GPU.
+        alpha=im.getchannel("A")
+        scale=min(1,1024/max(im.size))
+        if scale<1:
+            size=(int(im.width*scale),int(im.height*scale))
+            if min(size)<1:raise ValueError("RGBA foreground aspect ratio exceeds preprocessing bound")
+            # Resize the full RGBA image to mirror the upstream PIL behavior.
+            alpha=im.resize(size,Image.Resampling.LANCZOS).getchannel("A")
+        bounds=alpha.point(lambda v:255 if v>204 else 0).getbbox()
+        if bounds is None or max(bounds[2]-bounds[0],bounds[3]-bounds[1])<3:
+            raise ValueError("RGBA foreground requires a nonempty solid (>0.8 alpha) crop")
         return {"sha256":hashlib.sha256(data).hexdigest(),"size":list(im.size),"mode":im.mode}
 
 def digest(path):
@@ -135,12 +147,16 @@ def check_profile_gate(gate, profiles):
 
 
 @measure_host_memory
-def preflight(data, spec, lock, export_ab=False, xatlas_only=False, engine=None,gpu=PRO,defer_cpu=False):
+def preflight(data, spec, lock, export_ab=False, xatlas_only=False, engine=None,gpu=PRO,defer_cpu=False,material_diagnostic=False):
     host_stage("abi_and_wheels")
     gate=env_only(gpu,engine)
     host_stage("weights_audit")
     paths,fp=cached(spec,lock,audit=True)
     config(paths)
+    if material_diagnostic:
+        if export_ab:raise ValueError("Material diagnostic requires native export")
+        from runtime.serving.ovoxel_material_diagnostic import diagnostic_gate
+        gate["material_diagnostic"]=diagnostic_gate()
     if export_ab:
         from uv_atlas import cpu_gate
         from export_pair import verify_export_source,cpu_finish_versions
@@ -169,6 +185,10 @@ def run_gpu(run_id,data,spec,lock,gate,engine=None,gpu=PRO):
     export_ab = bool(gate.get("export_gate"))
     defer_cpu=gate.get("export_gate",{}).get("cpu_finish",False)
     profiles = profiles_for(engine,export_ab)
+    diagnostic=gate.get("material_diagnostic")
+    if diagnostic:
+        from runtime.serving.ovoxel_material_diagnostic import Capture,diagnostic_gate
+        if export_ab or diagnostic!=diagnostic_gate():raise RuntimeError("Material diagnostic gate mismatch")
     check_profile_gate(gate,profiles)
     if export_ab:
         from export_pair import verify_export_source, run_pair,stage_cpu_finish,cpu_finish_versions
@@ -236,9 +256,16 @@ def run_gpu(run_id,data,spec,lock,gate,engine=None,gpu=PRO):
                     dispatch[0]=0
                     t=time.perf_counter()
                     host_stage("generation_"+profile)
-                    meshes,latents=pipe.run(Image.open(ref),seed=SETTINGS["seed"],
-                        pipeline_type=SETTINGS["pipeline"],max_num_tokens=SETTINGS["max_num_tokens"],
-                        return_latent=True)
+                    def generate():
+                        return pipe.run(Image.open(ref),seed=SETTINGS["seed"],
+                            pipeline_type=SETTINGS["pipeline"],max_num_tokens=SETTINGS["max_num_tokens"],
+                            return_latent=True)
+                    if diagnostic:
+                        from runtime.serving.ovoxel_material_diagnostic import trellis_texture_state
+                        latent_name=profile+"-texture-state.npz"
+                        with trellis_texture_state(pipe,out/latent_name) as latent_state:
+                            meshes,latents=generate()
+                    else:meshes,latents=generate()
                     torch.cuda.synchronize()
                     generated=time.perf_counter()
                     actual=int(latents[2]); tokens=len(latents[0].coords)
@@ -262,10 +289,18 @@ def run_gpu(run_id,data,spec,lock,gate,engine=None,gpu=PRO):
                             names.extend(run_pair(mesh,out,SETTINGS,receipt,persist,xatlas_only=xatlas_only))
                         break
                     mesh.simplify(16777216)
-                    glb=to_glb(vertices=mesh.vertices,faces=mesh.faces,attr_volume=mesh.attrs,
-                        coords=mesh.coords,attr_layout=mesh.layout,voxel_size=mesh.voxel_size,
-                        aabb=[[-.5,-.5,-.5],[.5,.5,.5]],decimation_target=SETTINGS["faces"],
-                        texture_size=SETTINGS["texture_size"],remesh=SETTINGS["remesh"],verbose=True)
+                    def bake():
+                        return to_glb(vertices=mesh.vertices,faces=mesh.faces,attr_volume=mesh.attrs,
+                            coords=mesh.coords,attr_layout=mesh.layout,voxel_size=mesh.voxel_size,
+                            aabb=[[-.5,-.5,-.5],[.5,.5,.5]],decimation_target=SETTINGS["faces"],
+                            texture_size=SETTINGS["texture_size"],remesh=SETTINGS["remesh"],verbose=True)
+                    if diagnostic:
+                        import o_voxel.postprocess as op
+                        from runtime.serving.ovoxel_material_diagnostic import LAYOUT
+                        if mesh.layout!=LAYOUT:raise RuntimeError("Unexpected diagnostic channel layout")
+                        capture=Capture(out,profile)
+                        with capture.instrument(op):glb=bake()
+                    else:glb=bake()
                     filename=profile+".glb"
                     names.append(filename)
                     glb.export(str(out/filename),extension_webp=False)
@@ -275,6 +310,13 @@ def run_gpu(run_id,data,spec,lock,gate,engine=None,gpu=PRO):
                         "total_seconds":ended-t,"actual_resolution":actual,"tokens":tokens,"raw_faces":raw_faces,
                         "sage_calls":dispatch[0],"peak_torch_allocated_bytes":torch.cuda.max_memory_allocated(),
                         "glb":inspect_glb(out/filename,require_native_camera=False)}
+                    if diagnostic:
+                        result["material_diagnostic"]=capture.finish(out/filename)
+                        if result["material_diagnostic"]["exporter_sha256"]!=diagnostic["exporter_sha256"]:raise RuntimeError("Exporter source changed")
+                        result["material_diagnostic"]["texture_state"]=latent_state
+                        result["material_diagnostic"]["artifacts"][latent_name]={"sha256":latent_state["sha256"],"bytes":latent_state["bytes"]}
+                        names.extend(result["material_diagnostic"]["artifacts"])
+                        del capture
                     receipt["runs"].append(result)
                     print("PROFILE_RESULT",json.dumps(result),flush=True)
                     del mesh,meshes,glb

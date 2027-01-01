@@ -85,6 +85,7 @@ def main(argv=None):
     p.add_argument("--ram-gib",type=int,choices=(16,32),help="Soft host RAM request; retain 96 GiB hard cap")
     p.add_argument("--resolution",type=int,choices=(512,1024),default=1024)
     p.add_argument("--material",choices=("geometry","pbr"),default="pbr")
+    p.add_argument("--material-diagnostic",action="store_true",help="Opt-in raw voxel and sample-hit capture")
     g=p.add_mutually_exclusive_group(required=True);g.add_argument("--text");g.add_argument("--image",type=Path,nargs="+")
     p.add_argument("--seed",type=int,default=42);p.add_argument("--repeat",type=int,choices=(1,2),default=1)
     p.add_argument("--profile");p.add_argument("--workspace");p.add_argument("--environment",default="main")
@@ -92,6 +93,7 @@ def main(argv=None):
     p.add_argument("--confirm-dino-rights",action="store_true",help="I have authorization for the official Meta DINOv3 weights")
     p.add_argument("--run-id");p.add_argument("--output",type=Path);p.add_argument("--cpu-receipt",type=Path)
     a=p.parse_args(argv)
+    if a.material_diagnostic and a.material!="pbr":p.error("Material diagnostic requires PBR")
     paths=a.image or []
     if len(paths)>4 or any(f.stat().st_size>8*1024**2 for f in paths): p.error("At most 4 images, 8 MiB each")
     data=[f.read_bytes() for f in paths]; req=contract(a.text,data,a.resolution,a.material,a.seed)
@@ -99,11 +101,11 @@ def main(argv=None):
     from tools.download_models import plan
     from runtime.config.model_spec import validate
     spec=validate(spec);lock=selection(a.resolution,a.material)
-    ctx=dict(request=req,workspace=a.workspace,environment=a.environment,profile=a.profile,adapter_sha256=wire_signature(),gpu_profile=gpu_profile(a.gpu))
+    ctx=dict(request=req,workspace=a.workspace,environment=a.environment,profile=a.profile,adapter_sha256=wire_signature(),gpu_profile=gpu_profile(a.gpu),material_diagnostic=a.material_diagnostic)
     if a.phase=="plan" or not a.execute:
         print(json.dumps(dict(status="plan",charged=False,request=req,source=SOURCE,download=plan(spec,workers=2),
              bytes=sum(f["size"] for d in lock.values() for f in d["files"].values()),gpu=a.gpu,gpu_profile=gpu_profile(a.gpu),host_memory_request=host_memory_record(a.gpu,a.ram_gib,cap=96),timeout_s=TIMEOUT,
-             startup_timeout_s=STARTUP),indent=2));return
+             startup_timeout_s=STARTUP,material_diagnostic=a.material_diagnostic),indent=2));return
     if not all((a.private_research,a.confirm_dino_rights,a.workspace,a.profile,a.run_id,a.output)): p.error("Execution requires --private-research, --confirm-dino-rights, profile, workspace, run-id and fresh output")
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,32}",a.run_id): p.error("Invalid run-id")
     if a.output.suffix.lower()!=".json": p.error("--output must be a new .json receipt")
@@ -112,7 +114,9 @@ def main(argv=None):
         raise RuntimeError("Remove environment overrides; keep explicit profile and project volume")
     gate=json.loads(a.cpu_receipt.read_text(encoding="utf8")) if a.cpu_receipt else None
     if a.phase=="gpu" and not matching(gate,ctx): p.error("Pass a matching successful CPU receipt")
-    if a.phase=="gpu": require_profile(gate,a.gpu,TRELLIS_WHEELS)
+    if a.phase=="gpu":
+        require_profile(gate,a.gpu,TRELLIS_WHEELS)
+        if bool(gate.get("material_diagnostic_gate"))!=a.material_diagnostic:p.error("Matching material diagnostic gate required")
     os.environ.update(MODAL_PROFILE=a.profile,MODAL_ENVIRONMENT=a.environment)
     import modal
     if modal.Workspace.from_context().hydrate().name!=a.workspace: raise RuntimeError("Wrong workspace")
@@ -139,7 +143,7 @@ def main(argv=None):
             app_id=app.app_id;print("APP_ID",app_id,"IMAGE_ID",im.object_id,flush=True)
             if gpu and (a.gpu==ADA or gate.get("image_id")) and gate.get("image_id")!=im.object_id:
                 raise RuntimeError("CPU and GPU image IDs differ")
-            args=(a.text,data,a.resolution,a.material,a.seed,req,gate["cache_fingerprint"],a.run_id,a.repeat,a.gpu) if gpu else (a.resolution,a.material,a.gpu)
+            args=(a.text,data,a.resolution,a.material,a.seed,req,gate["cache_fingerprint"],a.run_id,a.repeat,a.gpu,gate.get("material_diagnostic_gate")) if gpu else (a.resolution,a.material,a.gpu,a.material_diagnostic)
             try:
                 called_at=time.monotonic()
                 call=fn.spawn(*args);print("CALL_ID",call.object_id,flush=True)
@@ -160,12 +164,16 @@ def main(argv=None):
                     atomic_json(a.output,dict(status="failed",phase=a.phase,**ctx,app_id=app_id,
                                 call_id=getattr(call,"object_id",None),release_verified=released))
     if gpu:
-        runs=[(a.run_id,a.output.with_suffix(".glb"),result["asset"])]
+        runs=[(a.run_id,a.output.with_suffix(".glb"),result)]
         if a.repeat==2:
-            runs.append((a.run_id+"-warm",a.output.with_name(a.output.stem+"-warm.glb"),result["warm"]["asset"]))
-        for rid,dest,asset in runs:
+            runs.append((a.run_id+"-warm",a.output.with_name(a.output.stem+"-warm.glb"),result["warm"]))
+        for rid,dest,receipt in runs:
             download_volume_file(model_volume(),volume_key(f"/model-results/blip3d/{rid}/asset.glb"),dest,
-                                 expected_sha256=asset["sha256"],max_bytes=384*1024**2,refuse_existing=True)
+                                 expected_sha256=receipt["asset"]["sha256"],max_bytes=384*1024**2,refuse_existing=True)
+            for filename,info in receipt.get("material_diagnostic",{}).get("artifacts",{}).items():
+                if filename not in ("pbr-sampled-material.npz","pbr-raw-voxels.npz","pbr-latents.npz"):raise ValueError("Unexpected diagnostic artifact")
+                download_volume_file(model_volume(),volume_key(f"/model-results/blip3d/{rid}/{filename}"),
+                    dest.with_name(dest.stem+"-"+filename),expected_sha256=info["sha256"],max_bytes=512*1024**2,refuse_existing=True)
     atomic_json(a.output,dict(result,phase=a.phase,**ctx,app_id=app_id,call_id=call.object_id,image_id=im.object_id,host_memory_request=host_memory_record(a.gpu,a.ram_gib,cap=96),release_verified=True))
     print(str(a.output))
 
