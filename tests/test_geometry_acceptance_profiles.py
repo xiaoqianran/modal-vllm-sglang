@@ -192,3 +192,23 @@ def test_direct_geometry_plan_on_self_contained_glb(tmp_path):
          "--run-id","test","--output",str(out)],text=True))
     assert plan["coarse"]==coarse_info(raw) and plan["settings"]["resolution"]==1536 and not out.exists()
     with pytest.raises(ValueError):coarse_info(raw[:-1])
+
+
+def test_direct_environment_receipt_contains_builtin_string_version(tmp_path,monkeypatch):
+    import importlib.metadata
+    import direct3d_geometry as direct
+    class TorchVersion(str):
+        pass
+    fake=NS(__version__=TorchVersion("2.10.0+cu130"),version=NS(cuda="13.0"),
+            cuda=NS(is_available=lambda:False))
+    monkeypatch.setitem(sys.modules,"torch",fake)
+    root=tmp_path/"native"
+    bridge=root/"postprocessing/direct3d_refiner/wgp_bridge.py"
+    bridge.parent.mkdir(parents=True)
+    bridge.write_text("STEPS, GUIDANCE, MAX_TOKENS = 15, 4.0, 180000",encoding="utf8")
+    monkeypatch.setattr(direct,"ROOT",root)
+    monkeypatch.setattr(direct.subprocess,"check_output",lambda *args,**kw:direct.SOURCE)
+    monkeypatch.setattr(importlib.metadata,"version",lambda n:"1")
+    rec=direct.environment()
+    assert type(rec["torch"]) is str  # not a TorchVersion class needed to unpickle
+    assert rec["cuda_available"] is False and rec==json.loads(json.dumps(rec))

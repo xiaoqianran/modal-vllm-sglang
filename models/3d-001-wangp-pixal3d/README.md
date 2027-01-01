@@ -35,6 +35,20 @@ uv run python models/3d-001-wangp-pixal3d/acceptance.py --phase gpu --profile YO
 - One GPU function, 8 vCPU, 64 GiB host-memory request for Sprint3D, 900 s worker timeout plus 240 s startup limit, no retry, no geography pin. At a hypothetical $3.39/GPU-hour, 1140 s of GPU use would cost $1.07 for GPU alone (not a bill ceiling; CPU, RAM, build and storage are separate). Last 1024 acceptance: 212.30 s function, 63.80 GiB peak on one market image. No measured 1536 time, memory, or quality yet.
 - The local runner cancels failed calls and independently checks its exact App after the SDK context exits. Keep `<output>.release.json`: only `state=stopped` **and** an empty owned-container list verifies release. If the client dies abruptly, use its printed `APP_ID` to stop and verify that exact App from another process. Never retry automatically.
 
+### Independent 1536 geometric refinement (no material weights)
+
+For a fair refiner comparison use the **same already-coarse GLB and its matching transparent reference image**. The geometry-only CLI is separate from the preceding chain: it downloads neither VecShape, SUPRA-Tex, Qwen, nor background-removal checkpoints. The two exact BF16 weights plus three license/notice files occupy **10,806,966,956 bytes**. Native 1.1 geometry uses original 15 steps at each 512/1024/1536 stage, CFG 4, 180,000 token cap and native four-million-face target. The original coordinate frame is retained; input/output mesh counts and bounds are measured. A material-free GLB is not a PBR artifact.
+
+```powershell
+# Set/verify the selected profile and shared V2 Volume before download.
+uv run python tools/download_models.py models/3d-001-wangp-pixal3d/model.direct3d.candidate.json --execute
+uv run python models/3d-001-wangp-pixal3d/direct3d_geometry.py --phase cpu --profile PROFILE --workspace WORKSPACE --image REF.png --mesh coarse.glb --run-id geom-cpu --output cpu.json --execute
+# Once the CPU gate succeeds and one GPU invocation is approved:
+uv run python models/3d-001-wangp-pixal3d/direct3d_geometry.py --phase gpu --profile PROFILE --workspace WORKSPACE --image REF.png --mesh coarse.glb --run-id geom-gpu --output gpu.json --preflight cpu.json --execute
+```
+
+CPU gate binds both input hashes, native mesh loaded on CPU, full checkpoint SHA audit and precompiled image ID to the GPU invocation. Local RPC receipts are plain JSON and do not require PyTorch on the control-plane PC. Only a single SM120 RTX PRO6000, 900s function timeout, 240s startup, retries 0, min/max 0/1, and 32–64 GiB host RAM. Verified GPU-resident weights are mandatory; no material generation, precision downgrade, or stage skipping. Use one private geometry receipt and the exact run's release sidecar. Neither unchanged geometry topology nor identical source bounds are presumed after deliberate refinement.
+
 ### GPU UV atlas
 
 See the [real Sprint3D UV-only acceptance](VALIDATION-SPRINT-UV-20261229.md). Add `--uv-backend sprint3d` to **both** the CPU preflight and GPU acceptance commands. Sprint3D is selected by default; choose the previous CPU atlas explicitly with `--uv-backend xatlas`. The Sprint3D candidate uses a 64 GiB host RAM request, preserves all model steps/resolutions, verifies exact geometry topology and no overlapping 4K pixel centres, and fails closed rather than falling back. Its source-only incremental image layer does not introduce another model or kernel installation. Optional offline comparison uses `compare_glb.py` as documented in the acceptance report.

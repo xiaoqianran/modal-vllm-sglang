@@ -78,7 +78,7 @@ def environment():
                    any(isinstance(t,ast.Tuple) and [x.id for x in t.elts]==["STEPS","GUIDANCE","MAX_TOKENS"] for t in n.targets))
     if ast.literal_eval(constants.value)!=(15,4.0,180000):
         raise RuntimeError("Changed Direct3D native sampling contract")
-    return {"source":SOURCE,"torch":torch.__version__,"cuda":torch.version.cuda,
+    return {"source":SOURCE,"torch":str(torch.__version__),"cuda":str(torch.version.cuda),
             "versions":{n:md.version(n) for n in ("torch","torchvision","wgpkernels","flash-attn","sagegp","triton","safetensors")},
             "cuda_available":torch.cuda.is_available()}
 
@@ -102,9 +102,11 @@ def preflight(data, coarse, spec, lock):
     with tempfile.TemporaryDirectory() as td:
         path=Path(td)/"input.glb";path.write_bytes(coarse)
         source_stats=mesh_stats(load_mesh(path,device="cpu"))
-    return {"status":"passed","gpu_tested":False,"source":SOURCE,"settings":SETTINGS,"environment_gate":env,
+    # The PC2 control plane deliberately has no Torch. Cross-RPC values must be plain JSON.
+    receipt={"status":"passed","gpu_tested":False,"source":SOURCE,"settings":SETTINGS,"environment_gate":env,
             "weights":weights,"fingerprint":fingerprint,"image":check_image(data),
             "coarse":coarse_info(coarse),"input_mesh":source_stats}
+    return json.loads(json.dumps(receipt,allow_nan=False))
 
 def validate_gate(gate, data, coarse, workspace, environment_name, lock):
     expected={"status":"passed","gpu_tested":False,"source":SOURCE,"settings":SETTINGS,"image":check_image(data),
@@ -213,7 +215,7 @@ def run_gpu(run_id, data, coarse, spec, lock, gate):
         receipt.update(status="passed",total_seconds=time.perf_counter()-t,
                        glb=rec,artifacts={"result.glb":rec["sha256"]})
         persist()
-        return receipt
+        return json.loads(json.dumps(receipt,allow_nan=False))
     except BaseException as exc:
         receipt.update(status="failed",error=str(exc),total_seconds=time.perf_counter()-t)
         persist();raise
