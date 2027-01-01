@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import uuid
+from runtime.serving.mesh_gpu import PRO,GPUS,WAN_WHEELS,gpu_profile,require_profile,host_memory,host_memory_record
 
 from .common import (GPU_LIMIT, MAX_IMAGE, MAX_MESH, MODELS, checked_gate, fingerprint,
                      plan, read_input, sha)
@@ -83,10 +84,10 @@ def execute(a, png, mesh, ext, expected):
     vol = modal.Volume.from_name("model-store", version=2, create_if_missing=not is_gpu and not a.cached_only)
     opt = {"region": "us"} if a.model == "ultrashape" else {}
     # No queue, no background deployment. Each invocation gets its own short-lived App.
-    image = image_for(a.model)
+    image = image_for(a.model,a.gpu)
     fn = app.function(image=image, volumes={"/data": vol}, cpu=4 if is_gpu else 2,
-                      memory=(32768, 98304) if is_gpu else (4096, 16384),
-                      gpu="RTX-PRO-6000" if is_gpu else None, min_containers=0, max_containers=1,
+                      memory=host_memory(a.gpu,a.ram_gib,cap=96) if is_gpu else (4096, 16384),
+                      gpu=a.gpu if is_gpu else None, min_containers=0, max_containers=1,
                       buffer_containers=0, retries=0, single_use_containers=True, scaledown_window=2,
                       timeout=GPU_LIMIT if is_gpu else 1800, startup_timeout=240, **opt)(run if is_gpu else preflight)
     app_id = None
@@ -98,7 +99,7 @@ def execute(a, png, mesh, ext, expected):
             if is_gpu and image_id != json.loads(a.gate.read_text(encoding="utf8")).get("image_id"):
                 raise ValueError("CPU and GPU image IDs differ; rerun CPU gate")
             args = (a.model, png, mesh, ext)
-            call = fn.spawn(*args, a.seed, rid) if is_gpu else fn.spawn(*args, a.cached_only)
+            call = fn.spawn(*args, a.seed, rid, a.gpu) if is_gpu else fn.spawn(*args, a.cached_only, a.gpu)
             print("CALL_ID", call.object_id, flush=True)
             try:
                 result = call.get(timeout=(GPU_LIMIT if is_gpu else 1800) + 270)
@@ -120,7 +121,7 @@ def execute(a, png, mesh, ext, expected):
         raise
     verified = released(app_id, a.profile, a.environment)
     receipt = {**result, **expected, "run_id": rid, "app_id": app_id, "call_id": call.object_id,
-               "image_id": image_id, "release_verified": verified,
+               "image_id": image_id, "release_verified": verified,"host_memory_request":host_memory_record(a.gpu,a.ram_gib,cap=96),
                "release_check": "modal container list --env "+a.environment+" --json; filter by this app_id"}
     if is_gpu:
         collect_artifacts(vol, a.out, receipt)
@@ -132,6 +133,8 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("model", choices=MODELS)
     p.add_argument("--phase", choices=["plan", "cpu", "gpu"], default="plan")
+    p.add_argument("--gpu",choices=GPUS,default=PRO,help="L40S is an explicit unvalidated Ada candidate")
+    p.add_argument("--ram-gib",type=int,choices=(16,32),help="Soft host RAM request; retain 96 GiB hard cap")
     p.add_argument("--cached-only", action="store_true", help="CPU gate only: validate pinned local weights without fetching any missing file")
     p.add_argument("--execute", action="store_true", help="Allow bounded paid phase")
     p.add_argument("--private-research-license-reviewed", action="store_true")
@@ -150,7 +153,7 @@ def main(argv=None):
         p.error("Supply both a coarse mesh and corresponding RGBA image")
     if a.phase != "plan" and not (a.execute and a.private_research_license_reviewed and a.profile and a.workspace and a.out and a.image):
         p.error("Paid phase requires matching profile/workspace, both inputs, --out, --execute and license review")
-    expected = {"model": a.model, "fingerprint": fingerprint(a.model), "workspace": a.workspace, "environment": a.environment}
+    expected = {"model": a.model, "fingerprint": fingerprint(a.model,a.gpu),"gpu_profile":gpu_profile(a.gpu), "workspace": a.workspace, "environment": a.environment}
     if a.image:
         if a.image.stat().st_size > MAX_IMAGE or a.mesh.stat().st_size > MAX_MESH:
             p.error("Inputs exceed limits")
@@ -161,7 +164,7 @@ def main(argv=None):
             p.error("Local geometry validation needs NumPy, SciPy, trimesh and Pillow; see runtime/refiners3d/README.md: "+str(exc))
         expected.update(image_sha256=sha(png), mesh_sha256=sha(mesh))
     if a.phase == "plan":
-        print(json.dumps({**plan(a.model), **expected, "paid": False}))
+        print(json.dumps({**plan(a.model,a.gpu), **expected, "host_memory_request":host_memory_record(a.gpu,a.ram_gib,cap=96),"paid": False}))
         return
     if a.out.exists() or (a.phase == "gpu" and remote_receipt_path(a.out).exists()):
         p.error("Output receipt already exists; recover the existing result instead of repeating GPU")

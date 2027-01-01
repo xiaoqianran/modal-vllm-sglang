@@ -19,6 +19,7 @@ from wangp_runner import SOURCE, ROOT, DIRECT3D_SHA, check_image, check_direct3d
 from runtime.config.model_cache import verify_cache
 from runtime.utils.files import atomic_json, read_json
 from runtime.utils.outputs import validate_path_component
+from runtime.serving.mesh_gpu import PRO,ADA,GPUS,WAN_WHEELS,gpu_profile,assert_target,assert_torch_device,audit_native_wheels,require_profile,forbid_runtime_extensions,attention_smoke,host_memory,host_memory_record,host_stage,measure_host_memory
 
 SETTINGS={"resolution":1536,"passes":[512,1024,1536],"steps_per_pass":15,"guidance":4.0,
           "seed":42,"max_tokens":180000,"max_faces":4000000,"precision":"BF16",
@@ -82,12 +83,16 @@ def environment():
             "versions":{n:md.version(n) for n in ("torch","torchvision","wgpkernels","flash-attn","sagegp","triton","safetensors")},
             "cuda_available":torch.cuda.is_available()}
 
-def preflight(data, coarse, spec, lock):
+@measure_host_memory
+def preflight(data, coarse, spec, lock, gpu=PRO):
     from weights_audit import verify_one
+    host_stage("abi_and_wheels")
     env=environment()
     if env["cuda_available"]:raise RuntimeError("CPU gate received GPU")
     check_spec(spec,lock)
+    native_audit=audit_native_wheels(gpu,WAN_WHEELS)
     paths,fingerprint=verify_cache(spec,phase="direct3d_geometry_only")
+    host_stage("weight_audit")
     weights={}
     for name,entry in lock.items():
         if name=="direct3d_v3_bf16.safetensors":
@@ -97,18 +102,20 @@ def preflight(data, coarse, spec, lock):
             weights[name]={"bytes":entry["size"],"sha256":info["sha256"]}
         else:
             weights[name]=verify_one(paths["model"]/name,entry)
+    host_stage("input_mesh")
     sys.path.insert(0,str(ROOT))
     from shared.mesh3d.glb import load_mesh
     with tempfile.TemporaryDirectory() as td:
         path=Path(td)/"input.glb";path.write_bytes(coarse)
         source_stats=mesh_stats(load_mesh(path,device="cpu"))
     # The PC2 control plane deliberately has no Torch. Cross-RPC values must be plain JSON.
-    receipt={"status":"passed","gpu_tested":False,"source":SOURCE,"settings":SETTINGS,"environment_gate":env,
+    receipt={"status":"passed","gpu_tested":False,"gpu_profile":gpu_profile(gpu),"native_architecture_gate":native_audit,"source":SOURCE,"settings":SETTINGS,"environment_gate":env,
             "weights":weights,"fingerprint":fingerprint,"image":check_image(data),
             "coarse":coarse_info(coarse),"input_mesh":source_stats}
     return json.loads(json.dumps(receipt,allow_nan=False))
 
-def validate_gate(gate, data, coarse, workspace, environment_name, lock):
+def validate_gate(gate, data, coarse, workspace, environment_name, lock, gpu=PRO):
+    require_profile(gate,gpu,WAN_WHEELS)
     expected={"status":"passed","gpu_tested":False,"source":SOURCE,"settings":SETTINGS,"image":check_image(data),
               "coarse":coarse_info(coarse),"workspace":workspace,"environment":environment_name}
     for key,value in expected.items():
@@ -120,7 +127,9 @@ def validate_gate(gate, data, coarse, workspace, environment_name, lock):
         (e["sha256"] and weights[n]["sha256"]!=e["sha256"]) for n,e in lock.items()):
         raise RuntimeError("Missing immutable checkpoint audit")
 
-def run_gpu(run_id, data, coarse, spec, lock, gate):
+@measure_host_memory
+def run_gpu(run_id, data, coarse, spec, lock, gate, gpu=PRO):
+    require_profile(gate,gpu,WAN_WHEELS)
     import modal
     import torch
     from PIL import Image
@@ -130,8 +139,10 @@ def run_gpu(run_id, data, coarse, spec, lock, gate):
     check_spec(spec,lock)
     # Read physical identity before WGP configures its allocator.
     gpu_info=subprocess.check_output(["nvidia-smi","--query-gpu=name,compute_cap","--format=csv,noheader"],text=True).strip()
-    if len(gpu_info.splitlines())!=1 or "RTX PRO 6000" not in gpu_info or not gpu_info.endswith("12.0"):
-        raise RuntimeError("Wrong physical GPU")
+    if len(gpu_info.splitlines())!=1:
+        raise RuntimeError("Wrong physical GPU count")
+    name,cap=gpu_info.rsplit(",",1)
+    assert_target(gpu,name.strip(),tuple(map(int,cap.strip().split("."))))
     paths,fp=verify_cache(spec,phase="direct3d_geometry_only")
     if fp!=gate["fingerprint"] or gate["image"]!=check_image(data) or gate["coarse"]!=coarse_info(coarse):
         raise RuntimeError("Stale GPU input/cache")
@@ -140,7 +151,7 @@ def run_gpu(run_id, data, coarse, spec, lock, gate):
     out=Path("/data/model-results/direct3d-geometry")/run_id
     out.mkdir(parents=True,exist_ok=False)
     volume=modal.Volume.from_name(runtime_volume_name(),version=VOLUME_VERSION)
-    receipt={"status":"running","source":SOURCE,"settings":SETTINGS,"fingerprint":fp,
+    receipt={"status":"running","gpu_profile":gpu_profile(gpu),"source":SOURCE,"settings":SETTINGS,"fingerprint":fp,
              "image":gate["image"],"coarse":gate["coarse"],"hardware":gpu_info,"input_mesh":gate["input_mesh"]}
     def persist():
         atomic_json(out/"receipt.json",receipt);volume.commit()
@@ -149,6 +160,7 @@ def run_gpu(run_id, data, coarse, spec, lock, gate):
     try:
         # Import environment checks only after VMM setup, to avoid pre-initializing CUDA.
         sys.path.insert(0,str(ROOT))
+        if gpu==ADA: forbid_runtime_extensions()
         from shared.api import init
         conf=source_configuration(paths.values())
         conf["vram_allocator"]="vmm"
@@ -164,8 +176,10 @@ def run_gpu(run_id, data, coarse, spec, lock, gate):
         from shared.attention import attention_shared_state
         from postprocessing.direct3d_refiner.wgp_bridge import Direct3DRefinerBridge, STEPS, GUIDANCE, MAX_TOKENS
         from models.direct3d_v3 import direct3d_v3_main as native
-        if VRAM_ALLOCATOR!="vmm" or allocator.active!="vmm" or torch.cuda.device_count()!=1 or torch.cuda.get_device_capability()!=(12,0):
-            raise RuntimeError("Strict single GPU required")
+        if VRAM_ALLOCATOR!="vmm" or allocator.active!="vmm":
+            raise RuntimeError("Strict native GPU allocator required")
+        assert_torch_device(torch,gpu,check_free=False)
+        receipt["native_attention_smoke"]=attention_smoke(torch,gpu,flash=True)
         env=environment()
         if env["versions"]!=gate["environment_gate"]["versions"] or (STEPS,GUIDANCE,MAX_TOKENS)!=(15,4.0,180000):
             raise RuntimeError("Native GPU ABI/settings mismatch")
@@ -173,6 +187,7 @@ def run_gpu(run_id, data, coarse, spec, lock, gate):
         if "direct3d_v3_bf16.safetensors" not in selection or "int8" in selection.lower():
             raise RuntimeError("Non-BF16 checkpoint selection")
         receipt["session_seconds"]=time.perf_counter()-t
+        host_stage("weights_load")
         bridge=Direct3DRefinerBridge()
         begun=time.perf_counter()
         with _whole_profile(wgp,"direct3d_v3"):
@@ -197,6 +212,7 @@ def run_gpu(run_id, data, coarse, spec, lock, gate):
         if receipt["gpu_input_mesh"]!=gate["input_mesh"]:
             raise RuntimeError("Coordinate or topology mismatch on GPU input")
         image=Image.open(io.BytesIO(data)).convert("RGBA")
+        host_stage("geometry_refine")
         begun=time.perf_counter()
         with observe_geometry(native,1536) as passes, attention_shared_state():
             refined=bridge.upscale(mesh,"direct3d_v3",level=1536,max_faces=0,reference_image=image,seed=42)
@@ -208,12 +224,14 @@ def run_gpu(run_id, data, coarse, spec, lock, gate):
         receipt["torch_allocated_peak_bytes"]=torch.cuda.max_memory_allocated()
         receipt["torch_reserved_peak_bytes"]=torch.cuda.max_memory_reserved()
         begun=time.perf_counter()
+        host_stage("cpu_glb_export")
         result=mesh_to_glb(refined.to("cpu"))
         rec=coarse_info(result,512*(1<<20))
         (out/"result.glb").write_bytes(result)
         receipt["export_seconds"]=time.perf_counter()-begun
         receipt.update(status="passed",total_seconds=time.perf_counter()-t,
                        glb=rec,artifacts={"result.glb":rec["sha256"]})
+        host_stage("artifact_commit")
         persist()
         return json.loads(json.dumps(receipt,allow_nan=False))
     except BaseException as exc:
@@ -225,6 +243,8 @@ def run_gpu(run_id, data, coarse, spec, lock, gate):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--phase",choices=("cpu","gpu"),required=True)
+    p.add_argument("--gpu",choices=GPUS,default=PRO,help="L40S is an explicit unvalidated Ada candidate")
+    p.add_argument("--ram-gib",type=int,choices=(16,32),help="Soft host RAM request; fixed 64 GiB hard cap")
     for name in ("profile","workspace","run-id"):p.add_argument("--"+name,required=True)
     p.add_argument("--environment",default="main")
     for name in ("image","mesh","output"):p.add_argument("--"+name,type=Path,required=True)
@@ -236,7 +256,7 @@ def main():
     spec=read_json(HERE/"model.direct3d.candidate.json");lock=read_json(HERE/"weight-lock.direct3d.json")
     check_spec(spec,lock)
     if not a.execute:
-        print(json.dumps({"status":"plan","phase":a.phase,"source":SOURCE,"settings":SETTINGS,
+        print(json.dumps({"status":"plan","phase":a.phase,"gpu_profile":gpu_profile(a.gpu),"host_memory_request":host_memory_record(a.gpu,a.ram_gib),"source":SOURCE,"settings":SETTINGS,
                           "image":check_image(data),"coarse":coarse_info(coarse),"weight_bytes":sum(e["size"] for e in lock.values())}));return
     if a.output.exists() or a.output.with_suffix(a.output.suffix+".release.json").exists():
         raise FileExistsError(a.output)
@@ -247,7 +267,7 @@ def main():
     gate=read_json(a.preflight) if gpu and a.preflight else None
     if gpu:
         if not gate:raise RuntimeError("Matching CPU preflight required")
-        validate_gate(gate,data,coarse,a.workspace,a.environment,lock)
+        validate_gate(gate,data,coarse,a.workspace,a.environment,lock,a.gpu)
     import modal
     from bounded_app import bounded_run
     from wangp_preflight import build_image
@@ -255,23 +275,23 @@ def main():
     from runtime.config.storage import volume_key
     from runtime.utils.files import download_volume_file
     if modal.Workspace.from_context().hydrate().name!=a.workspace:raise RuntimeError("Wrong workspace")
-    image=build_image(HERE/"model.direct3d.candidate.json","xatlas","pixal3d").add_local_file(HERE/"direct3d_geometry.py",remote_path="/opt/direct3d_geometry.py",copy=False).add_local_file(HERE/"weights_audit.py",remote_path="/opt/weights_audit.py",copy=False)
+    image=build_image(HERE/"model.direct3d.candidate.json","xatlas","pixal3d",a.gpu).add_local_file(HERE/"direct3d_geometry.py",remote_path="/opt/direct3d_geometry.py",copy=False).add_local_file(HERE/"weights_audit.py",remote_path="/opt/weights_audit.py",copy=False)
     app=modal.App("direct3d-geometry-"+a.phase+"-"+a.run_id)
     from direct3d_geometry import preflight as remote_preflight, run_gpu as remote_gpu
-    fn=app.function(image=image,gpu="RTX-PRO-6000" if gpu else None,cpu=8 if gpu else 4,
-        memory=(32768,65536) if gpu else 8192,timeout=900 if gpu else 300,startup_timeout=240 if gpu else 300,
+    fn=app.function(image=image,gpu=a.gpu if gpu else None,cpu=8 if gpu else 4,
+        memory=host_memory(a.gpu,a.ram_gib) if gpu else 8192,timeout=900 if gpu else 300,startup_timeout=240 if gpu else 300,
         min_containers=0,max_containers=1,buffer_containers=0,retries=0,scaledown_window=2,
         single_use_containers=True,volumes=model_mounts(spec),serialized=False)(remote_gpu if gpu else remote_preflight)
     with modal.enable_output(),bounded_run(app,a.output,environment_name=a.environment):
         print("APP_ID",app.app_id,"IMAGE_ID",image.object_id,flush=True)
         if gpu and gate["image_id"]!=image.object_id:raise RuntimeError("Image changed after CPU gate")
-        call=fn.spawn(a.run_id,data,coarse,spec,lock,gate) if gpu else fn.spawn(data,coarse,spec,lock)
+        call=fn.spawn(a.run_id,data,coarse,spec,lock,gate,a.gpu) if gpu else fn.spawn(data,coarse,spec,lock,a.gpu)
         print("CALL_ID",call.object_id,flush=True)
         try:
             result=call.get(timeout=1140 if gpu else 600)
         except BaseException:
             call.cancel(terminate_containers=True);raise
-        result.update(app_id=app.app_id,call_id=call.object_id,image_id=image.object_id,workspace=a.workspace,environment=a.environment)
+        result.update(app_id=app.app_id,call_id=call.object_id,image_id=image.object_id,workspace=a.workspace,environment=a.environment,host_memory_request=host_memory_record(a.gpu,a.ram_gib))
     if gpu:
         download_volume_file(model_volume(),volume_key(f"/model-results/direct3d-geometry/{a.run_id}/result.glb"),
             a.output.parent/(a.run_id+"-result.glb"),expected_sha256=result["artifacts"]["result.glb"],max_bytes=512*(1<<20),refuse_existing=True)

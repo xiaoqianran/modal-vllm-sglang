@@ -15,10 +15,12 @@
 - [3d-001 · Direct3D-V3 1.1](models/3d-001-wangp-pixal3d/README.md)：在原有链之外，支持已验证的单卡 1536 BF16 独立精修，不加载 SUPRA/Qwen。
 - [3d-002 · TRELLIS.2](models/3d-002-trellis2-sage/README.md)：原生 FlashAttention、Sage 单选或 A/B；Sage 单选已验收 1536 + 双 4K PBR。
 - [3d-003 · BLIP-3D](models/3d-003-blip3d/README.md)：单卡 1024 图生 3D + 双 2K PBR 已验收，保留原内部缓存身份。
-- [3d-004 · Hi3D](models/3d-004-hi3d/README.md)：CPU 通过，GPU 首次失败，已修复原生注意力上下文；修复后 GPU 未重测。
+- [3d-004 · Hi3D](models/3d-004-hi3d/README.md)：已在 PRO6000 修复并通过验收；最高1536请求、原生体素预算实际1456。
 - [3d-005 · UltraShape](models/3d-005-ultrashape/README.md)：单卡 1024 独立几何精修已验收，非 PBR 模型。
 
 这些均为有许可审核、显式付费门禁及独立停机核验的离线候选，不自动部署或改变现有服务默认值。真实时间、显存、输入/产物 SHA、验收版本与限制见 [2027-01-01 单卡验收记录](docs/3d-acceptance-20270101.md)。
+
+低成本单卡与导出实验：[L40S 原生二进制、主存和 CPU 导出候选](docs/3d-l40s-candidates.md)。仅本地验证，PRO6000 保留默认。
 
 ### 异步媒体 HTTP API
 

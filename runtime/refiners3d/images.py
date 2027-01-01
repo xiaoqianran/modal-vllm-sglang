@@ -5,9 +5,10 @@ import shlex
 import sys
 
 from .common import CUBVH, ROOT, ULTRA
+from runtime.serving.mesh_gpu import PRO,cache_env,tool_install_commands,gpu_profile
 
 
-def image_for(model):
+def image_for(model,gpu=PRO):
     from runtime.serving.modal_setup import runtime_image
     sys.path.insert(0, str(ROOT.parents[1] / "models" / "3d-001-wangp-pixal3d"))
     base_recipe = importlib.import_module("wangp_preflight")
@@ -33,9 +34,9 @@ def image_for(model):
             "uv pip install --system --no-deps --require-hashes " + shlex.quote(base_recipe.WHEELS[0]),
             "git init /opt/cubvh && cd /opt/cubvh && git fetch --depth=1 https://github.com/ashawkey/cubvh.git " +
             CUBVH + " && git checkout --detach FETCH_HEAD && git submodule update --init --recursive && "
-            "CC=/usr/bin/gcc CXX=/usr/bin/g++ CUDAHOSTCXX=/usr/bin/g++ CUDA_HOME=/usr/local/cuda TORCH_CUDA_ARCH_LIST=12.0 MAX_JOBS=4 python -m pip wheel --no-build-isolation --no-deps -w /opt/refiner-wheels . && "
+            "CC=/usr/bin/gcc CXX=/usr/bin/g++ CUDAHOSTCXX=/usr/bin/g++ CUDA_HOME=/usr/local/cuda TORCH_CUDA_ARCH_LIST="+gpu_profile(gpu)["architecture"]+" MAX_JOBS=4 python -m pip wheel --no-build-isolation --no-deps -w /opt/refiner-wheels . && "
             "uv pip install --system --no-deps /opt/refiner-wheels/cubvh-*.whl && uv pip check --system",
             "uv pip install --system --only-binary=:all: --no-deps pymeshlab==2022.2.post3 && uv pip check --system",
         ]
     return runtime_image(base, python_version="3.11", uv_packages=["uv"], apt_packages=apt,
-                         env={"PYTHONUNBUFFERED": "1"}, commands=commands)
+                         env={"PYTHONUNBUFFERED": "1",**cache_env(gpu,model,root="/data/inference/compile-cache")}, commands=commands+tool_install_commands(gpu))

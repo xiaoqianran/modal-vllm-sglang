@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+from runtime.serving.mesh_gpu import PRO,gpu_profile
 
 ROOT = Path(__file__).resolve().parent
 WAN = "2f8de1aa48df28b53c6e7b0a775895307c83e584"
@@ -24,7 +25,7 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def plan(model):
+def plan(model,gpu=PRO):
     code, repos, quality = MODELS[model]
     locks = {r: LOCK[r] for r in repos}
     # Bind CPU receipts to the exact adapter/recipe and weight manifest.
@@ -33,13 +34,13 @@ def plan(model):
         adapter.update(path.name.encode() + b"\0" + path.read_text(encoding="utf8").replace("\r\n", "\n").encode())
     return {"model": model, "source": code, "weights": locks,
             "download_bytes": sum(v["bytes"] for r in locks.values() for v in r["files"].values()),
-            "adapter": adapter.hexdigest(), "quality": quality, "gpu_s_max": GPU_LIMIT, "gpu": "RTX-PRO-6000",
+            "adapter": adapter.hexdigest(), "quality": quality, "gpu_s_max": GPU_LIMIT, "gpu":gpu,"gpu_profile":gpu_profile(gpu),
             "compute_region": "us" if model == "ultrashape" else None,
             "native_result": "untextured triangle mesh", "status": "candidate"}
 
 
-def fingerprint(model):
-    return sha(json.dumps(plan(model), sort_keys=True).encode())
+def fingerprint(model,gpu=PRO):
+    return sha(json.dumps(plan(model,gpu), sort_keys=True).encode())
 
 
 def read_input(image, mesh, ext):

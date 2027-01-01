@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import sys
 import time
+from contextlib import contextmanager
+from runtime.serving.mesh_gpu import PRO,ADA,WAN_WHEELS,gpu_profile,audit_native_wheels,assert_torch_device,no_parameter_offload,forbid_runtime_extensions,attention_smoke,measure_host_memory,host_stage
 
 from .common import CACHE, LOCK, MODELS, OUT, fingerprint, frame_evidence, inverse_frame, read_input, validate_mesh
 
@@ -68,10 +70,14 @@ def setup(model):
         assert callable(cubvh.sparse_marching_cubes) and callable(flash_attn_varlen_func)
 
 
-def preflight(model, png, mesh, ext, cached_only=False):
+@measure_host_memory
+def preflight(model, png, mesh, ext, cached_only=False,gpu=PRO):
     import modal
+    host_stage("abi_and_wheels")
     setup(model)
+    native_audit=audit_native_wheels(gpu,WAN_WHEELS if model=="hi3d" else ("flash-attn","cubvh"),require_exact=("cubvh",) if model=="ultrashape" else ())
     attention_probe = hi3d_attention_probe() if model == "hi3d" else None
+    host_stage("coarse_mesh_validation")
     _, geom = read_input(png, mesh, ext)
     if model == "ultrashape":
         # Reject inputs with no sharp edges BEFORE spending money on CUDA. Upstream samples them unconditionally.
@@ -80,6 +86,7 @@ def preflight(model, png, mesh, ext, cached_only=False):
             sharp_sample_pointcloud(geom, 1)
         except (ValueError, IndexError, FloatingPointError) as e:
             raise ValueError("Coarse mesh incompatible with UltraShape sharp-edge sampler") from e
+    host_stage("weights_audit")
     files = paths(model, True, cache_only=cached_only)
     if model == "ultrashape":
         import torch
@@ -92,7 +99,7 @@ def preflight(model, png, mesh, ext, cached_only=False):
             raise ValueError("Combined checkpoint lacks embedded DINOv2 weights")
     if not cached_only:
         modal.Volume.from_name("model-store").commit()
-    return {"phase": "cpu", "passed": True, "fingerprint": fingerprint(model), "input_geometry": validate_mesh(geom),
+    return {"phase": "cpu", "passed": True, "fingerprint": fingerprint(model,gpu),"gpu_profile":gpu_profile(gpu),"native_architecture_gate":native_audit, "input_geometry": validate_mesh(geom),
             "cached_only": cached_only, "weights_verified_bytes": sum(f.stat().st_size for f in files.values()),
             "attention_probe": attention_probe}
 
@@ -105,33 +112,62 @@ def hi3d_refine(model, mesh, img, seed):
         return model.refine_mesh(mesh, img, level=1536, max_faces=0, steps=25, seed=seed)
 
 
-def hi3d(img, geom, files, seed):
+@contextmanager
+def observe_hi3d_resolutions(native):
+    """Report the upstream voxel-budget adaptation; don't change it per GPU."""
+    previous=native.adaptive_voxels
+    passes=[]
+    def observed(vertices,faces,resolution,budget,*args,**kwargs):
+        voxels,frame=previous(vertices,faces,resolution,budget,*args,**kwargs)
+        if int(frame.resolution)>int(resolution):
+            raise RuntimeError("Hi3D returned an unexpected larger structure grid")
+        passes.append({"requested_structure":int(resolution),"actual_structure":int(frame.resolution),
+                       "actual_surface":int(frame.resolution)*8,"voxel_budget":int(budget),
+                       "actual_voxels":len(voxels)})
+        return voxels,frame
+    native.adaptive_voxels=observed
+    try:
+        yield passes
+        if [p["requested_structure"] for p in passes] != [64,128,192]:
+            raise RuntimeError("Hi3D did not execute all native requested stages")
+    finally:
+        native.adaptive_voxels=previous
+
+
+def hi3d(img, geom, files, seed,gpu=PRO):
     import torch
     import trimesh
-    from models.hi3d.hi3d_main import model_factory
+    from models.hi3d import hi3d_main as native
+    model_factory=native.model_factory
     from shared.mesh3d import Mesh
     from shared.utils import files_locator
     repo = "DeepBeepMeep/3D"
     transformers = [files[repo, f"hi3d_transformer_{k}_bf16.safetensors"] for k in (512, 1024)]
     files_locator.set_checkpoints_paths([str(transformers[0].parent)])
+    host_stage("weights_load")
     model = model_factory([str(p) for p in transformers], "hi3d", "hi3d")
     for component in model.pipe().values():
         component.to("cuda")
+    if gpu==ADA: no_parameter_offload(model.pipe().values())
     mesh = Mesh(torch.tensor(geom.vertices, dtype=torch.float32), torch.tensor(geom.faces, dtype=torch.long))
     torch.cuda.synchronize()
     loaded = time.perf_counter()
-    result = hi3d_refine(model, mesh, img, seed)
+    host_stage("geometry_refine")
+    with observe_hi3d_resolutions(native) as passes:
+        result = hi3d_refine(model, mesh, img, seed)
+    if gpu==ADA: no_parameter_offload(model.pipe().values())
     mesh = trimesh.Trimesh(result.vertices.detach().cpu().numpy(), result.faces.detach().cpu().numpy(), process=False)
-    return mesh, loaded, {"method": "WanGP Frame.to_mesh in each pass; no axis permutation", "units": "input"}
+    return mesh, loaded, {"method": "WanGP Frame.to_mesh in each pass; no axis permutation", "units": "input","resolution_passes":passes}
 
 
-def ultrashape(img, geom, files, seed):
+def ultrashape(img, geom, files, seed,gpu=PRO):
     import numpy as np
     import torch
     from omegaconf import OmegaConf
     from ultrashape.pipelines import UltraShapePipeline
     from ultrashape.surface_loaders import SharpEdgeSurfaceLoader
     from ultrashape.utils import voxelize_from_point, instantiate_from_config
+    host_stage("weights_load")
     cfg = OmegaConf.load("configs/infer_dit_refine.yaml").model.params
     # DINOv2 lives in the combined checkpoint too. Initialize the exact architecture using
     # the locked config, then load strict conditioner state. Do not fetch DINO in the GPU.
@@ -147,12 +183,14 @@ def ultrashape(img, geom, files, seed):
         obj.load_state_dict(state[key], strict=True)
         obj.eval().to("cuda")
     del state
+    if gpu==ADA: no_parameter_offload(components.values())
     components["vae"].enable_flashvdm_decoder()
     pipe = UltraShapePipeline(vae=components["vae"], model=components["dit"], conditioner=components["conditioner"],
                               scheduler=instantiate_from_config(cfg.scheduler_cfg),
                               image_processor=instantiate_from_config(cfg.image_processor_cfg))
     torch.cuda.synchronize()
     loaded = time.perf_counter()
+    host_stage("geometry_refine")
     center, unit = inverse_frame(geom)
     loader = SharpEdgeSurfaceLoader(num_sharp_points=204800, num_uniform_points=204800)
     torch.manual_seed(seed)
@@ -163,6 +201,7 @@ def ultrashape(img, geom, files, seed):
     with torch.autocast("cuda", dtype=torch.bfloat16):
         result, _ = pipe(image=img, voxel_cond=voxels, generator=generator, box_v=1.0, mc_level=0.0,
                          octree_resolution=1024, num_inference_steps=50, num_chunks=8000)
+    if gpu==ADA: no_parameter_offload(components.values())
     out = result[0]
     if out is None:
         raise RuntimeError("UltraShape extracted no surface")
@@ -172,16 +211,16 @@ def ultrashape(img, geom, files, seed):
                          "normalized_to_input_offset": center.tolist(), "axis_permutation": [0, 1, 2], "units": "input"}
 
 
-def run(model, png, mesh, ext, seed, run_id):
+@measure_host_memory
+def run(model, png, mesh, ext, seed, run_id,gpu=PRO):
     os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
     import modal
     import torch
     import trimesh
-    if torch.cuda.device_count() != 1 or torch.cuda.get_device_capability(0) != (12, 0):
-        raise RuntimeError("Expected exactly one SM120 GPU")
-    device = torch.cuda.get_device_name(0)
-    if "PRO 6000" not in device.upper():
-        raise RuntimeError(f"Unexpected GPU {device}")
+    assert_torch_device(torch,gpu)
+    device=torch.cuda.get_device_name(0)
+    if gpu==ADA: forbid_runtime_extensions()
+    smoke=attention_smoke(torch,gpu,flash=True)
     setup(model)
     img, geom = read_input(png, mesh, ext)
     files = paths(model, False)
@@ -190,9 +229,10 @@ def run(model, png, mesh, ext, seed, run_id):
     start = time.perf_counter()
     torch.cuda.reset_peak_memory_stats()
     with torch.inference_mode():
-        result, loaded, frame = (hi3d if model == "hi3d" else ultrashape)(img, geom, files, seed)
+        result, loaded, frame = (hi3d if model == "hi3d" else ultrashape)(img, geom, files, seed,gpu)
     torch.cuda.synchronize()
     generated = time.perf_counter()
+    host_stage("cpu_mesh_export_and_readback")
     shape = validate_mesh(result)
     frame.update(frame_evidence(geom, result))
     artifacts = {}
@@ -208,8 +248,9 @@ def run(model, png, mesh, ext, seed, run_id):
         with f.open("rb") as stream:
             artifacts[f.name] = {"bytes": f.stat().st_size, "sha256": hashlib.file_digest(stream, "sha256").hexdigest()}
     exported = time.perf_counter()
+    host_stage("artifact_commit")
     modal.Volume.from_name("model-store").commit()
-    return {"phase": "gpu", "passed": True, "actual_gpu": device, "arch": "sm120", "seed": seed,
+    return {"phase": "gpu", "passed": True, "actual_gpu": device, "arch": gpu_profile(gpu)["sm"],"gpu_profile":gpu_profile(gpu),"native_attention_smoke":smoke,"seed": seed,
             "frame": frame, "source_geometry": validate_mesh(geom), "geometry": shape, "artifacts": artifacts,
             "load_s": loaded-start, "refine_s": generated-loaded, "export_check_s": exported-generated,
             "commit_s": time.perf_counter()-exported, "peak_torch_alloc_bytes": torch.cuda.max_memory_allocated(),

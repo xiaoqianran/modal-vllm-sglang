@@ -1,0 +1,316 @@
+{
+  "date": "2027-01-01",
+  "tool": "official CUDA cuobjdump 13.0.85 (Windows binary inspecting Linux wheel ELF)",
+  "tool_archive_sha256": "cddbc524dc229c708cc989e4ff2d636ba342c695e0f60c1026a1b5f76de4b77b",
+  "scope": "SHA256-checked exact pinned wheel archives; no GPU executed; CPU Linux image audit is still mandatory",
+  "wheels": [
+    {
+      "wheel": "cumesh-0.0.1%2Bcu130torch2.10-cp311-cp311-manylinux_2_35_x86_64.whl",
+      "sha256": "0c02bce80aae8681abaa5d50ab3816c7bf226a7c93db1626353967eefc3a9d02",
+      "bytes": 18701742,
+      "observed_sass": [
+        "sm_100",
+        "sm_120",
+        "sm_80",
+        "sm_86",
+        "sm_89",
+        "sm_90"
+      ],
+      "ada_compatible_objects": {
+        "cumesh/_C.cpython-311-x86_64-linux-gnu.so": [
+          "sm_100",
+          "sm_120",
+          "sm_80",
+          "sm_86",
+          "sm_89",
+          "sm_90"
+        ],
+        "cumesh/_cubvh.cpython-311-x86_64-linux-gnu.so": [
+          "sm_100",
+          "sm_120",
+          "sm_80",
+          "sm_86",
+          "sm_89",
+          "sm_90"
+        ]
+      }
+    },
+    {
+      "wheel": "flex_gemm-1.0.0%2Bcu130torch2.10-cp311-cp311-manylinux_2_34_x86_64.manylinux_2_35_x86_64.whl",
+      "sha256": "481d251b6a82c5b20d2d6a9bb4d007198fe35294068e391fc9a0e135c9fd242b",
+      "bytes": 3700081,
+      "observed_sass": [
+        "sm_100",
+        "sm_120",
+        "sm_80",
+        "sm_86",
+        "sm_89",
+        "sm_90"
+      ],
+      "ada_compatible_objects": {
+        "flex_gemm/kernels/cuda.cpython-311-x86_64-linux-gnu.so": [
+          "sm_100",
+          "sm_120",
+          "sm_80",
+          "sm_86",
+          "sm_89",
+          "sm_90"
+        ]
+      }
+    },
+    {
+      "wheel": "nvdiffrast-0.4.0%2Bcu130torch2.10-cp311-cp311-manylinux_2_34_x86_64.manylinux_2_35_x86_64.whl",
+      "sha256": "9066d1ea8f162f3b8f2661f25bce29e10c34310ee04de633b5c71decfbcd9d9a",
+      "bytes": 20164507,
+      "observed_sass": [
+        "sm_100",
+        "sm_120",
+        "sm_80",
+        "sm_86",
+        "sm_89",
+        "sm_90"
+      ],
+      "ada_compatible_objects": {
+        "_nvdiffrast_c.cpython-311-x86_64-linux-gnu.so": [
+          "sm_100",
+          "sm_120",
+          "sm_80",
+          "sm_86",
+          "sm_89",
+          "sm_90"
+        ]
+      }
+    },
+    {
+      "wheel": "o_voxel-0.0.1%2Bcu130torch2.10-cp311-cp311-manylinux_2_34_x86_64.manylinux_2_35_x86_64.whl",
+      "sha256": "1db8c396f2c042a2da58c5a24cdf289c2a4ce24a5417c2805507567b07c03b51",
+      "bytes": 18937018,
+      "observed_sass": [
+        "sm_100",
+        "sm_120",
+        "sm_80",
+        "sm_86",
+        "sm_89",
+        "sm_90"
+      ],
+      "ada_compatible_objects": {
+        "o_voxel/_C.cpython-311-x86_64-linux-gnu.so": [
+          "sm_100",
+          "sm_120",
+          "sm_80",
+          "sm_86",
+          "sm_89",
+          "sm_90"
+        ]
+      }
+    },
+    {
+      "wheel": "sagegp-1.0.6%2Bcu130torch2.10.0andhigher-cp310-abi3-linux_x86_64.whl",
+      "sha256": "9ed4573a56e2a6d512b8c50db5e46022b9c14494e8c6e54c48291ce98618772c",
+      "bytes": 39297483,
+      "observed_sass": [
+        "sm_100a",
+        "sm_120a",
+        "sm_121a",
+        "sm_80",
+        "sm_89",
+        "sm_90a"
+      ],
+      "ada_compatible_objects": {
+        "sageattention/_fused.abi3.so": [
+          "sm_100a",
+          "sm_120a",
+          "sm_121a",
+          "sm_80",
+          "sm_89",
+          "sm_90a"
+        ],
+        "sageattention/_qattn_sm80.abi3.so": [
+          "sm_80"
+        ],
+        "sageattention/_qattn_sm89.abi3.so": [
+          "sm_100a",
+          "sm_120a",
+          "sm_121a",
+          "sm_89"
+        ],
+        "sagegp/sm89/cubins/split_sm89.fatbin": [
+          "sm_89"
+        ]
+      }
+    },
+    {
+      "wheel": "sageattention-2.2.0%2Bcu130torch2.10.0.cg1-cp311-cp311-linux_x86_64.whl",
+      "sha256": "5a85ec49946ac7d1c7a261e3a833d085d90c7d1ce3a7ec09c7377b8389e2069c",
+      "bytes": 45104656,
+      "observed_sass": [
+        "sm_120a",
+        "sm_80",
+        "sm_86",
+        "sm_89",
+        "sm_90a"
+      ],
+      "ada_compatible_objects": {
+        "sageattention/_fused.cpython-311-x86_64-linux-gnu.so": [
+          "sm_120a",
+          "sm_80",
+          "sm_86",
+          "sm_89",
+          "sm_90a"
+        ],
+        "sageattention/_qattn_sm80.cpython-311-x86_64-linux-gnu.so": [
+          "sm_120a",
+          "sm_80",
+          "sm_86",
+          "sm_89",
+          "sm_90a"
+        ],
+        "sageattention/_qattn_sm89.cpython-311-x86_64-linux-gnu.so": [
+          "sm_120a",
+          "sm_80",
+          "sm_86",
+          "sm_89",
+          "sm_90a"
+        ]
+      }
+    },
+    {
+      "wheel": "wgpkernels-1.9.0%2Bcu130-py3-none-linux_x86_64.whl",
+      "sha256": "c6e19fddb1db1f4e884acf07fd7a21cec55489655e2aa80f8d250f98e9b5e41f",
+      "bytes": 203097574,
+      "observed_sass": [
+        "sm_100",
+        "sm_100a",
+        "sm_103",
+        "sm_110",
+        "sm_120",
+        "sm_120a",
+        "sm_121",
+        "sm_121a",
+        "sm_75",
+        "sm_80",
+        "sm_86",
+        "sm_87",
+        "sm_88",
+        "sm_89",
+        "sm_90"
+      ],
+      "ada_compatible_objects": {
+        "wgpkernels-1.9.0+cu130.data/purelib/wgpkernels/attn/libwgp_attn.so": [
+          "sm_100",
+          "sm_103",
+          "sm_110",
+          "sm_120",
+          "sm_121",
+          "sm_80",
+          "sm_86",
+          "sm_87",
+          "sm_88",
+          "sm_89",
+          "sm_90"
+        ],
+        "wgpkernels-1.9.0+cu130.data/purelib/wgpkernels/experts/libwgp_experts.so": [
+          "sm_100",
+          "sm_103",
+          "sm_110",
+          "sm_120",
+          "sm_121",
+          "sm_80",
+          "sm_86",
+          "sm_87",
+          "sm_88",
+          "sm_89",
+          "sm_90"
+        ],
+        "wgpkernels-1.9.0+cu130.data/purelib/wgpkernels/fp8/libwgp_fp8.so": [
+          "sm_100",
+          "sm_103",
+          "sm_110",
+          "sm_120",
+          "sm_121",
+          "sm_75",
+          "sm_80",
+          "sm_86",
+          "sm_87",
+          "sm_88",
+          "sm_89",
+          "sm_90"
+        ],
+        "wgpkernels-1.9.0+cu130.data/purelib/wgpkernels/int4/libwgp_int4.so": [
+          "sm_100",
+          "sm_103",
+          "sm_110",
+          "sm_120",
+          "sm_121",
+          "sm_75",
+          "sm_80",
+          "sm_86",
+          "sm_87",
+          "sm_88",
+          "sm_89",
+          "sm_90"
+        ],
+        "wgpkernels-1.9.0+cu130.data/purelib/wgpkernels/int8/libwgp_int8.so": [
+          "sm_100",
+          "sm_103",
+          "sm_110",
+          "sm_120",
+          "sm_121",
+          "sm_75",
+          "sm_80",
+          "sm_86",
+          "sm_87",
+          "sm_88",
+          "sm_89",
+          "sm_90"
+        ],
+        "wgpkernels-1.9.0+cu130.data/purelib/wgpkernels/lmparts/libwgp_lmparts.so": [
+          "sm_120a",
+          "sm_121a",
+          "sm_89"
+        ],
+        "wgpkernels-1.9.0+cu130.data/purelib/wgpkernels/moe/libwgp_moe.so": [
+          "sm_100a",
+          "sm_103",
+          "sm_110",
+          "sm_120a",
+          "sm_121a",
+          "sm_89",
+          "sm_90"
+        ],
+        "wgpkernels-1.9.0+cu130.data/purelib/wgpkernels/ops/libwgp_ops_v2.so": [
+          "sm_100",
+          "sm_103",
+          "sm_110",
+          "sm_120",
+          "sm_121",
+          "sm_80",
+          "sm_86",
+          "sm_87",
+          "sm_88",
+          "sm_89",
+          "sm_90"
+        ]
+      }
+    },
+    {
+      "wheel": "flash_attn-2.8.3%2Bcu130torch2.10-cp311-cp311-linux_x86_64.whl",
+      "sha256": "a90060d3a96a3f85852940af13522433867529ed66f047c25d1391aace3bb998",
+      "bytes": 242360556,
+      "observed_sass": [
+        "sm_100",
+        "sm_120",
+        "sm_80",
+        "sm_90"
+      ],
+      "ada_compatible_objects": {
+        "flash_attn_2_cuda.cpython-311-x86_64-linux-gnu.so": [
+          "sm_100",
+          "sm_120",
+          "sm_80",
+          "sm_90"
+        ]
+      }
+    }
+  ]
+}

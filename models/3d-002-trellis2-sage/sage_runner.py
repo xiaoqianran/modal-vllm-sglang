@@ -5,6 +5,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from runtime.serving.mesh_gpu import PRO,ADA,TRELLIS_WHEELS,gpu_profile,audit_native_wheels,assert_torch_device,require_profile,forbid_runtime_extensions,attention_smoke,measure_host_memory,host_stage
 
 SOURCE = "8641f9e3a30e5e95035ddc4ed7cd6da9adda720d"
 ROOT = Path("/opt/fast-trellis2")
@@ -107,10 +108,14 @@ def config(paths):
     args["low_vram"]=False
     return model
 
-def env_only():
+@measure_host_memory
+def env_only(gpu=PRO,engine=None):
+    host_stage("abi_and_wheels")
     result=environment_gate()
     if result["cuda_available"]: raise RuntimeError("CPU gate allocated GPU")
-    return {"status":"passed","environment_gate":result,"gpu_tested":False}
+    packages=TRELLIS_WHEELS+(("sageattention",) if engine in (None,"sage","ab") else ())
+    audit=audit_native_wheels(gpu,packages,require_exact=("sageattention",) if "sageattention" in packages else ())
+    return {"status":"passed","environment_gate":result,"gpu_tested":False,"gpu_profile":gpu_profile(gpu),"native_architecture_gate":audit}
 
 def profiles_for(engine, export_ab=False):
     if engine not in (None, "native", "sage", "ab"):
@@ -129,23 +134,31 @@ def check_profile_gate(gate, profiles):
         raise RuntimeError("Matching CPU generator profile gate required")
 
 
-def preflight(data, spec, lock, export_ab=False, xatlas_only=False, engine=None):
-    gate=env_only()
+@measure_host_memory
+def preflight(data, spec, lock, export_ab=False, xatlas_only=False, engine=None,gpu=PRO,defer_cpu=False):
+    host_stage("abi_and_wheels")
+    gate=env_only(gpu,engine)
+    host_stage("weights_audit")
     paths,fp=cached(spec,lock,audit=True)
     config(paths)
     if export_ab:
         from uv_atlas import cpu_gate
-        from export_pair import verify_export_source
-        gate["export_gate"]={"ovoxel_source":verify_export_source(),"xatlas_only":xatlas_only,"atlas":None if xatlas_only else cpu_gate()}
+        from export_pair import verify_export_source,cpu_finish_versions
+        if defer_cpu and not xatlas_only: raise RuntimeError("Deferred CPU requires xatlas")
+        gate["export_gate"]={"ovoxel_source":verify_export_source(),"xatlas_only":xatlas_only,"atlas":None if xatlas_only else cpu_gate(),"cpu_finish":defer_cpu,
+                             "cpu_finish_versions":cpu_finish_versions() if defer_cpu else None}
     return {**gate,"generator_profiles":profiles_for(engine,export_ab),"fingerprint":fp,"input":image_info(data),"settings":SETTINGS,
             "weight_hashes":{e["root"]+"/"+e["name"]:e["sha256"] for e in lock}}
 
-def run_gpu(run_id,data,spec,lock,gate,engine=None):
+@measure_host_memory
+def run_gpu(run_id,data,spec,lock,gate,engine=None,gpu=PRO):
+    require_profile(gate,gpu,TRELLIS_WHEELS+(("sageattention",) if engine in (None,"sage","ab") else ()))
     import functools
     import gc
     import tempfile
     import time
     import torch
+    if gpu==ADA: forbid_runtime_extensions()
     import modal
     import sageattention
     from PIL import Image
@@ -154,13 +167,16 @@ def run_gpu(run_id,data,spec,lock,gate,engine=None):
     from wangp_runner import inspect_glb
 
     export_ab = bool(gate.get("export_gate"))
+    defer_cpu=gate.get("export_gate",{}).get("cpu_finish",False)
     profiles = profiles_for(engine,export_ab)
     check_profile_gate(gate,profiles)
     if export_ab:
-        from export_pair import verify_export_source, run_pair
+        from export_pair import verify_export_source, run_pair,stage_cpu_finish,cpu_finish_versions
         xatlas_only = gate["export_gate"].get("xatlas_only", False)
         if gate["export_gate"]["ovoxel_source"] != verify_export_source():
             raise RuntimeError("Export gate mismatch")
+        if defer_cpu and (not xatlas_only or cpu_finish_versions()!=gate["export_gate"]["cpu_finish_versions"]):
+            raise RuntimeError("Deferred CPU environment changed")
         if not xatlas_only:
             from uv_atlas import ATLAS_SOURCE, load_atlas
             if gate["export_gate"]["atlas"]["source"] != ATLAS_SOURCE:
@@ -169,8 +185,8 @@ def run_gpu(run_id,data,spec,lock,gate,engine=None):
     evidence=environment_gate()
     if not evidence["cuda_available"] or evidence["versions"]!=gate["environment_gate"]["versions"]:
         raise RuntimeError("Environment mismatch")
-    if torch.cuda.device_count()!=1 or torch.cuda.get_device_capability()!=(12,0) or "RTX PRO 6000" not in torch.cuda.get_device_name():
-        raise RuntimeError("Wrong GPU")
+    assert_torch_device(torch,gpu)
+    smoke=attention_smoke(torch,gpu,flash=True,sage="sage" in profiles)
     paths,fp=cached(spec,lock)
     if fp!=gate["fingerprint"] or image_info(data)!=gate["input"] or gate["settings"]!=SETTINGS:
         raise RuntimeError("CPU gate mismatch")
@@ -180,7 +196,7 @@ def run_gpu(run_id,data,spec,lock,gate,engine=None):
     out.mkdir(parents=True,exist_ok=False)
     volume=modal.Volume.from_name(runtime_volume_name(),version=VOLUME_VERSION)
     ref=out/"reference.png"; ref.write_bytes(data)
-    receipt={"status":"running","generator_profiles":profiles,"source":SOURCE,"settings":SETTINGS,"input":gate["input"],
+    receipt={"status":"running","gpu_profile":gpu_profile(gpu),"native_attention_smoke":smoke,"generator_profiles":profiles,"source":SOURCE,"settings":SETTINGS,"input":gate["input"],
              "hardware":torch.cuda.get_device_name(),"gpu_memory_bytes":torch.cuda.get_device_properties(0).total_memory,
              "versions":evidence["versions"],"runs":[]}
     start=time.perf_counter()
@@ -191,6 +207,7 @@ def run_gpu(run_id,data,spec,lock,gate,engine=None):
         with tempfile.TemporaryDirectory() as td:
             Path(td,"pipeline.json").write_text(json.dumps(config(paths)))
             t=time.perf_counter()
+            host_stage("weights_load")
             pipe=Trellis2ImageTo3DPipeline.from_pretrained(td)
             pipe.low_vram=False
             pipe.cuda()
@@ -218,6 +235,7 @@ def run_gpu(run_id,data,spec,lock,gate,engine=None):
                             raise RuntimeError("Sampler step mismatch")
                     dispatch[0]=0
                     t=time.perf_counter()
+                    host_stage("generation_"+profile)
                     meshes,latents=pipe.run(Image.open(ref),seed=SETTINGS["seed"],
                         pipeline_type=SETTINGS["pipeline"],max_num_tokens=SETTINGS["max_num_tokens"],
                         return_latent=True)
@@ -230,12 +248,18 @@ def run_gpu(run_id,data,spec,lock,gate,engine=None):
                         raise RuntimeError("Wrong Sage kernel dispatch")
                     del latents
                     mesh=meshes[0]; raw_faces=len(mesh.faces)
+                    host_stage("mesh_material_export_"+profile)
                     if export_ab:
-                        receipt["experiment"]="export-xatlas" if xatlas_only else "export-uv"
+                        receipt["experiment"]="export-cpu-finish" if defer_cpu else "export-xatlas" if xatlas_only else "export-uv"
                         receipt["runs"].append({"profile":profile,"actual_resolution":actual,
                             "tokens":tokens,"generation_seconds":generated-t,"sage_calls":dispatch[0]})
                         persist()
-                        names.extend(run_pair(mesh,out,SETTINGS,receipt,persist,xatlas_only=xatlas_only))
+                        if defer_cpu:
+                            names.extend(stage_cpu_finish(mesh,out,SETTINGS,receipt,persist))
+                            receipt["runs"][-1]["peak_torch_allocated_bytes"]=torch.cuda.max_memory_allocated()
+                            receipt["runs"][-1]["peak_torch_reserved_bytes"]=torch.cuda.max_memory_reserved()
+                        else:
+                            names.extend(run_pair(mesh,out,SETTINGS,receipt,persist,xatlas_only=xatlas_only))
                         break
                     mesh.simplify(16777216)
                     glb=to_glb(vertices=mesh.vertices,faces=mesh.faces,attr_volume=mesh.attrs,
@@ -257,9 +281,11 @@ def run_gpu(run_id,data,spec,lock,gate,engine=None):
                     gc.collect(); torch.cuda.empty_cache()
                     persist()
             finally: sageattention.sageattn=old_sage
-        accepted=not export_ab or (receipt["export_ab"]["geometry_gate"] if xatlas_only else receipt["export_ab"]["sampled_quality_gate"])
-        receipt.update(status="passed" if accepted else "candidate_rejected",total_seconds=time.perf_counter()-start,
+        accepted=defer_cpu or not export_ab or (receipt["export_ab"]["geometry_gate"] if xatlas_only else receipt["export_ab"]["sampled_quality_gate"])
+        status="gpu_stage_passed" if defer_cpu else "passed" if accepted else "candidate_rejected"
+        receipt.update(status=status,total_seconds=time.perf_counter()-start,
             artifacts={n:digest(out/n) for n in names})
+        host_stage("artifact_commit")
         persist();return receipt
     except BaseException as exc:
         receipt.update(status="failed",error=str(exc),total_seconds=time.perf_counter()-start)

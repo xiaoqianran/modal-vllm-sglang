@@ -73,11 +73,12 @@ def validate_receipts(receipt,audit,reference,workspace,environment,uv_backend,s
         raise RuntimeError("Weights audit does not match the CPU gate")
     return fingerprint
 
-def build_image(specpath,uv_backend,shape_backend):
+def build_image(specpath,uv_backend,shape_backend,gpu="RTX-PRO-6000"):
+    from runtime.serving.mesh_gpu import cache_env,tool_install_commands
     from runtime.serving.modal_setup import runtime_image
     return runtime_image("debian_slim",python_version="3.11",uv_packages=["uv"],
         apt_packages=["git","ffmpeg","libgl1","libglib2.0-0","libportaudio2","libsndfile1","build-essential","pkg-config"],
-        commands=image_commands(uv_backend,shape_backend),env={"HF_HUB_OFFLINE":"1","TRANSFORMERS_OFFLINE":"1","PYTHONUNBUFFERED":"1"},
+        commands=image_commands(uv_backend,shape_backend)+tool_install_commands(gpu),env={"HF_HUB_OFFLINE":"1","TRANSFORMERS_OFFLINE":"1","PYTHONUNBUFFERED":"1",**cache_env(gpu,"wangp")},
         files=[(specpath,"/opt/wangp-spec.json"),(HERE/"wangp_runner.py","/opt/wangp_runner.py"),(HERE/"uv_atlas.py","/opt/uv_atlas.py"),(HERE/"vecshape_runner.py","/opt/vecshape_runner.py"),
                (HERE/"supra_speedups.py","/opt/supra_speedups.py"),(HERE/"resident_3d.py","/opt/resident_3d.py")])
 

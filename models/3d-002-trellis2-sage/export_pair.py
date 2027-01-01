@@ -28,6 +28,8 @@ class Timer:
         self.sync = sync
     @contextmanager
     def stage(self, table, name):
+        from runtime.serving.mesh_gpu import host_stage
+        host_stage("export_"+name)
         self.receipt["active_export_stage"] = name
         self.sync()
         t = time.perf_counter()
@@ -112,7 +114,7 @@ def fill_material_maps(color, alpha, rough, metal, inv, *, parallel=True):
     return rgba, np.stack((np.zeros_like(inv), r, m), axis=-1)
 
 
-def bake(mesh, prepared, surface, s, timer, st, *, parallel=False):
+def bake(mesh, prepared, surface, s, timer, st, *, parallel=False,defer_host=False):
     import torch
     import numpy as np
     from PIL import Image
@@ -149,6 +151,21 @@ def bake(mesh, prepared, surface, s, timer, st, *, parallel=False):
             return np.clip(attrs[...,mesh.layout[key]].cpu().numpy()*255,0,255).astype(np.uint8)
         color,metal,rough,alpha = (channel(k) for k in ("base_color","metallic","roughness","alpha"))
         del attrs
+    with timer.stage(st,"device_to_host_mesh"):
+        p,norm,tuv,idx = [x.cpu().numpy() for x in (v,n,uv,ft)]
+    payload=dict(positions=p,normals=norm,uv=tuv,faces=idx,color=color,alpha=alpha,
+                 rough=rough,metal=metal,mask=mask)
+    if defer_host:
+        return payload
+    return finish_host_payload(payload,timer,st,parallel=parallel)
+
+
+def finish_host_payload(payload,timer,st,*,parallel=True):
+    """Exact same CPU operations for the integrated and deferred xatlas paths."""
+    import numpy as np
+    from PIL import Image
+    import trimesh
+    color,alpha,rough,metal,mask=(payload[k] for k in ("color","alpha","rough","metal","mask"))
     with timer.stage(st,"telea_inpaint"):
         inv = (~mask).astype(np.uint8)
         rgba, mr = fill_material_maps(color, alpha, rough, metal, inv, parallel=parallel)
@@ -157,14 +174,58 @@ def bake(mesh, prepared, surface, s, timer, st, *, parallel=False):
             baseColorTexture=Image.fromarray(rgba),baseColorFactor=np.array([255]*4,dtype=np.uint8),
             metallicRoughnessTexture=Image.fromarray(mr),metallicFactor=1.,roughnessFactor=1.,
             alphaMode="OPAQUE",doubleSided=False)
-        p,norm,tuv,idx = [x.cpu().numpy() for x in (v,n,uv,ft)]
-        # Same axis/V conventions as to_glb; keep original UV for on-surface probes.
+        p,norm,tuv,idx = (payload[k] for k in ("positions","normals","uv","faces"))
+        # Independent copies ensure a second CPU replay does not alter the payload.
+        p=p.copy();norm=norm.copy()
         p[:,1],p[:,2] = p[:,2],-p[:,1]
         norm[:,1],norm[:,2] = norm[:,2],-norm[:,1]
         flipped = tuv.copy(); flipped[:,1] = 1-tuv[:,1]
         asset = trimesh.Trimesh(vertices=p,faces=idx,vertex_normals=norm,process=False,
                     visual=trimesh.visual.TextureVisuals(uv=flipped,material=mat))
     return asset,(idx,tuv,(rgba,mr)),float(mask.mean())
+
+
+HOST_FIELDS=("positions","normals","uv","faces","color","alpha","rough","metal","mask",
+             "canonical_faces","mapped_faces","canonical_vertex_count")
+
+
+def cpu_finish_versions():
+    from importlib.metadata import version
+    return {name:version(name) for name in ("numpy","opencv-python-headless","pillow","trimesh")}
+
+
+def stage_cpu_finish(mesh,out,settings,receipt,persist):
+    """Experimental xatlas only: stage raw checked geometry and PBR channels, do not inpaint."""
+    import numpy as np
+    import torch
+    from wangp_runner import digest_file
+    if not settings["remesh"] or settings["texture_size"]!=4096 or settings["faces"]!=2000000:
+        raise ValueError("Not the approved quality configuration")
+    verify_export_source()
+    r=receipt["cpu_finish"]={"shared":{},"gpu_stages":{},"mode":"xatlas_deferred_lossless",
+                             "versions":cpu_finish_versions(),"payload":"cpu-finish.npz"}
+    timer=Timer(receipt,torch.cuda.synchronize)
+    begin=time.perf_counter()
+    cm,pos,tri,norm,prepared=prepare(mesh,settings,timer,r["shared"])
+    with timer.stage(r["gpu_stages"],"uv"):
+        v,f,uv,vm,r["uv_stats"]=unwrap("xatlas",cm,pos,tri,settings["texture_size"])
+        mapped_norm=norm[vm]
+    payload=bake(mesh,prepared,(v,f,uv,mapped_norm),settings,timer,r["gpu_stages"],defer_host=True)
+    payload.update(canonical_faces=tri.cpu().numpy(),mapped_faces=vm[f.long()].cpu().numpy(),
+                   canonical_vertex_count=np.array(len(pos),dtype=np.int64))
+    with timer.stage(r["gpu_stages"],"stage_uncompressed_npz"):
+        path=out/r["payload"]
+        # Stored ZIP members, no compression and no data conversion. Keep the
+        # disk handoff bounded before a CPU process opens it.
+        if sum(a.nbytes for a in payload.values())>500*(1<<20):
+            raise RuntimeError("CPU handoff exceeds 500 MiB")
+        np.savez(path,**payload)
+        r["payload_bytes"]=path.stat().st_size
+        if r["payload_bytes"]>512*(1<<20):raise RuntimeError("CPU handoff exceeds delivery bound")
+        r["payload_sha256"]=digest_file(path)
+    r["gpu_export_stage_seconds"]=time.perf_counter()-begin
+    persist()
+    return [r["payload"]]
 
 
 def run_pair(mesh, out, settings, receipt, persist, *, xatlas_only=False):

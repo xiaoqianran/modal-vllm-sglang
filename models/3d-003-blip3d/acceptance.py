@@ -16,9 +16,10 @@ sys.path[:0]=[str(HERE),str(HERE.parents[1])]
 from blip_contract import SOURCE,TRELLIS,GPU,TIMEOUT,STARTUP,contract,selection,spec_for,wire_signature
 from runtime.utils.files import atomic_json,download_volume_file
 from runtime.config.storage import volume_key
+from runtime.serving.mesh_gpu import PRO,ADA,GPUS,TRELLIS_WHEELS,gpu_profile,tool_install_commands,require_profile,host_memory,host_memory_record
 
 
-def image():
+def image(gpu=PRO):
     from runtime.serving.modal_setup import runtime_image
     wheels=(HERE/"native-wheels.txt").read_text(encoding="utf-8-sig").splitlines()
     if len(wheels)!=5 or not all(re.fullmatch(r"https://github\.com/[^\s]+#sha256=[0-9a-f]{64}",x) for x in wheels):
@@ -38,11 +39,11 @@ def image():
          "git submodule update --init --depth 1 third_party/TRELLIS.2 && cd third_party/TRELLIS.2 && "
          f"test $(git rev-parse HEAD) = {TRELLIS} && git apply ../patches/trellis2-blip3d.patch",
          "python -c \"import importlib.util,pathlib,shutil;p=pathlib.Path(importlib.util.find_spec(\x27o_voxel\x27).origin).parent;shutil.copyfile(\x27/opt/blip-src/third_party/TRELLIS.2/o-voxel/o_voxel/postprocess.py\x27,p/\x27postprocess.py\x27)\"",
-         "uv pip check --system && python -c 'import trimesh, scipy, cv2, transformers; from PIL import features; assert features.check(\"webp\")'"],
+         "uv pip check --system && python -c 'import trimesh, scipy, cv2, transformers; from PIL import features; assert features.check(\"webp\")'"]+tool_install_commands(gpu),
          env={"PYTHONPATH":"/opt/blip-src:/opt","HF_HUB_OFFLINE":"1","TRANSFORMERS_OFFLINE":"1","PYTHONNOUSERSITE":"1",
               "USE_HUB_KERNELS":"NO","BLIP3D_PORTABLE":"0","TORCHDYNAMO_DISABLE":"1",
-              "TRITON_CACHE_DIR":"/data/compile-cache/blip3d/"+SOURCE[:12]+"-torch210-cu130-sm120",
-              "PYTHONUNBUFFERED":"1"},files=[(HERE/n,"/opt/"+n) for n in ("blip_contract.py","blip_worker.py","weights.lock.json")])
+              "TRITON_CACHE_DIR":"/data/compile-cache/blip3d/"+SOURCE[:12]+"-torch210-cu130-"+gpu_profile(gpu)["sm"],
+              "PYTHONUNBUFFERED":"1",**({"TORCH_CUDA_ARCH_LIST":"8.9"} if gpu==ADA else {})},files=[(HERE/n,"/opt/"+n) for n in ("blip_contract.py","blip_worker.py","weights.lock.json")])
 
 
 def confirm_release(app_id, env, failed, cli=subprocess.run, wait=time.sleep):
@@ -80,6 +81,8 @@ def matching(gate,context):
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--phase",choices=("plan","download","cpu","gpu"),default="plan")
+    p.add_argument("--gpu",choices=GPUS,default=PRO,help="L40S is an explicit unvalidated Ada candidate")
+    p.add_argument("--ram-gib",type=int,choices=(16,32),help="Soft host RAM request; retain 96 GiB hard cap")
     p.add_argument("--resolution",type=int,choices=(512,1024),default=1024)
     p.add_argument("--material",choices=("geometry","pbr"),default="pbr")
     g=p.add_mutually_exclusive_group(required=True);g.add_argument("--text");g.add_argument("--image",type=Path,nargs="+")
@@ -96,10 +99,10 @@ def main(argv=None):
     from tools.download_models import plan
     from runtime.config.model_spec import validate
     spec=validate(spec);lock=selection(a.resolution,a.material)
-    ctx=dict(request=req,workspace=a.workspace,environment=a.environment,profile=a.profile,adapter_sha256=wire_signature())
+    ctx=dict(request=req,workspace=a.workspace,environment=a.environment,profile=a.profile,adapter_sha256=wire_signature(),gpu_profile=gpu_profile(a.gpu))
     if a.phase=="plan" or not a.execute:
         print(json.dumps(dict(status="plan",charged=False,request=req,source=SOURCE,download=plan(spec,workers=2),
-             bytes=sum(f["size"] for d in lock.values() for f in d["files"].values()),gpu=GPU,timeout_s=TIMEOUT,
+             bytes=sum(f["size"] for d in lock.values() for f in d["files"].values()),gpu=a.gpu,gpu_profile=gpu_profile(a.gpu),host_memory_request=host_memory_record(a.gpu,a.ram_gib,cap=96),timeout_s=TIMEOUT,
              startup_timeout_s=STARTUP),indent=2));return
     if not all((a.private_research,a.confirm_dino_rights,a.workspace,a.profile,a.run_id,a.output)): p.error("Execution requires --private-research, --confirm-dino-rights, profile, workspace, run-id and fresh output")
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,32}",a.run_id): p.error("Invalid run-id")
@@ -109,6 +112,7 @@ def main(argv=None):
         raise RuntimeError("Remove environment overrides; keep explicit profile and project volume")
     gate=json.loads(a.cpu_receipt.read_text(encoding="utf8")) if a.cpu_receipt else None
     if a.phase=="gpu" and not matching(gate,ctx): p.error("Pass a matching successful CPU receipt")
+    if a.phase=="gpu": require_profile(gate,a.gpu,TRELLIS_WHEELS)
     os.environ.update(MODAL_PROFILE=a.profile,MODAL_ENVIRONMENT=a.environment)
     import modal
     if modal.Workspace.from_context().hydrate().name!=a.workspace: raise RuntimeError("Wrong workspace")
@@ -125,14 +129,17 @@ def main(argv=None):
     from blip_worker import run_gpu,cpu_audit
     gpu=a.phase=="gpu"
     app=modal.App("blip3d-"+a.phase+"-"+a.run_id);app_id=None;failed=True;call=None
-    fn=app.function(image=image(),gpu=GPU if gpu else None,cpu=4, memory=(32768,98304) if gpu else 4096,
+    im=image(a.gpu)
+    fn=app.function(image=im,gpu=a.gpu if gpu else None,cpu=4, memory=host_memory(a.gpu,a.ram_gib,cap=96) if gpu else 4096,
             timeout=TIMEOUT if gpu else 1200,startup_timeout=STARTUP,min_containers=0,max_containers=1,
             buffer_containers=0,scaledown_window=2,retries=0,volumes=model_mounts(spec),serialized=False)(
             run_gpu if gpu else cpu_audit)
     try:
         with modal.enable_output(),app.run(environment_name=a.environment):
-            app_id=app.app_id;print("APP_ID",app_id,flush=True)
-            args=(a.text,data,a.resolution,a.material,a.seed,req,gate["cache_fingerprint"],a.run_id,a.repeat) if gpu else (a.resolution,a.material)
+            app_id=app.app_id;print("APP_ID",app_id,"IMAGE_ID",im.object_id,flush=True)
+            if gpu and (a.gpu==ADA or gate.get("image_id")) and gate.get("image_id")!=im.object_id:
+                raise RuntimeError("CPU and GPU image IDs differ")
+            args=(a.text,data,a.resolution,a.material,a.seed,req,gate["cache_fingerprint"],a.run_id,a.repeat,a.gpu) if gpu else (a.resolution,a.material,a.gpu)
             try:
                 called_at=time.monotonic()
                 call=fn.spawn(*args);print("CALL_ID",call.object_id,flush=True)
@@ -159,7 +166,7 @@ def main(argv=None):
         for rid,dest,asset in runs:
             download_volume_file(model_volume(),volume_key(f"/model-results/blip3d/{rid}/asset.glb"),dest,
                                  expected_sha256=asset["sha256"],max_bytes=384*1024**2,refuse_existing=True)
-    atomic_json(a.output,dict(result,phase=a.phase,**ctx,app_id=app_id,call_id=call.object_id,release_verified=True))
+    atomic_json(a.output,dict(result,phase=a.phase,**ctx,app_id=app_id,call_id=call.object_id,image_id=im.object_id,host_memory_request=host_memory_record(a.gpu,a.ram_gib,cap=96),release_verified=True))
     print(str(a.output))
 
 if __name__=="__main__": main()

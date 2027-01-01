@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 
+from runtime.serving.mesh_gpu import PRO,ADA,TRELLIS_WHEELS,gpu_profile,audit_native_wheels,assert_torch_device,no_parameter_offload,attention_smoke,measure_host_memory,host_stage
 from blip_contract import SOURCE, TRELLIS, check_glb, contract, selection, spec_for
 
 CODE = Path("/opt/blip-src")
@@ -40,10 +41,13 @@ def environment():
     return versions
 
 
-def cpu_audit(resolution, material):
+@measure_host_memory
+def cpu_audit(resolution, material,gpu=PRO):
     from concurrent.futures import ThreadPoolExecutor
     from runtime.config.model_cache import verify_cache
+    host_stage("abi_and_wheels")
     versions = environment()
+    native_audit=audit_native_wheels(gpu,TRELLIS_WHEELS)
     # Import exactly those CPU-safe classes the GPU route will need. FlexGEMM, CUDA
     # capability selection and rasterization are verified only on a real GPU.
     import inspect
@@ -64,6 +68,7 @@ def cpu_audit(resolution, material):
     processor=AutoProcessor.from_pretrained(str(paths["qwen"]),local_files_only=True)
     if not getattr(processor,"image_processor",None) or not getattr(processor,"tokenizer",None):
         raise RuntimeError("Incomplete verified Qwen vision processor")
+    host_stage("weights_audit")
     jobs = [(paths[k]/name, file) for k,repo in lock.items() for name,file in repo["files"].items()]
     def audit(job):
         p,f=job; size=p.stat().st_size
@@ -75,7 +80,7 @@ def cpu_audit(resolution, material):
         if expected!=h.hexdigest(): raise ValueError("Bad digest: "+str(p))
         return size
     with ThreadPoolExecutor(max_workers=3) as ex: total=sum(ex.map(audit,jobs))
-    return dict(status="passed",abi=ABI,versions=versions,source=SOURCE,files=len(jobs),bytes=total,
+    return dict(status="passed",abi="cp311-torch2.10.0-cu130-"+gpu_profile(gpu)["sm"],gpu_profile=gpu_profile(gpu),native_architecture_gate=native_audit,versions=versions,source=SOURCE,files=len(jobs),bytes=total,
                 cache_fingerprint=fingerprint,sha_checked=True)
 
 
@@ -127,7 +132,8 @@ def generate(pipe, text, views, resolution, material, seed):
     return pipe.generate(prep,seed=seed,prep_1024=prep_hr,resolution=resolution,max_num_tokens=49152)
 
 
-def run_gpu(text, data, resolution, material, seed, expected, fingerprint, run_id, repeat=1):
+@measure_host_memory
+def run_gpu(text, data, resolution, material, seed, expected, fingerprint, run_id, repeat=1,gpu=PRO):
     if type(repeat) is not int or repeat not in (1,2): raise ValueError("repeat must be 1 or 2")
     import threading
     import pynvml as nv
@@ -143,9 +149,9 @@ def run_gpu(text, data, resolution, material, seed, expected, fingerprint, run_i
         except Exception as exc: errors.append(type(exc).__name__)
     thread=threading.Thread(target=sample,daemon=True);thread.start()
     try:
-        report=_run(text,data,resolution,material,seed,expected,fingerprint,run_id)
+        report=_run(text,data,resolution,material,seed,expected,fingerprint,run_id,gpu)
         if repeat==2:
-            report["warm"]=_run(text,data,resolution,material,seed,expected,fingerprint,run_id+"-warm")
+            report["warm"]=_run(text,data,resolution,material,seed,expected,fingerprint,run_id+"-warm",gpu)
     finally:
         stop.set();thread.join(timeout=3);nv.nvmlShutdown()
     report.update(peak_nvml_sampled_gib=peak[0]/2**30 if peak[0] else None,
@@ -153,7 +159,7 @@ def run_gpu(text, data, resolution, material, seed, expected, fingerprint, run_i
     return report
 
 
-def _run(text, data, resolution, material, seed, expected, fingerprint, run_id):
+def _run(text, data, resolution, material, seed, expected, fingerprint, run_id,gpu=PRO):
     global _ENGINE
     from runtime.config.model_cache import verify_cache
     from runtime.serving.modal_setup import model_volume
@@ -165,34 +171,44 @@ def _run(text, data, resolution, material, seed, expected, fingerprint, run_id):
     if request!=expected: raise ValueError("Request identity mismatch")
     paths,fp=verify_cache(spec_for(resolution,material), phase="blip_gpu")
     if fp!=fingerprint: raise ValueError("CPU weight audit stale")
-    versions=environment(); name=torch.cuda.get_device_name()
-    if torch.cuda.device_count()!=1 or torch.cuda.get_device_capability()!=(12,0) or "PRO 6000" not in name.upper():
-        raise RuntimeError("Expected one RTX PRO 6000 SM120, got "+name)
+    assert_torch_device(torch,gpu)
+    versions=environment(); name=torch.cuda.get_device_name(0)
     # Reject implicit CUDA C++ extension compilation. Allow shape-dependent Triton kernels with ABI-specific cache.
     from torch.utils import cpp_extension
     def refuse(*a,**k): raise RuntimeError("Runtime C++/CUDA extension build forbidden; provide matching wheels")
     cpp_extension.load=cpp_extension.load_inline=refuse
+    smoke=attention_smoke(torch,gpu,flash=True)
     from blip3d.infer.export import decode, export_glb
     # backend.setup must precede any import of trellis2.
-    k=(fp,resolution,material)
+    k=(fp,resolution,material,gpu)
     if _ENGINE is not None and _ENGINE[0]!=k: raise RuntimeError("Dedicated container already owns a different profile")
     torch.cuda.reset_peak_memory_stats(); timings={}
     sync=lambda:(torch.cuda.synchronize(),time.perf_counter())[1]
+    host_stage("weights_load")
     start=sync()
     if _ENGINE is None:
         cache=tempfile.TemporaryDirectory(); pipe=make_engine(paths,resolution,material,cache.name)
         _ENGINE=(k,pipe,cache)
-    pipe=_ENGINE[1]; cursor=sync();timings["load_s"]=cursor-start
+    pipe=_ENGINE[1]
+    def verify_resident():
+        if gpu==ADA:
+            no_parameter_offload(m for m in [m for tower in pipe.towers.values() for m in (tower.flow,tower.connector)]+[pipe.encoder.qwen,pipe.encoder.dino.model,pipe.dec.ss,pipe.dec.shape,pipe.dec.tex] if m is not None)
+    verify_resident()
+    cursor=sync();timings["load_s"]=cursor-start
     with tempfile.TemporaryDirectory() as td, torch.inference_mode():
         views=[]
         for i,img in enumerate(data):
             path=Path(td)/f"view-{i}";path.write_bytes(img);views.append(str(path))
+        host_stage("conditioning_sampling")
         lat=generate(pipe,text,views,resolution,material,seed)
         if lat.info.get("empty") or int(lat.resolution)!=resolution: raise ValueError("Empty geometry or resolution fallback")
         t=sync();timings["conditioning_sampling_s"]=t-cursor;cursor=t
+        host_stage("decode")
         mesh=decode(pipe.dec.shape,pipe.dec.tex if material=="pbr" else None,lat)
+        verify_resident()
         t=sync();timings["decode_s"]=t-cursor;cursor=t
         if lat.info.get("fill_holes_failed"): raise RuntimeError("Mesh fill_holes failed: "+str(lat.info["fill_holes_failed"]))
+        host_stage("mesh_material_export")
         glb=Path(td)/"asset.glb"
         if material=="pbr":
             if not hasattr(mesh,"attrs"): raise ValueError("Missing PBR attributes")
@@ -202,15 +218,17 @@ def _run(text, data, resolution, material, seed, expected, fingerprint, run_id):
             verts=mesh.vertices.detach().cpu().numpy()[:,[0,2,1]].copy();verts[:,2]*=-1
             trimesh.Trimesh(verts,mesh.faces.detach().cpu().numpy(),process=False).export(glb)
         t=sync();timings["mesh_glb_export_s"]=t-cursor;cursor=t
+        host_stage("artifact_verify")
         info=check_glb(glb,material);t=sync();timings["qa_s"]=t-cursor;cursor=t
         out=Path("/data/model-results/blip3d")/run_id
         out.mkdir(parents=True,exist_ok=False)
         import shutil
         shutil.copyfile(glb,out/"asset.glb")
         report=dict(status="passed",run_id=run_id,source=SOURCE,model_revision=selection(resolution,material)["model"]["revision"],
-                    gpu=name,sm="120",abi=ABI,versions=versions,request=request,timings=timings,asset=info,
+                    gpu=name,sm=gpu_profile(gpu)["sm"][2:],abi="cp311-torch2.10.0-cu130-"+gpu_profile(gpu)["sm"],gpu_profile=gpu_profile(gpu),native_attention_smoke=smoke,versions=versions,request=request,timings=timings,asset=info,
                     settings=lat.info,precision="released mixed BF16 / FP32; upstream FP16 decoder weights",
                     peak_torch_allocated_gib=torch.cuda.max_memory_allocated()/2**30,
                     peak_torch_reserved_gib=torch.cuda.max_memory_reserved()/2**30,cache_fingerprint=fp)
+        host_stage("artifact_commit")
         atomic_json(out/"receipt.json",report); model_volume().commit()
         timings["write_commit_s"]=sync()-cursor;return report
