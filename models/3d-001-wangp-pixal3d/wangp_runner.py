@@ -1,4 +1,5 @@
 """Native WanGP one-shot acceptance. No model/network fallback."""
+from contextlib import contextmanager
 import functools
 import hashlib
 import io
@@ -18,13 +19,36 @@ def digest_file(path):
     with Path(path).open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
-def settings(image, seed=42):
+@contextmanager
+def observe_geometry(native_module, level):
+    """Count completed decoder passes; a requested level is not an observed level."""
+    from resident_3d import direct_passes
+    expected = direct_passes(level)
+    completed = []
+    original = native_module.sparse_marching_cubes
+    @functools.wraps(original)
+    def observed(sdf, coords, resolution, *args, **kwargs):
+        if len(completed) >= len(expected) or resolution != expected[len(completed)]:
+            raise RuntimeError(f"Unexpected Direct3D decode level {resolution}; expected {expected}")
+        result = original(sdf, coords, resolution, *args, **kwargs)
+        completed.append(resolution)
+        return result
+    native_module.sparse_marching_cubes = observed
+    try:
+        yield completed
+        if tuple(completed) != expected:
+            raise RuntimeError(f"Observed Direct3D passes {completed}, expected {expected}")
+    finally:
+        native_module.sparse_marching_cubes = original
+
+
+def settings(image, seed=42, direct_level=1024):
     return dict(model_type="pixal3d", prompt="Ornamental ceramic vessel", image_mode=1,
                 video_prompt_type="I", image_refs=[str(image)], num_inference_steps=12,
                 guidance_scale=7.5, seed=seed, batch_size=1, prompt_enhancer="",
                 remove_background_images_ref=1, custom_settings={"max_faces":500000},
                 spatial_upsampling="direct3d_v3",
-                spatial_postprocessing_parameters={"direct3d_level":1024,"direct3d_max_faces":0},
+                spatial_postprocessing_parameters={"direct3d_level":direct_level,"direct3d_max_faces":0},
                 temporal_upsampling="supratex",
                 temporal_postprocessing_parameters={"texture_size":4096,"texture_max_faces":0})
 
@@ -116,7 +140,7 @@ def _cache():
     spec=json.loads(SPEC.read_text())
     return verify_cache(spec,phase="wangp")
 
-def preflight(data,uv_backend="xatlas",shape_backend="pixal3d",supra_static_kv=False,residency="staged",extra_inputs=()):
+def preflight(data,uv_backend="xatlas",shape_backend="pixal3d",supra_static_kv=False,residency="staged",extra_inputs=(),direct_level=1024):
     import importlib.metadata as md
     import sys
     import subprocess
@@ -136,7 +160,7 @@ def preflight(data,uv_backend="xatlas",shape_backend="pixal3d",supra_static_kv=F
     paths, fingerprint=_cache()
     from resident_3d import resolve_policy, checkpoint_plan
     policy=resolve_policy(shape_backend,residency)
-    plan=checkpoint_plan(paths) if policy=="resident" else None
+    plan=checkpoint_plan(paths,direct_level) if policy=="resident" else None
     receipt=check_direct3d(paths["model"]/"direct3d_v3_bf16.safetensors")
     uv_gate=None
     if uv_backend=="sprint3d":
@@ -164,7 +188,7 @@ def preflight(data,uv_backend="xatlas",shape_backend="pixal3d",supra_static_kv=F
     return {"status":"passed","residency":policy,"weight_plan":plan,"shape_backend":shape_backend,"shape_gate":shape_gate,"source":SOURCE,"input":check_image(data),"fingerprint":fingerprint,
             "uv_backend":uv_backend,"uv_gate":uv_gate,
             "supra_static_kv_enabled":supra_static_kv,"supra_static_kv_source":kv_source,
-            "direct3d":receipt,"versions":versions,"device":"cpu","gpu_session_tested":False}
+            "direct3d_level":direct_level,"direct3d":receipt,"versions":versions,"device":"cpu","gpu_session_tested":False}
 
 def preflight_batch(items,uv_backend="sprint3d",shape_backend="vecshape",supra_static_kv=True):
     """Validate all frozen inputs in the same CPU container/ABI audit."""
@@ -176,7 +200,7 @@ def preflight_batch(items,uv_backend="sprint3d",shape_backend="vecshape",supra_s
     receipt["inputs"]=inputs
     return receipt
 
-def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=131072,shape_backend="pixal3d",supra_static_kv=False,residency="staged",resident_expected_shape=None):
+def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=131072,shape_backend="pixal3d",supra_static_kv=False,residency="staged",resident_expected_shape=None,direct_level=1024):
     import sys
     import subprocess
     import torch
@@ -210,6 +234,7 @@ def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=1310
     if resident and set(resident_expected_shape or {})!={"dit","decoder","image_encoder"}:
         raise RuntimeError("Strict resident run lacks VecShape preflight inventory")
     child=None
+    receipt["direct3d_level"]=direct_level
     receipt["residency"]=policy
     receipt["supra_static_kv_enabled"]=supra_static_kv
     receipt["cuda_runtime"]=torch.version.cuda
@@ -279,7 +304,7 @@ def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=1310
             from vecshape_runner import begin_child
             # Driver-only free-space check: do not initialize parent CUDA until WanGP installs its allocator.
             available=driver_memory()["free_bytes"]
-            plan=checkpoint_plan(paths)
+            plan=checkpoint_plan(paths,direct_level)
             admit(available,plan["selected_payload_bytes"])
             receipt["weight_plan"]=plan
             sr=out/"vecshape.json"; shape_file=out/"vecshape.ply"
@@ -347,14 +372,15 @@ def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=1310
             _,_,_,smoke=atlas_mesh(trial,tri,64,device="cuda")
             receipt["uv_gpu_smoke"]=smoke
             print("UV_GPU_SMOKE "+json.dumps(smoke),flush=True)
-        from models.direct3d_v3.direct3d_v3_main import model_factory as direct
+        from models.direct3d_v3 import direct3d_v3_main as direct_module
+        direct=direct_module.model_factory
         if shape_backend=="pixal3d": timed(supra,"_geometry","pixal3d_geometry",mesh=True)
         timed(direct,"refine_mesh","direct3d_v3_1.1_geometry",mesh=True)
         timed(supra,"_texture","supratex_4096_pbr",mesh=True)
         stages=None
         if resident:
             native_start=time.monotonic()
-            stages=NativeStages(wgp)
+            stages=NativeStages(wgp,direct_level)
             native_end=time.monotonic()
             receipt["resident_load_seconds"]=stages.loads
             shape=wait_shape(child,sr)
@@ -385,7 +411,10 @@ def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=1310
             # Install globally before queueing the job; the native sample
             # wrapper creates/clears its cache in the actual WanGP worker.
             context=static_observation_kv(supratex_main.completion,receipt)
-        with context:
+        if shape_file is not None:
+            receipt["refiner_input"]={"name":shape_file.name,"bytes":shape_file.stat().st_size,"sha256":digest_file(shape_file)}
+        with context, observe_geometry(direct_module,direct_level) as passes:
+            receipt["direct3d_passes"]=passes
             if shape_backend=="vecshape":
                 original_place=supratex_main.place_mesh
                 @functools.wraps(original_place)
@@ -405,7 +434,7 @@ def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=1310
                     from shared.attention import attention_shared_state
                     with Image.open(p) as inp, attention_shared_state():
                         ref=inp.convert("RGBA")
-                        mesh=stages.direct.upscale(load_mesh(shape_file),"direct3d_v3",level=1024,max_faces=0,reference_image=ref,seed=42)
+                        mesh=stages.direct.upscale(load_mesh(shape_file),"direct3d_v3",level=direct_level,max_faces=0,reference_image=ref,seed=42)
                         verify_residency("after_geometry")
                         mesh=stages.supra.texture(mesh,"supratex",reference_image=ref,texture_size=4096,max_faces=0,seed=42)
                         verify_residency("after_texture")
@@ -414,13 +443,13 @@ def generate(run_id,data,fingerprint,uv_backend="xatlas",memory_request_mib=1310
                         save_preview(render_preview(mesh).cpu(),str(resident_glb))
                 else:
                     job=session.submit_media_postprocessing(shape_file,spatial_upsampling="direct3d_v3",
-                        spatial_postprocessing_parameters={"direct3d_level":1024,"direct3d_max_faces":0},
+                        spatial_postprocessing_parameters={"direct3d_level":direct_level,"direct3d_max_faces":0},
                         temporal_upsampling="supratex",
                         temporal_postprocessing_parameters={"texture_size":4096,"texture_max_faces":0},
                         postprocessing_reference_images=[str(p)],seed=42)
             else:
                 params=session.get_default_settings("pixal3d")
-                params.update(settings(p))
+                params.update(settings(p,direct_level=direct_level))
                 job=session.submit_task(params)
             if not resident:
                 for event in job.events.iter(timeout=0.5):

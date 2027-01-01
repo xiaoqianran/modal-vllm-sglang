@@ -73,7 +73,7 @@ def test_glb_gate(tmp_path):
     with pytest.raises(ValueError,match="4096"): inspect_glb(p)
 
 def test_sprint_atlas_is_opt_in_incremental_and_posix():
-    from acceptance import image_commands
+    from wangp_preflight import image_commands
     from uv_atlas import ATLAS_SOURCE, ATLAS_FILES, install_command
     plain=image_commands()
     accelerated=image_commands("sprint3d")
@@ -86,7 +86,7 @@ def test_sprint_atlas_is_opt_in_incremental_and_posix():
 
 
 def test_vecshape_opt_in_exact_config_and_incremental_dependencies():
-    from acceptance import image_commands
+    from wangp_preflight import image_commands
     from vecshape_runner import VECSHAPE_SOURCE,VECSHAPE_DEFAULTS,VECSHAPE_GRID,install_commands
     plain=image_commands("sprint3d")
     accelerated=image_commands("sprint3d","vecshape")
@@ -143,7 +143,7 @@ def test_batch_frozen_manifest_and_gate(tmp_path,monkeypatch):
 
 
 def test_shared_receipt_gate_preserves_resident_requirements():
-    from acceptance import SOURCE,validate_receipts
+    from wangp_preflight import SOURCE,validate_receipts
     from vecshape_runner import VECSHAPE_SOURCE,VECSHAPE_DEFAULTS,VECSHAPE_GRID
     from uv_atlas import ATLAS_SOURCE,ATLAS_FILES
     ref=check_image(png())
@@ -160,6 +160,8 @@ def test_shared_receipt_gate_preserves_resident_requirements():
     def gate(residency):
         return validate_receipts(receipt,audit,ref,"workspace","main","sprint3d","vecshape",False,residency)
     assert gate("staged")=="fingerprint"
+    with pytest.raises(RuntimeError,match="geometry level mismatch"):
+        validate_receipts(receipt,audit,ref,"workspace","main","sprint3d","vecshape",False,"staged",1536)
     with pytest.raises(RuntimeError,match="residency policy"): gate("resident")
     receipt["residency"]="resident"
     with pytest.raises(RuntimeError,match="residency policy"): gate("staged")

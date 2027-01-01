@@ -1,0 +1,27 @@
+{
+  "direct3d_v3_bf16.safetensors": {
+    "size": 9125710262,
+    "sha256": "58ff4c194972c83b12d3b1b836c32ced535979be126c1c7c39735e4d3736d286",
+    "git_blob": "89f8c6d2dfdefd88d5ac8db53cb4097f0e660a76"
+  },
+  "direct3d_v3/LICENSE": {
+    "size": 1081,
+    "sha256": null,
+    "git_blob": "e1faaded6e36b103b1a5c4c7fb55014089df7412"
+  },
+  "direct3d_v3/NOTICE": {
+    "size": 414,
+    "sha256": null,
+    "git_blob": "a65f7a7b4610fa7abcc2f87c3ae95cc3190a30bc"
+  },
+  "dinov3_vith16plus/dinov3_vith16plus_lvd1689m_bf16.safetensors": {
+    "size": 1681247696,
+    "sha256": "a29ef35101a16966972a0d50732a6f3a608ff7cfffb2afa9bbe9007cb842cc53",
+    "git_blob": "b66c149fb7141a8a07dbe27daec39a15d4e091fe"
+  },
+  "dinov3_vith16plus/LICENSE_DINOv3.md": {
+    "size": 7503,
+    "sha256": null,
+    "git_blob": "f531b1e6b5ab2318957bbf8ad1bda9f800a23e17"
+  }
+}

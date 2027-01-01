@@ -1,0 +1,44 @@
+{
+  "service": "direct3d-v3-11-geometry",
+  "service_directory": "3d-001-wangp-pixal3d",
+  "app_name": "3d-001-direct3d-v3-11",
+  "model": "DeepBeepMeep/3D",
+  "revision": "b20f6455b3ce47d983dc5c1865b6dd0a91f2a8d5",
+  "model_storage": "shared",
+  "volume_name": "model-store",
+  "cache_directory": "/data/models/direct3d-v3-11",
+  "hf_secret_name": "huggingface-secret",
+  "gpu": "RTX-PRO-6000",
+  "cpu": 8,
+  "memory": 32768,
+  "timeout": 900,
+  "startup_timeout": 240,
+  "scaledown_window": 2,
+  "max_containers": 1,
+  "memory_snapshot": "off",
+  "kind": "mesh",
+  "operation": "i2mesh",
+  "image": "debian_slim",
+  "python_version": "3.11",
+  "research_only": true,
+  "cache": {
+    "mode": "hf",
+    "allow_patterns": [
+      "direct3d_v3_bf16.safetensors",
+      "direct3d_v3/LICENSE",
+      "direct3d_v3/NOTICE",
+      "dinov3_vith16plus/dinov3_vith16plus_lvd1689m_bf16.safetensors",
+      "dinov3_vith16plus/LICENSE_DINOv3.md"
+    ],
+    "required_files": [
+      "direct3d_v3_bf16.safetensors",
+      "direct3d_v3/LICENSE",
+      "direct3d_v3/NOTICE",
+      "dinov3_vith16plus/dinov3_vith16plus_lvd1689m_bf16.safetensors",
+      "dinov3_vith16plus/LICENSE_DINOv3.md"
+    ]
+  },
+  "uv_packages": [
+    "uv"
+  ]
+}

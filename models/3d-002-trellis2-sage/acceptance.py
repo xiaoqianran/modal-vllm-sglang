@@ -9,7 +9,7 @@ import sys
 HERE=Path(__file__).resolve().parent
 BASE=HERE.parent/"3d-001-wangp-pixal3d"
 sys.path[:0]=[str(HERE.parents[1]),str(BASE)]
-from sage_runner import SOURCE,SETTINGS,image_info,env_only,preflight,run_gpu
+from sage_runner import check_profile_gate,profiles_for,SOURCE,SETTINGS,image_info,env_only,preflight,run_gpu
 from runtime.utils.files import atomic_json,read_json,download_volume_file
 from runtime.config.model_spec import validate
 from runtime.config.storage import volume_key
@@ -43,6 +43,7 @@ def build_image(export_ab=False, xatlas_only=False):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--phase",choices=["env","cpu","gpu"],required=True)
+    p.add_argument("--engine",choices=("native","sage","ab"),help="Run native FlashAttention only, Sage only, or both sequentially. Default: historical A/B; export experiments use Sage.")
     p.add_argument("--experiment",choices=("attention","export-uv","export-xatlas"),default="attention")
     p.add_argument("--profile",required=True)
     p.add_argument("--workspace",required=True)
@@ -56,11 +57,13 @@ def main():
     validate_path_component(a.run_id)
     export_ab = a.experiment!="attention"
     xatlas_only = a.experiment=="export-xatlas"
+    try: profiles=profiles_for(a.engine,export_ab)
+    except ValueError as exc: p.error(str(exc))
     data=a.image.read_bytes(); info=image_info(data)
     spec=validate(read_json(HERE/"model.candidate.json")); lock=read_json(HERE/"weight-lock.json")
     if not a.execute:
         print(json.dumps({"status":"plan","input":info,"settings":SETTINGS,"phase":a.phase,"experiment":a.experiment,
-                          "generator_profiles":["sage"] if export_ab else SETTINGS["profiles"],
+                          "generator_profiles":profiles,
                           "uv_backends":["xatlas","sprint3d"] if a.experiment=="export-uv" else ["xatlas"]}));return
     if a.output.exists(): raise FileExistsError(a.output)
     if any(os.getenv(k) for k in ("MODAL_TOKEN_ID","MODAL_TOKEN_SECRET","MODAL_SERVER_URL")):
@@ -78,20 +81,24 @@ def main():
                 or bool(gate.get("export_gate"))!=export_ab
                 or gate.get("export_gate",{}).get("xatlas_only",False)!=xatlas_only):
         raise RuntimeError("Matching CPU gate required")
+    if gpu: check_profile_gate(gate,profiles)
     app=modal.App("trellis2-sage-"+a.phase+"-"+a.run_id)
-    fn=app.function(image=build_image(export_ab,xatlas_only),gpu="RTX-PRO-6000" if gpu else None,cpu=8 if gpu else 2,
-        memory=(32768,65536) if gpu else 8192,timeout=900 if gpu else 300,startup_timeout=300,
+    image=build_image(export_ab,xatlas_only)
+    fn=app.function(image=image,gpu="RTX-PRO-6000" if gpu else None,cpu=8 if gpu else 2,
+        memory=(32768,65536) if gpu else 8192,timeout=900 if gpu else 300,startup_timeout=240 if gpu else 300,
         min_containers=0,max_containers=1,buffer_containers=0,retries=0,scaledown_window=2,
         single_use_containers=True,volumes=model_mounts(spec) if gpu or cpu else {},serialized=False)(
         run_gpu if gpu else preflight if cpu else env_only)
-    with modal.enable_output(),app.run(environment_name=a.environment):
-        print("APP_ID",app.app_id,flush=True)
-        call=fn.spawn(a.run_id,data,spec,lock,gate) if gpu else fn.spawn(data,spec,lock,export_ab,xatlas_only) if cpu else fn.spawn()
+    from bounded_app import bounded_run
+    with modal.enable_output(),bounded_run(app,a.output,environment_name=a.environment):
+        print("APP_ID",app.app_id,"IMAGE_ID",image.object_id,flush=True)
+        if gpu and gate.get("image_id") and gate["image_id"]!=image.object_id: raise RuntimeError("Image changed after CPU gate")
+        call=fn.spawn(a.run_id,data,spec,lock,gate,a.engine) if gpu else fn.spawn(data,spec,lock,export_ab,xatlas_only,a.engine) if cpu else fn.spawn()
         print("CALL_ID",call.object_id,flush=True)
-        try: result=call.get(timeout=1200 if gpu else 600)
+        try: result=call.get(timeout=1140 if gpu else 600)
         except BaseException:
             call.cancel(terminate_containers=True);raise
-        result.update(app_id=app.app_id,call_id=call.object_id,workspace=a.workspace,environment=a.environment)
+        result.update(image_id=image.object_id,app_id=app.app_id,call_id=call.object_id,workspace=a.workspace,environment=a.environment)
     if gpu:
         for name,sha in result["artifacts"].items():
             download_volume_file(model_volume(),volume_key(f"/model-results/trellis2-sage/{a.run_id}/{name}"),
