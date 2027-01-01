@@ -1,0 +1,138 @@
+"""Explicit opt-in, single-call acceptance. Running --phase plan is always offline."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import uuid
+
+from .common import (GPU_LIMIT, MAX_IMAGE, MAX_MESH, MODELS, checked_gate, fingerprint,
+                     plan, read_input, sha)
+
+
+def released(app_id, profile, env):
+    import time
+    from subprocess import run
+    base = [sys.executable, "-m", "modal"]
+    opts = ["--profile", profile, "--env", env]
+    def empty():
+        proc = run(base + ["container", "list", "--app-id", app_id, "--json"] + opts,
+                   timeout=20, text=True, capture_output=True, check=True)
+        return json.loads(proc.stdout) == []
+    if empty():
+        return True
+    run(base + ["app", "stop", app_id, "--yes"] + opts, timeout=40, check=True)
+    for _ in range(6):
+        if empty():
+            return True
+        time.sleep(2)
+    raise RuntimeError("Stop requested but containers not verified empty for " + app_id)
+
+
+def execute(a, png, mesh, ext, expected):
+    if any(os.getenv(k) for k in ("MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET", "MODAL_SERVER_URL", "MODEL_VOLUME_NAME")):
+        raise ValueError("Unset Modal token/server/volume overrides; use the named profile")
+    os.environ.update(MODAL_PROFILE=a.profile, MODAL_ENVIRONMENT=a.environment)
+    import modal
+    from .images import image_for
+    from .worker import preflight, run
+    from runtime.utils.files import download_volume_file
+    if modal.Workspace.from_context().hydrate().name != a.workspace:
+        raise RuntimeError("Wrong Modal workspace; no app started")
+    is_gpu = a.phase == "gpu"
+    rid = a.model + "-" + uuid.uuid4().hex[:12]
+    app = modal.App("mesh-refine-" + rid)
+    vol = modal.Volume.from_name("model-store", version=2, create_if_missing=not is_gpu)
+    opt = {"region": "us"} if a.model == "ultrashape" else {}
+    # No queue, no background deployment. Each invocation gets its own short-lived App.
+    image = image_for(a.model)
+    fn = app.function(image=image, volumes={"/data": vol}, cpu=4 if is_gpu else 2,
+                      memory=(32768, 98304) if is_gpu else (4096, 16384),
+                      gpu="RTX-PRO-6000" if is_gpu else None, min_containers=0, max_containers=1,
+                      buffer_containers=0, retries=0, single_use_containers=True, scaledown_window=2,
+                      timeout=GPU_LIMIT if is_gpu else 1800, startup_timeout=300, **opt)(run if is_gpu else preflight)
+    app_id = None
+    try:
+        with modal.enable_output(), app.run(environment_name=a.environment):
+            app_id = app.app_id
+            print("APP_ID", app_id, flush=True)
+            image_id = image.object_id
+            if is_gpu and image_id != json.loads(a.gate.read_text(encoding="utf8")).get("image_id"):
+                raise ValueError("CPU and GPU image IDs differ; rerun CPU gate")
+            args = (a.model, png, mesh, ext)
+            call = fn.spawn(*args, a.seed, rid) if is_gpu else fn.spawn(*args)
+            print("CALL_ID", call.object_id, flush=True)
+            try:
+                result = call.get(timeout=(GPU_LIMIT if is_gpu else 1800) + 330)
+            except BaseException:
+                call.cancel(terminate_containers=True)
+                raise
+            if result.get("passed") is not True or result.get("phase") != a.phase:
+                raise RuntimeError("Worker did not return a passed result")
+            if not is_gpu and result.get("fingerprint") != expected["fingerprint"]:
+                raise RuntimeError("Built container code does not match the client")
+    except BaseException:
+        if app_id:
+            # Only stop this new App, including failures after spawn()/get()/cancel().
+            stop = subprocess.run([sys.executable, "-m", "modal", "app", "stop", app_id, "--yes", "--profile", a.profile, "--env", a.environment],
+                                  check=False, timeout=40)
+            print("STOP_REQUEST", app_id, "exit", stop.returncode, file=sys.stderr, flush=True)
+            if not released(app_id, a.profile, a.environment):
+                raise RuntimeError("App cleanup unverified: " + app_id)
+        raise
+    verified = released(app_id, a.profile, a.environment)
+    if is_gpu:
+        if set(result["artifacts"]) != {"mesh.glb", "mesh.ply"}:
+            raise ValueError("Missing geometry artifacts")
+        for name, meta in result["artifacts"].items():
+            download_volume_file(vol, f"/inference/model-results/mesh-refiners/{rid}/{name}", a.out.parent/(rid+"-"+name),
+                                 expected_sha256=meta["sha256"], max_bytes=512 << 20, refuse_existing=True)
+    return {**result, **expected, "run_id": rid, "app_id": app_id, "call_id": call.object_id,
+            "image_id": image_id, "release_verified": verified, "release_check": "modal container list --env "+a.environment+" --json; filter by this app_id"}
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("model", choices=MODELS)
+    p.add_argument("--phase", choices=["plan", "cpu", "gpu"], default="plan")
+    p.add_argument("--execute", action="store_true", help="Allow bounded paid phase")
+    p.add_argument("--private-research-license-reviewed", action="store_true")
+    p.add_argument("--profile")
+    p.add_argument("--workspace")
+    p.add_argument("--environment", default="main")
+    p.add_argument("--image", type=Path)
+    p.add_argument("--mesh", type=Path)
+    p.add_argument("--out", type=Path)
+    p.add_argument("--gate", type=Path)
+    p.add_argument("--seed", type=int, default=42)
+    a = p.parse_args(argv)
+    if (a.image is None) != (a.mesh is None):
+        p.error("Supply both a coarse mesh and corresponding RGBA image")
+    if a.phase != "plan" and not (a.execute and a.private_research_license_reviewed and a.profile and a.workspace and a.out and a.image):
+        p.error("Paid phase requires matching profile/workspace, both inputs, --out, --execute and license review")
+    expected = {"model": a.model, "fingerprint": fingerprint(a.model), "workspace": a.workspace, "environment": a.environment}
+    if a.image:
+        if a.image.stat().st_size > MAX_IMAGE or a.mesh.stat().st_size > MAX_MESH:
+            p.error("Inputs exceed limits")
+        png, mesh, ext = a.image.read_bytes(), a.mesh.read_bytes(), a.mesh.suffix[1:].lower()
+        read_input(png, mesh, ext)
+        expected.update(image_sha256=sha(png), mesh_sha256=sha(mesh))
+    if a.phase == "plan":
+        print(json.dumps({**plan(a.model), **expected, "paid": False}))
+        return
+    if a.out.exists():
+        p.error("Output receipt already exists")
+    if a.phase == "gpu":
+        if not a.gate:
+            p.error("GPU requires a successful CPU receipt for this exact account, code, model and both inputs")
+        checked_gate(json.loads(a.gate.read_text(encoding="utf8")), expected)
+    result = execute(a, png, mesh, ext, expected)
+    a.out.parent.mkdir(parents=True, exist_ok=True)
+    with a.out.open("x", encoding="utf8") as f:
+        json.dump(result, f, indent=2)
+    print(json.dumps(result))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,65 @@
+{
+  "DeepBeepMeep/3D": {
+    "revision": "3715114c95d11a9e2c8e2c6861b347897e46ec09",
+    "files": {
+      "hi3d_transformer_512_bf16.safetensors": {
+        "bytes": 3611049272,
+        "sha256": "f350bd9726e168aa6ff1b8a0c8b793f635e09a5cd518d83f1c89a31c2dba778a"
+      },
+      "hi3d_transformer_1024_bf16.safetensors": {
+        "bytes": 3611049272,
+        "sha256": "a1140309c0f5d4fb3a598319dc020bf669b1163c0c5f1ba21c713d47178088fc"
+      },
+      "hi3d/hi3d_vae_fp16.safetensors": {
+        "bytes": 188322064,
+        "sha256": "c594d1567475f6589f25ab83d729e1af5fecac5fdaabd842ed733a5c978b7b58"
+      },
+      "hi3d/clip_vit_large_patch14_vision_fp16.safetensors": {
+        "bytes": 606407192,
+        "sha256": "40cf9e0ec074863b6c797223ea376b96a18089588e90aaaa47c6e3315a19acb8"
+      },
+      "hunyuan3d/dinov2_large_fp16.safetensors": {
+        "bytes": 608783416,
+        "sha256": "f9130a729fb1b74d8b278354d097ddbe0ebac4f9a979282edaa208736fa00883"
+      },
+      "hi3d/LICENSE": {
+        "bytes": 27693,
+        "sha256": "d296a58508ecf9535345a58876f56ba522226820977a449f9709bc22651d0f4f"
+      },
+      "hi3d/NOTICE": {
+        "bytes": 3034,
+        "sha256": "98bab202af59d098a127e063646ccb69c9a7fda293aab59ac4d55b227e96a295"
+      },
+      "hi3d/AUTHORS": {
+        "bytes": 713,
+        "sha256": "996bb0bcc8829a22ae9f1a57d874ce7b9bc29f5f6acfd397cfc7d1d1f6e574cc"
+      },
+      "hi3d/THIRD_PARTY_LICENSES.md": {
+        "bytes": 24344,
+        "sha256": "0b3316bbe649b762a4a0c14aa19bdd6e112ba6291e87fb33aa79de3c4cdb4a9a"
+      }
+    }
+  },
+  "facebook/dinov2-large": {
+    "revision": "47b73eefe95e8d44ec3623f8890bd894b6ea2d6c",
+    "files": {
+      "config.json": {
+        "bytes": 549,
+        "sha256": "12df51c069a2dc1305e34ba71ef58bc2407ea553b75f4722a1715c1bce3bbed0"
+      },
+      "model.safetensors": {
+        "bytes": 1217522888,
+        "sha256": "399fba97a95f22c36834418bc69373364a99af3a1153da1c0fb31db567c92e23"
+      }
+    }
+  },
+  "infinith/UltraShape": {
+    "revision": "5aeb21a7185d39f042d02b2695802f125a6f5159",
+    "files": {
+      "ultrashape_v1.pt": {
+        "bytes": 7366231254,
+        "sha256": "c96ae010c4169597fd0006dcb08056bf6104a1fca249b10fed7ddded324c3f0f"
+      }
+    }
+  }
+}
